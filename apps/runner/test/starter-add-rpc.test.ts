@@ -11,6 +11,8 @@ import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
 
+const ID_WEB = 'capacitor-web-game';
+
 type Cache = Map<string, { evidence: CheckEvidence; log: string }>;
 const filled = (): Cache =>
   new Map([['k', { evidence: { name: 'lint' } as unknown as CheckEvidence, log: '/l' }]]);
@@ -147,6 +149,26 @@ describe('starter add helpers', () => {
         'run aom devops install pnpm',
       ).result.message,
     ).toContain('aom devops install pnpm');
+  });
+
+  it('tells the builder to add the store notice when the upload README.md was kept', () => {
+    const kept = starterAddAnswer(ID_WEB, {
+      status: 'added',
+      sha: 'c'.repeat(40),
+      added: ['store-check/rules.json', 'package.json'],
+      kept: ['README.md'],
+      identical: [],
+    }).result.message;
+    expect(kept).toContain('Kept as they were: README.md.');
+    expect(kept).toContain('store notice from store-check/rules.json (report.notice) to README.md');
+    const none = starterAddAnswer(ID_WEB, {
+      status: 'added',
+      sha: 'c'.repeat(40),
+      added: ['store-check/rules.json', 'README.md'],
+      kept: [],
+      identical: [],
+    }).result.message;
+    expect(none).not.toContain('report.notice');
   });
 });
 

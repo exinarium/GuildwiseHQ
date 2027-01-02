@@ -20,6 +20,7 @@ import {
   type AddStarterDeps,
   addStarterToRepo,
   fingerprint,
+  linkTargetOk,
   starterCommitMessage,
 } from '../src/toolchain/starter-add.ts';
 import { StarterError } from '../src/toolchain/starter-run.ts';
@@ -215,6 +216,66 @@ describe('addStarterToRepo', () => {
     if (r.status !== 'added') return;
     expect(r.identical).toEqual(['shell/shell.js']);
     expect(r.added).not.toContain('shell/shell.js');
+  });
+
+  it('copies a link the starter tools leave inside the project as a link, as a new project commits it', async () => {
+    const withLink = async (s: Starter, parent: string, name: string) => {
+      const dir = await fakeCreate(s, parent, name);
+      mkdirSync(join(dir, 'ios/App/CapApp-SPM/symlinks'), { recursive: true });
+      symlinkSync('../../../../node_modules/x', join(dir, 'ios/App/CapApp-SPM/symlinks/capacitor-ios'));
+      return dir;
+    };
+    const before = gameHashes(repo);
+    const r = await addStarterToRepo(ID, repo, 'farm-game', makeDeps({ create: vi.fn(withLink) }));
+    expect(r.status).toBe('added');
+    if (r.status !== 'added') return;
+    const link = 'ios/App/CapApp-SPM/symlinks/capacitor-ios';
+    expect(r.added).toContain(link);
+    expect(lstatSync(join(repo, link)).isSymbolicLink()).toBe(true);
+    expect(sh(repo, 'ls-tree', 'HEAD', link)).toMatch(/^120000 /);
+    expect(sh(repo, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+    expect(gameHashes(repo)).toEqual(before);
+
+    // the same link already there is identical on a fresh repository run; another target is a conflict
+    const other = join(root, 'other');
+    mkdirSync(other);
+    sh(other, 'init', '-q', '-b', 'main');
+    put(other, 'game/index.html', 'g');
+    mkdirSync(join(other, 'ios/App/CapApp-SPM/symlinks'), { recursive: true });
+    symlinkSync('../../../../elsewhere', join(other, link));
+    sh(other, 'add', '-A');
+    sh(other, 'commit', '-q', '-m', 'mine');
+    const snap = snapshot(other);
+    const c = await addStarterToRepo(ID, other, 'farm-game', makeDeps({ create: vi.fn(withLink) }));
+    expect(c).toMatchObject({ status: 'conflict', paths: [link] });
+    expect(snapshot(other)).toEqual(snap);
+  });
+
+  it('refuses a staged link that leaves the project; nothing is written', async () => {
+    const snap = snapshot(repo);
+    const d = makeDeps({
+      create: vi.fn(async (s: Starter, parent: string, name: string) => {
+        const dir = await fakeCreate(s, parent, name);
+        symlinkSync('/etc/passwd', join(dir, 'shell/out'));
+        return dir;
+      }),
+    });
+    const r = await addStarterToRepo(ID, repo, 'farm-game', d);
+    expect(r).toMatchObject({
+      status: 'failed',
+      message: expect.stringContaining('shell/out is a link that leaves'),
+    });
+    expect(snapshot(repo)).toEqual(snap);
+  });
+
+  it('accepts only relative link targets that stay inside the project, outside .git', () => {
+    expect(linkTargetOk('ios/App/l', '../../node_modules/x')).toBe(true);
+    expect(linkTargetOk('ios/App/l', '../../../x')).toBe(false);
+    expect(linkTargetOk('l', '..')).toBe(false);
+    expect(linkTargetOk('a/l', '/etc')).toBe(false);
+    expect(linkTargetOk('a/l', '../.git/config')).toBe(false);
+    expect(linkTargetOk('a/l', '')).toBe(false);
+    expect(linkTargetOk('a/l', 'b\\c')).toBe(false);
   });
 
   it('T4 a second run changes nothing, makes no commit and says the starter is present', async () => {

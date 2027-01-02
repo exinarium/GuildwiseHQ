@@ -96,6 +96,7 @@ describe('the first card of a project from an uploaded web game', () => {
     expect(up[0]).toEqual({ title: 'Other', text: 'x' });
     expect(up[1]?.text).toBe(`${WEB_GAME_FIRST_CARD.description}\n\n${WEB_GAME_SHELL_NOTE}`);
     expect(up[1]?.text).toContain('aom starter add capacitor-web-game');
+    expect(up[1]?.text).toContain('store notice from store-check/rules.json (report.notice) to README.md');
     expect(firstCardIntakes(cards, false)).toEqual([
       { title: 'Other', text: 'x' },
       { title: WEB_GAME_FIRST_CARD.title, text: WEB_GAME_FIRST_CARD.description },

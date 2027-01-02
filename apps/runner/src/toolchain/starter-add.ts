@@ -19,10 +19,11 @@ import {
   rmdirSync,
   rmSync,
   type Stats,
+  symlinkSync,
   unlinkSync,
   writeSync,
 } from 'node:fs';
-import { join, resolve, sep } from 'node:path';
+import { join, posix, resolve, sep } from 'node:path';
 import { addableStarter, fillStep, type Starter } from '@aom/shared';
 import { execa } from 'execa';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
@@ -121,12 +122,23 @@ const underPersonal = (p: string, personal: readonly string[]): boolean =>
 
 type Verdict = 'add' | 'identical' | 'kept' | 'conflict';
 
-/** What adding `rel` (with these bytes) does to the repository. */
+/**
+ * A link the starter's own tools leave (Capacitor's iOS package links into node_modules) is copied as a link, as a new
+ * project commits it, only when its target is relative and stays inside the repository, outside `.git`.
+ */
+export function linkTargetOk(rel: string, target: string): boolean {
+  if (!target || target.includes('\0') || posix.isAbsolute(target) || target.includes('\\')) return false;
+  const to = posix.normalize(posix.join(posix.dirname(rel), target));
+  return to !== '..' && !to.startsWith('../') && to.split('/')[0] !== '.git';
+}
+
+/** What adding `rel` (with these bytes, or as a link to `link`) does to the repository. */
 function verdict(
   repo: string,
   rel: string,
   bytes: Uint8Array | null,
   keepExisting: readonly string[],
+  link?: string,
 ): Verdict {
   const parts = rel.split('/');
   let cur = repo;
@@ -138,7 +150,10 @@ function verdict(
   }
   const st = lstatOrNull(join(repo, rel));
   if (!st) return 'add';
-  if (st.isFile() && bytes && Buffer.from(bytes).equals(readFileSync(join(repo, rel)))) return 'identical';
+  if (link !== undefined) {
+    if (st.isSymbolicLink() && readlinkSafe(join(repo, rel)) === link) return 'identical';
+  } else if (st.isFile() && bytes && Buffer.from(bytes).equals(readFileSync(join(repo, rel))))
+    return 'identical';
   if (keepExisting.includes(rel)) return 'kept';
   return 'conflict';
 }
@@ -281,9 +296,18 @@ export async function addStarterToRepo(
     const files = nulList(listed.stdout)
       .filter((p) => !underPersonal(p, personal))
       .sort();
+    const linkOf = new Map<string, string>();
     for (const p of files) {
       const st = lstatOrNull(join(project, p));
-      if (!st?.isFile())
+      if (st?.isSymbolicLink()) {
+        const target = readlinkSafe(join(project, p));
+        if (!linkTargetOk(p, target))
+          return {
+            status: 'failed',
+            message: `${starter.id}: ${p} is a link that leaves the project (${target}); nothing was changed.`,
+          };
+        linkOf.set(p, target);
+      } else if (!st?.isFile())
         return {
           status: 'failed',
           message: `${starter.id}: ${p} is not a regular file; nothing was changed.`,
@@ -297,9 +321,10 @@ export async function addStarterToRepo(
     const conflicts: string[] = [];
     const bytesOf = new Map<string, Buffer>();
     for (const p of files) {
-      const bytes = readFileSync(join(project, p));
-      bytesOf.set(p, bytes);
-      const v = verdict(repo, p, bytes, keepExisting);
+      const link = linkOf.get(p);
+      const bytes = link === undefined ? readFileSync(join(project, p)) : null;
+      if (bytes) bytesOf.set(p, bytes);
+      const v = verdict(repo, p, bytes, keepExisting, link);
       if (v === 'add') add.push(p);
       else if (v === 'identical') identical.push(p);
       else if (v === 'kept') kept.push(p);
@@ -337,6 +362,12 @@ export async function addStarterToRepo(
         const parent = realpathSync(cur);
         if (parent !== realRepo && !parent.startsWith(realRepo + sep))
           throw new Error(`${p} would be written outside the repository`);
+        const link = linkOf.get(p);
+        if (link !== undefined) {
+          symlinkSync(link, join(repo, p)); // fails when anything is already there
+          journal.files.push(join(repo, p));
+          continue;
+        }
         const exec = (lstatSync(join(project, p)).mode & 0o111) !== 0;
         const fd = openSync(join(repo, p), 'wx', exec ? 0o755 : 0o644);
         journal.files.push(join(repo, p));
@@ -475,6 +506,11 @@ export function starterAddAnswer(
     message = [
       `${id} was added in commit ${res.sha.slice(0, 12)}: ${res.added.length} files.`,
       ...(res.kept.length ? [`Kept as they were: ${res.kept.join(', ')}.`] : []),
+      ...(res.kept.includes('README.md') && res.added.includes('store-check/rules.json')
+        ? [
+            "The starter's README.md was not written: first add the store notice from store-check/rules.json (report.notice) to README.md; the check looks for it there.",
+          ]
+        : []),
       ...(res.identical.length
         ? [`Already there with the same content: ${res.identical.length} files.`]
         : []),

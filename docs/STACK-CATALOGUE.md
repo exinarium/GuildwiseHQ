@@ -69,7 +69,10 @@ The target is always the card's worktree as the runner knows it (`apps/runner/sr
   as the starter. Then nothing runs and nothing changes.
 - The create commands never run in the repository. The runner creates the starter in its own staging folder with the
   same boxed create a new project uses, and takes the files a new project would commit (what the starter's own
-  `.gitignore` keeps). Files under a `personal` folder are dropped.
+  `.gitignore` keeps). Files under a `personal` folder are dropped. A link the starter's tools leave (Capacitor's iOS
+  package links into `node_modules`) is copied as a link, as a new project commits it, only when its target is relative
+  and stays inside the project, outside `.git`; any other link, or anything that is not a file or a link, stops the run
+  before anything is written.
 - Every one of those files is checked against the repository before anything is written: missing is added, identical
   bytes are skipped, a `keepExisting` file that exists is kept, anything else (other content, a folder, a symlink on the
   way, a path the repository's `.gitignore` ignores) is a conflict. One conflict stops the run: every conflicting path is
@@ -81,6 +84,10 @@ The target is always the card's worktree as the runner knows it (`apps/runner/sr
   puts HEAD and the index back.
 - After the commit the runner runs the locked install as for `aom devops install pnpm`; when that is refused or fails
   the answer says so and the commit stays.
+- For `capacitor-web-game` the upload's `README.md` is kept, so the starter's README (with the stores notice) is not
+  written. The starter's own check looks for that notice in `README.md`, so the builder adds it first, from
+  `store-check/rules.json` (`report.notice`); the runner's answer and the first card's note say so. For a project from an
+  upload the checks are therefore green after the first card's builder steps, not right after the add commit alone.
 
 ## `capacitor-web-game`
 
@@ -150,7 +157,9 @@ AOM_WEB_GAME_OUT=/some/dir    # keeps the check output, the APK and the screensh
 
 The same file has a second case, "added later": the example game becomes an upload's first commit (`README.md` and
 `game/`), the starter is added to a card worktree with the code behind `aom starter add`, and the same check must pass
-with an Android debug build. It also proves that `game/` keeps every byte and that `package.json`, `pnpm-lock.yaml`,
+with an Android debug build, after the first builder's steps (the stores notice in `README.md`, the local library). The
+browser tests need `PLAYWRIGHT_BROWSERS_PATH` pointing at a folder with Chrome Headless Shell of the pinned revision. It
+also proves that `game/` keeps every byte and that `package.json`, `pnpm-lock.yaml`,
 `scripts/check.mjs` and `docs/PLAYBOOK.md` equal those of a project created from the starter on the same day. Run only
 that case with `-t "added later"`; with `AOM_WEB_GAME_OUT` it writes `added-later.txt` (the commit, its message, the check
 summary, the APK path and size).

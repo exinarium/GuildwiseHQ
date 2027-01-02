@@ -350,7 +350,7 @@ export const WEB_GAME_FIRST_CARD: PlanFirstCard = {
 
 /** Added by code to the text of that card when the project is created, for the builder only. */
 export const WEB_GAME_SHELL_NOTE =
-  'For the builder: this project started from uploaded game files; game/ holds them exactly as uploaded. First run `aom starter add capacitor-web-game`: the runner adds the app shell beside game/ and commits it, and it never changes game/. Then follow docs/PLAYBOOK.md, which that adds.';
+  'For the builder: this project started from uploaded game files; game/ holds them exactly as uploaded. First run `aom starter add capacitor-web-game`: the runner adds the app shell beside game/ and commits it, and it never changes game/. It keeps README.md as uploaded, so first add the store notice from store-check/rules.json (report.notice) to README.md; the check looks for it there. Then follow docs/PLAYBOOK.md, which the add writes.';
 
 /**
  * The title and text each first card is created with. For a project started from an upload, the web-game card (else

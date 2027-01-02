@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   rmSync,
   statSync,
@@ -18,7 +19,12 @@ import { describe, expect, it } from 'vitest';
 import { commitUpload } from '../src/bootstrap/upload-commit.ts';
 import { identifyStarters, viewOf } from '../src/toolchain/detect.ts';
 import { type Executor, realExecutor } from '../src/toolchain/exec.ts';
-import { addStarterToRepo, fingerprint, starterProjectName } from '../src/toolchain/starter-add.ts';
+import {
+  addStarterToRepo,
+  fingerprint,
+  linkTargetOk,
+  starterProjectName,
+} from '../src/toolchain/starter-add.ts';
 import { createStarter } from '../src/toolchain/starter-run.ts';
 import { tmp } from './helpers.ts';
 
@@ -291,12 +297,16 @@ describe.skipIf(!enabled).sequential('the web-game app shell added later to an u
       for (const p of parts)
         expect(readFileSync(join(wt, 'game', p.path)).equals(Buffer.from(p.bytes)), p.path).toBe(true);
       expect(sh('git', ['status', '--porcelain', '--untracked-files=all'], wt).out).toBe('');
-      // every committed entry is a plain file or an executable one: no link, no submodule
-      const modes = sh('git', ['ls-tree', '-r', '--full-tree', 'HEAD'], wt)
+      // every committed entry is a file, an executable or a link that stays inside the project: no submodule
+      const entries = sh('git', ['ls-tree', '-r', '--full-tree', 'HEAD'], wt)
         .out.trim()
         .split('\n')
-        .map((l) => l.split(' ')[0]);
-      expect(new Set(modes)).toEqual(new Set(modes.filter((m) => m === '100644' || m === '100755')));
+        .map((l) => ({ mode: l.split(' ')[0], path: l.split('\t')[1] as string }));
+      for (const e of entries) {
+        expect(['100644', '100755', '120000'], e.path).toContain(e.mode);
+        if (e.mode === '120000')
+          expect(linkTargetOk(e.path, readlinkSync(join(wt, e.path))), e.path).toBe(true);
+      }
 
       // same-day parity with a project born from the starter
       const fresh = await createStarter(starterById(ID), join(base, 'fresh'), 'star-pond', exec);
@@ -312,7 +322,20 @@ describe.skipIf(!enabled).sequential('the web-game app shell added later to an u
       });
       expect(again).toMatchObject({ status: 'present', sha });
 
-      // 5. what the first builder does next, per the playbook: the CDN library becomes an exact local dependency
+      // 5. what the first builder does next, per the first-card note: README.md was kept as uploaded, so the store
+      // notice goes into it (its own commit, after the add commit)
+      const notice = JSON.parse(readFileSync(join(wt, 'store-check', 'rules.json'), 'utf8')).report
+        .notice as string;
+      expect(notice.length).toBeGreaterThan(0);
+      writeFileSync(join(wt, 'README.md'), `${readFileSync(join(wt, 'README.md'), 'utf8')}\n${notice}\n`);
+      for (const args of [
+        ['add', 'README.md'],
+        ['-c', 'user.name=Pat', '-c', 'user.email=pat@example.com', 'commit', '-qm', 'Add the store notice'],
+      ]) {
+        const g = sh('git', args, wt);
+        expect(g.status, g.out).toBe(0);
+      }
+      // then, per the playbook: the CDN library becomes an exact local dependency
       cpSync(join(fixture, 'vendor.json'), join(wt, 'vendor.json'));
       cpSync(join(fixture, 'url-allow.json'), join(wt, 'url-allow.json'));
       cpSync(join(fixture, 'game.spec.ts.txt'), join(wt, 'tests', 'e2e', 'game.spec.ts'));
