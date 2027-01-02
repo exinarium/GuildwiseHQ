@@ -143,14 +143,22 @@ describe('a small crew carries its cards', () => {
     await solo();
     const patch = (id: string, body: Record<string, unknown>) =>
       w.t.req('PATCH', `/api/cards/${id}`, { cookie: w.owner.cookie, body });
-    const d = await w.card({ title: 'draft', specify: false, fields: { context: 'why', requirements: 'what' } });
+    const d = await w.card({
+      title: 'draft',
+      specify: false,
+      fields: { context: 'why', requirements: 'what' },
+    });
     expect((await patch(d.id, { designNeeded: true })).status).toBe(200);
     expect((await cardRow(d.id)).design_needed).toBe(false);
     expect((await patch(d.id, { investigationOnly: true })).status).toBe(200);
     expect(await cardRow(d.id)).toMatchObject({ investigation_only: true, design_needed: true });
     // With an architect on the team the switch works as before.
     await w.hire('Ari', 'architect', 'senior');
-    const e = await w.card({ title: 'draft 2', specify: false, fields: { context: 'why', requirements: 'what' } });
+    const e = await w.card({
+      title: 'draft 2',
+      specify: false,
+      fields: { context: 'why', requirements: 'what' },
+    });
     expect((await patch(e.id, { designNeeded: true })).status).toBe(200);
     expect((await cardRow(e.id)).design_needed).toBe(true);
   });
