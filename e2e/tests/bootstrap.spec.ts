@@ -300,7 +300,7 @@ let nextJob = '';
  * The owner answers the open tool install of this job's project on the computer that raised it: one Desk item with the approve
  * command (no separate "Waiting for your approval" alert), then `approve <hold>` in the owner's terminal.
  */
-const approveToolOnComputer = async (jobId: string) => {
+const approveToolOnComputer = async (jobId: string, opts: { inline?: boolean } = {}) => {
   const [tool] = await q<{ id: string; title: string; data: { requestId?: string } }>(
     `SELECT d.id, d.title, d.data FROM desk_items d JOIN bootstrap_jobs j ON j.project_id = d.project_id
       WHERE j.id=$1 AND d.org_id=$2 AND d.kind='tool' AND d.status='open'`,
@@ -308,10 +308,12 @@ const approveToolOnComputer = async (jobId: string) => {
   );
   expect(tool, 'one open tool install of this project on the Desk').toBeTruthy();
   expect(tool!.data.requestId, 'the tool item names its request').toBeTruthy();
-  await page.goto('/desk');
-  const item = await openDeskItem(page, tool!.title);
-  // one item for the question: the tool item carries the approve command, there is no separate alert for the hold
-  await expect(item.getByTestId('desk-tool-hold')).toBeVisible({ timeout: 60_000 });
+  if (!opts.inline) {
+    await page.goto('/desk');
+    const item = await openDeskItem(page, tool!.title);
+    // one item for the question: the tool item carries the approve command, there is no separate alert for the hold
+    await expect(item.getByTestId('desk-tool-hold')).toBeVisible({ timeout: 60_000 });
+  }
   await expect(page.getByText('Waiting for your approval', { exact: false })).toHaveCount(0);
   const [hold] = await waitFor(
     'the hold of the tool install',
@@ -383,18 +385,21 @@ test('a tool that cannot be downloaded waits for its approval on the computer, t
   expect(held.state).toBe('running');
   expect(held.needsYou).toMatchObject({ kind: 'desk', count: 1 });
 
-  // (a) the setup page says so on the tools line, with the way to the Desk
+  // (a) the setup page shows the question inline on the tools line: what is asked, why, the computer, Not now
   await page.goto(`/new/${nextJob}`);
   const row = page.getByTestId('bootstrap-step-tools');
   await expect(row).toHaveAttribute('data-state', 'running');
-  await expect(row).toContainText('Waiting for your answer on the Desk (1)');
-  await expect(row.getByRole('link', { name: 'Open Desk' })).toBeVisible();
+  const question = row.getByTestId('bootstrap-question');
+  await expect(question).toBeVisible({ timeout: 60_000 });
+  await expect(question.getByRole('heading', { name: /^Install .+ on .+\?/ })).toBeVisible();
+  await expect(question.getByTestId('bootstrap-question-computer')).toBeVisible();
+  await expect(question.getByTestId('setup-question-on-computer')).toBeVisible();
+  await expect(question.getByTestId('setup-question-not-now')).toBeVisible();
   await page.screenshot({ path: `${E2E_DIR}-results/bootstrap-np07-waiting-desk.png`, fullPage: true });
 
-  // (b) the owner approves the Go install on the computer
-  await row.getByRole('link', { name: 'Open Desk' }).click();
-  await expect(page).toHaveURL(/\/desk/);
-  await approveToolOnComputer(nextJob);
+  // (b) the owner approves the Go install on the computer, without leaving the setup page
+  await approveToolOnComputer(nextJob, { inline: true });
+  await expect(page).toHaveURL(new RegExp(`/new/${nextJob}`));
 
   // (c) the step runs again, the download fails and the tools line shows the failure
   await expect
