@@ -98,6 +98,22 @@ describe('shared package caches (one set per runner)', () => {
     expect(CACHE_ENV_KEYS).not.toContain('GRADLE_OPTS');
   });
 
+  it('AOM_MAVEN_REPO names the shared Maven repository (Claude Code scrubs MAVEN_OPTS from its shells)', async () => {
+    const paths = runnerPaths(tmp());
+    const sb = await ensureSandbox(paths, A1, 'Ada');
+    const agent = sandboxEnv(sb);
+    expect(agent.AOM_MAVEN_REPO).toBe(join(paths.root, 'cache', 'maven'));
+    expect(agent.MAVEN_OPTS).toBe(`-Dmaven.repo.local=${agent.AOM_MAVEN_REPO}`);
+    const { cacheRoot: _root, ...noCache } = sb;
+    expect(sandboxEnv(noCache).AOM_MAVEN_REPO).toBeUndefined();
+    const env = cacheEnv('/r/cache');
+    // cacheEnv is unchanged: MAVEN_OPTS for runs and runtimes without the scrub, no runner variable, no JVM proxy
+    expect(env.MAVEN_OPTS).toBe(`-Dmaven.repo.local=${join('/r/cache', 'maven')}`);
+    expect(env.AOM_MAVEN_REPO).toBeUndefined();
+    expect(env.JDK_JAVA_OPTIONS).toBeUndefined();
+    expect(CACHE_ENV_KEYS).toContain('AOM_MAVEN_REPO');
+  });
+
   it('the shared Gradle folder is handed out without a gradle.properties (file, link or folder)', async () => {
     const root = join(tmp(), 'cache');
     await ensureSharedCaches(root);
@@ -195,6 +211,7 @@ describe('shared package caches (one set per runner)', () => {
       'MAVEN_OPTS',
       'GRADLE_USER_HOME',
       'AOM_GRADLE_HOME',
+      'AOM_MAVEN_REPO',
       'MSBUILDDISABLENODEREUSE',
       'DOTNET_PROCESSOR_COUNT',
       'EnableSourceControlManagerQueries',

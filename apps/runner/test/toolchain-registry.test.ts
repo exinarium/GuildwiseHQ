@@ -19,6 +19,7 @@ import {
   describeToolchains,
   detectToolchains,
   GRADLE_HOME_NOTE,
+  MAVEN_REPO_NOTE,
   ToolchainRegistry,
   toolchainNote,
   toolchainRpc,
@@ -498,6 +499,15 @@ describe('agent toolchain registry', () => {
     expect(line).toContain(GRADLE_HOME_NOTE);
     expect(GRADLE_HOME_NOTE).toContain('export GRADLE_USER_HOME="$AOM_GRADLE_HOME"');
     expect(GRADLE_HOME_NOTE).toContain('Each Bash call is a new shell');
+  });
+
+  it('the agent instruction line says to pass the Maven repository from AOM_MAVEN_REPO on the Maven command line', () => {
+    const line = toolchainNote('jdk 21');
+    expect(line).toContain(MAVEN_REPO_NOTE);
+    expect(MAVEN_REPO_NOTE).toContain('mvn -Dmaven.repo.local="$AOM_MAVEN_REPO"');
+    // one line, after the Gradle note
+    expect(line).not.toContain('\n');
+    expect(line.indexOf(MAVEN_REPO_NOTE)).toBeGreaterThan(line.indexOf(GRADLE_HOME_NOTE));
   });
 
   it('sandbox env carries the toolchain variables but cannot be overridden by them', () => {

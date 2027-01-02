@@ -9,13 +9,13 @@ import { type EgressProxy, type EgressRoute, startEgressProxy } from '../sandbox
 import {
   type HarnessSandboxInput,
   harnessBwrapArgs,
-  proxyEnv,
   REAL_SHELL_IN_BOX,
   realShellPath,
   shellShimScript,
   type WrappedCommand,
   wrapInHarnessSandbox,
 } from '../sandbox/harness-sandbox.ts';
+import { withProxyEnv } from '../sandbox/java-proxy.ts';
 import { TEST_SERVICE_ROLES } from '../sandbox/test-services.ts';
 import { REGISTRY_DOMAINS } from './claude-policy.ts';
 
@@ -206,7 +206,7 @@ export async function launchInHarnessSandbox(l: HarnessLaunch): Promise<Launched
 
 /** The environment the CLI of a harness launch starts with (before the box adds the shim folder to PATH). */
 export function harnessCliEnv(l: HarnessLaunch, shimDir?: string): Record<string, string> {
-  const env = { ...l.cmd.env, ...proxyEnv(BRIDGE_PORT) };
+  const env = withProxyEnv(l.cmd.env, BRIDGE_PORT);
   if (shimDir) env.SHELL = join(shimDir, 'bash');
   // GWP-638: the CLI of an aom-only session, and every shell it starts, gets no variable that makes bash run a startup file or an
   // imported function. Only then: the tester's BASH_ENV bridges (GWP-102) live in sessions with a full shell.

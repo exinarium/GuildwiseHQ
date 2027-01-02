@@ -136,6 +136,7 @@ export const CACHE_ENV_KEYS: string[] = [
   ...Object.keys(dotnetEnv('/')),
   'NUGET_FALLBACK_PACKAGES',
   'AOM_GRADLE_HOME',
+  'AOM_MAVEN_REPO',
 ];
 
 /** The user's own NuGet packages folder, when it exists: offered to the agents as a read-only NuGet fallback folder. */
@@ -429,6 +430,8 @@ export function sandboxEnv(
     // GRADLE_USER_HOME under a plain name: Claude Code's subprocess scrub removes GRADLE_USER_HOME (and any JVM option
     // naming gradle.user.home) from every shell, so the agent's instructions say to export GRADLE_USER_HOME from this.
     ...(sb.cacheRoot ? { AOM_GRADLE_HOME: sharedCacheDir(sb.cacheRoot, 'gradle') } : {}),
+    // the Maven repository the same way: the scrub removes MAVEN_OPTS, so the agent passes -Dmaven.repo.local from this
+    ...(sb.cacheRoot ? { AOM_MAVEN_REPO: sharedCacheDir(sb.cacheRoot, 'maven') } : {}),
     TMPDIR: sb.tmp,
     TMP: sb.tmp,
     TEMP: sb.tmp,
