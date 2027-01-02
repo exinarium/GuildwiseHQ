@@ -64,6 +64,12 @@ const config = defineConfig({
       dependencies: ['desk-mark-read'],
     },
     { name: 'chat', testMatch: 'chat.spec.ts', dependencies: ['desk-mark-read'] },
+    // The instruction block is the same for two builders on two cards; per-shift text is not in it, the rules are.
+    {
+      name: 'shift-instruction-block',
+      testMatch: 'shift-instruction-block.spec.ts',
+      dependencies: ['desk-mark-read'],
+    },
     // No "post as" app on TOY: the builder commits keep today's identity and no credential lands in git config or logs.
     { name: 'post-as-fallback', testMatch: 'post-as-fallback.spec.ts', dependencies: ['core-loop'] },
     { name: 'ceo-chat', testMatch: 'ceo-chat.spec.ts', dependencies: ['chat'] },
