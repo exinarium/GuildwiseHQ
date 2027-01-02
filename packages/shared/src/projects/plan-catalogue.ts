@@ -6,7 +6,9 @@
 
 import { CREW_PRESETS, type CrewId, type CrewPreset } from '../crews/index.ts';
 import { STARTERS, type StarterId } from '../stacks/catalogue.ts';
+import { getBuiltinWorkflow } from '../workflows/builtin/index.ts';
 import { BUSINESS_WORKFLOW_KEY } from '../workflows/business.ts';
+import type { WorkflowDefinition } from '../workflows/schema.ts';
 
 export interface BuiltWithTool {
   id: string;
@@ -90,4 +92,12 @@ export const PLAN_CREW_PRESETS: readonly CrewPreset[] = CREW_PRESETS;
 
 export function planCrewPreset(id: string): CrewPreset | undefined {
   return CREW_PRESETS.find((c) => c.id === (id as CrewId));
+}
+
+/**
+ * The workflow a new project built with `builtWithId` starts on: the Built with option's workflow, else the newest
+ * built-in `code` (the server's default for a code project).
+ */
+export function workflowForPlan(builtWithId: string | null | undefined): WorkflowDefinition | undefined {
+  return getBuiltinWorkflow((builtWithId ? builtWithOption(builtWithId)?.workflowKey : null) ?? 'code');
 }

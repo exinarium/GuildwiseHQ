@@ -179,15 +179,17 @@ describe('desk notice: the design step on with no architect hired', () => {
 
   it('a card waiting in the design stage says an architect must be hired', async () => {
     await team({ architect: false });
-    const card = await w.card({ designNeeded: true });
+    // Without an architect a build card skips design; an investigation-only card waits for one.
+    const card = await w.card({ title: 'compare', investigationOnly: true, fields: SHORT });
     const board = await ok<any>(w.t.req('GET', `/api/board?projectId=${w.projectId}`, { cookie: cookie() }));
     const entry = board.columns.flatMap((c: any) => c.cards).find((c: any) => c.id === card.id);
     expect(entry.workability).toMatchObject({
       ok: false,
       level: 'blocked',
       hire: { roleKey: 'architect', seniority: 'senior' },
+      nobody: true,
     });
-    expect(entry.workability.reason).toMatch(/no architect is hired/i);
+    expect(entry.workability.reason).toBe('Waits for an architect: nobody on this team does that');
   });
 });
 

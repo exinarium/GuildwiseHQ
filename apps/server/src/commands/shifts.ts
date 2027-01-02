@@ -70,6 +70,7 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row } from '../db/sql.ts';
 import { afterCommit, type Tx } from '../db/tx.ts';
 import { dependencyStates } from '../dispatcher/dependencies.ts';
+import { designNeededAtMove } from '../dispatcher/staffing.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { applyReleasePrepReport, endReleasePrepShift } from '../release/docs-prep-tasks.ts';
 import { appIdentityAlertEvents } from './app-identity-alert.ts';
@@ -324,6 +325,8 @@ export async function applyShiftReport(
   }
   const agent = await one(tx, 'SELECT * FROM agents WHERE id=$1', [shift.agent_id]);
   if (!agent) return { accepted: false, error: 'agent not found' };
+  // The role the shift works as: a stand-in's acting role (the reviewer testing for a tester), else the agent's own.
+  const workRole = (shift.acting_role as string | null) ?? (agent.role_key as string);
 
   if (report.kind === 'comment') {
     // A handoff the runner's checks refused: the comment carries the results (stored on the card, desk alert when broken).
@@ -369,7 +372,27 @@ export async function applyShiftReport(
     };
   }
   const payloadData = data.data as Record<string, any>;
-  const workflowCard = workflowView(card);
+  let workflowCard = workflowView(card);
+  // The design decision at the move into the design stage, with the crew as it is now: no architect, no design; an
+  // architect hired since the card was filed without one designs it.
+  if (outcome.kind === 'success') {
+    const project = await one(tx, 'SELECT design_step FROM projects WHERE id=$1', [card.project_id]);
+    const designNeeded = await designNeededAtMove(tx, card, wf.definition, project, workflowCard, outcome.id);
+    if (designNeeded !== null && designNeeded !== workflowCard.designNeeded) {
+      workflowCard = { ...workflowCard, designNeeded };
+      await ctx.store.append(
+        [
+          {
+            streamId: streamId.card(card.id),
+            event: { type: 'CardUpdated', payload: { cardId: card.id, changes: { designNeeded } } },
+            actor: SYSTEM_ACTOR,
+            scope: projectScope(card.org_id, card.project_id),
+          },
+        ],
+        { tx },
+      );
+    }
+  }
   let resolved: ReturnType<typeof resolveOutcome>;
   try {
     resolved = resolveOutcome(wf.definition, workflowCard, card.stage, outcome.id);
@@ -602,7 +625,7 @@ export async function applyShiftReport(
               `SELECT 1 AS ok FROM agents a WHERE a.org_id=$1 AND a.status='active' AND a.paused_at IS NULL AND NOT a.is_devops
                   AND a.role_key=$2 AND a.id <> $3 AND NOT (a.id = ANY ($5::uuid[])) AND a.seniority='senior'
                   AND (a.allowed_project_ids IS NULL OR $4::uuid = ANY (a.allowed_project_ids)) LIMIT 1`,
-              [card.org_id, agent.role_key, agent.id, card.project_id, card.excluded_agent_ids ?? []],
+              [card.org_id, workRole, agent.id, card.project_id, card.excluded_agent_ids ?? []],
             )
           : null;
       main = mk({
@@ -674,7 +697,7 @@ export async function applyShiftReport(
     case 'TestPassed':
     case 'TestFailed': {
       const ev = payloadData as TestEvidence;
-      if (agent.role_key === 'tester') followUps.push(...e2eResolvedEvents(card, ev, agent.id));
+      if (workRole === 'tester') followUps.push(...e2eResolvedEvents(card, ev, agent.id));
       if (isSuiteCard(card.card_type, card.origin)) {
         // P4: the regression loop redeploys and reruns on the tester's word, so a failure must say what the target runs.
         if (

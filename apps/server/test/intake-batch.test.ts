@@ -18,6 +18,8 @@ beforeAll(async () => {
   await q('TRUNCATE intakes, intake_cards, ba_tasks, intake_batches, intake_batch_items CASCADE');
   r = await w.connectRunner();
   for (const n of ['Ben', 'Bea', 'Bob']) await w.hire(n, 'ba', 'senior');
+  // the BA's "design needed" holds only while an architect is on the team
+  await w.hire('Ari', 'architect', 'senior');
 });
 afterAll(async () => {
   r.close();

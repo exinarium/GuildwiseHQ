@@ -1,8 +1,11 @@
 import {
+  BUILDER_GUARDED_ROLES,
+  BUILTIN_WORKFLOWS,
   DESIGN_REVIEW_CAPABILITY,
   DESIGN_REVIEW_STAGE,
   POST_AS_CAPABILITY,
   READONLY_DESIGN_CAPABILITY,
+  STAND_INS,
 } from '@aom/shared';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { platformPausedSql } from '../platform-team/pause.ts';
@@ -69,6 +72,45 @@ export function agentView(a: Row, capabilities: string[]): AgentView {
 export const stageRoleSql = (c: string, st: string): string =>
   `(CASE WHEN ${st}.claim_role = 'builder' AND ${c}.investigation->>'testsOnly' = 'true' THEN 'tester' ELSE ${st}.claim_role END)`;
 
+/** A SQL text literal of a constant (role keys and workflow keys from shared code, never user input). */
+const lit = (v: string): string => `'${v.replace(/'/g, "''")}'`;
+
+/**
+ * An active agent of role `role` (a SQL expression) may work card `c`'s project: the organization has one whose
+ * allow-list is open or names the project. Org-wide agents count for every project.
+ */
+export const roleHiredSql = (role: string): string => `EXISTS (
+            SELECT 1 FROM agents fa WHERE fa.org_id = c.org_id AND fa.status = 'active' AND fa.role_key = ${role}
+               AND (fa.allowed_project_ids IS NULL OR c.project_id = ANY (fa.allowed_project_ids)))`;
+
+const BUILTIN_KEYS_SQL = `ARRAY[${[...new Set(BUILTIN_WORKFLOWS.map((w) => w.key))].map(lit).join(',')}]::text[]`;
+
+/** Card `c` runs a built-in workflow or a project variant of one: the stand-ins of `STAND_INS` apply to it. */
+export const builtInDerivedSql = `EXISTS (SELECT 1 FROM workflow_versions sv WHERE sv.id = c.workflow_version_id
+        AND (sv.key = ANY (${BUILTIN_KEYS_SQL}) OR sv.base_key = ANY (${BUILTIN_KEYS_SQL})))`;
+
+/**
+ * The stand-in part of the role clause (shared `STAND_INS`): agent role `roleKey` takes stage `st` of a built-in
+ * workflow as a stand-in while nobody of the stage role, its declared fallback or an earlier stand-in is on the project.
+ * A tests-only build (stage role `tester` through stageRoleSql) gets no stand-in.
+ */
+export function standInSql(roleKey: string): string {
+  const whens = Object.entries(STAND_INS).map(([stageRole, chain]) => {
+    const alts = chain.map((role, i) => {
+      const earlier = chain
+        .slice(0, i)
+        .map((r) => ` AND NOT ${roleHiredSql(lit(r))}`)
+        .join('');
+      return `(${roleKey} = ${lit(role)}${earlier})`;
+    });
+    return `WHEN ${lit(stageRole)} THEN (${alts.join(' OR ')})`;
+  });
+  return `(${stageRoleSql('c', 'st')} = st.claim_role AND NOT ${roleHiredSql('st.claim_role')}
+        AND (st.fallback_role IS NULL OR NOT ${roleHiredSql('st.fallback_role')})
+        AND (CASE st.claim_role ${whens.join(' ')} ELSE false END)
+        AND ${builtInDerivedSql})`;
+}
+
 /**
  * How the eligibility clauses name the agent they test: the dispatcher binds one agent as query parameters
  * ($1..$8); the workability check (`queries/workability.ts`) tests every hired agent of a card's scope in one query,
@@ -124,16 +166,25 @@ export function eligibility(A: AgentRefs) {
       AND EXISTS (SELECT 1 FROM workstations aw JOIN project_members apm ON apm.user_id = aw.user_id
                    WHERE aw.id = ${A.workstationId} AND apm.project_id = c.project_id AND apm.status = 'active')`,
     // A stage with a `fallback_role` (the QA steps: tester, else BA) is also taken by the fallback role while the
-    // organization has no active agent of the stage's own role that may work the project.
+    // organization has no active agent of the stage's own role that may work the project. After that, on a built-in
+    // workflow, a stand-in (shared STAND_INS: the BA plans, the reviewer tests, the builder writes the docs) while
+    // nobody earlier in the chain is on the project. Evaluated at claim time, never stored: a role hired later takes over.
     role: `st.kind = 'agent' AND (${stageRoleSql('c', 'st')} = ${A.roleKey}
-      OR (st.fallback_role = ${A.roleKey} AND NOT EXISTS (
-            SELECT 1 FROM agents fa WHERE fa.org_id = c.org_id AND fa.status = 'active' AND fa.role_key = st.claim_role
-               AND (fa.allowed_project_ids IS NULL OR c.project_id = ANY (fa.allowed_project_ids)))))`,
+      OR (st.fallback_role = ${A.roleKey} AND NOT ${roleHiredSql('st.claim_role')})
+      OR ${standInSql(A.roleKey)})`,
     senior: `(NOT st.senior_only OR ${A.senior})`,
     // The review guard: nobody reviews their own work, and a second approval comes from someone else. The list is filled
     // when review is requested (projections/cards.ts) and may still be set when a card goes back to a build stage (a
     // rebase conflict): a build stage never reads it, so a builder is never kept from a card because they worked it before.
     reviewGuard: `(st.claim_role = 'builder' OR NOT (${A.id} = ANY (c.excluded_agent_ids)))`,
+    // The builder of a card never reviews or tests it (a stand-in could otherwise be its builder). The tester who wrote a
+    // tests-only change still works every tester stage of that card (its build in rework, QA steps, Test, smoke runs).
+    builderGuard: `(${stageRoleSql('c', 'st')} NOT IN (${BUILDER_GUARDED_ROLES.map(lit).join(',')})
+      OR (${stageRoleSql('c', 'st')} = 'tester' AND c.investigation->>'testsOnly' = 'true')
+      OR NOT EXISTS (SELECT 1 FROM shifts bs JOIN workflow_stages bps
+                      ON bps.workflow_version_id = c.workflow_version_id AND bps.stage_id = bs.stage
+                     WHERE bs.card_id = c.id AND bs.kind = 'card' AND bs.agent_id = ${A.id} AND bps.claim_role = 'builder'
+                       AND bs.outcome IS DISTINCT FROM 'rejected'))`,
     tier: `(c.risk_tier IS NULL OR c.risk_tier = ANY (${A.riskTiers}))`,
     caps: `c.required_capabilities <@ ${A.capabilities}`,
     home: `(c.home_workstation_id IS NULL OR c.home_workstation_id = ${A.workstationId})`,
@@ -277,6 +328,7 @@ WHERE c.status = 'queued'
   AND ${E.role}
   AND ${E.senior}
   AND ${E.reviewGuard}
+  AND ${E.builderGuard}
   AND ${E.tier}
   AND ${E.caps}
   AND ${E.home}

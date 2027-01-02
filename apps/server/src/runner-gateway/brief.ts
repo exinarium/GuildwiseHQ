@@ -141,6 +141,25 @@ export function agentSpec(a: Row): AgentRuntimeSpec {
   };
 }
 
+/**
+ * The agent as it works a card shift: a stand-in shift (`shifts.acting_role`: nobody of the stage's role is on the
+ * project) works as that role, with its instructions and its default permissions, still limited to the agent's own
+ * repositories and risk tiers. Every other shift: the agent row as it is.
+ */
+export async function actingAgentRow(db: Queryable, shift: Row | null | undefined, agent: Row): Promise<Row> {
+  const acting = shift?.acting_role as string | null | undefined;
+  if (!acting || acting === agent.role_key) return agent;
+  const role = await loadRole(db, agent.org_id as string, acting);
+  if (!role) return agent;
+  const own = AgentPermissionsSchema.parse(agent.permissions);
+  return {
+    ...agent,
+    role_key: acting,
+    role_version: role.version,
+    permissions: { ...role.definition.permissions, repoIds: own.repoIds, riskTiers: own.riskTiers },
+  };
+}
+
 /** `{packAgent}` for an agent hired onto a seat as a pack agent (what its instructions say it works as), else nothing. */
 export function packAgentOf(a: Row): { packAgent?: PackAgentBrief } {
   const p = a.pack_persona as PackPersonaRef | null | undefined;
@@ -607,8 +626,9 @@ export async function buildBrief(
   opts: { vaultAvailable?: boolean; readOnly?: boolean; fullThread?: boolean } = {},
 ): Promise<ShiftBrief | null> {
   const card = await one(ctx.pool, 'SELECT * FROM cards WHERE id=$1', [shift.card_id]);
-  const agent = await one(ctx.pool, 'SELECT * FROM agents WHERE id=$1', [shift.agent_id]);
-  if (!card || !agent) return null;
+  const ownAgent = await one(ctx.pool, 'SELECT * FROM agents WHERE id=$1', [shift.agent_id]);
+  if (!card || !ownAgent) return null;
+  const agent = await actingAgentRow(ctx.pool, shift, ownAgent);
   const project = (await one(ctx.pool, 'SELECT * FROM projects WHERE id=$1', [card.project_id])) as Row;
   const wf = await loadWorkflowById(ctx.pool, card.workflow_version_id);
   const stage = wf ? getStage(wf.definition, shift.stage ?? card.stage) : undefined;
@@ -1320,8 +1340,9 @@ export async function testServicesFor(
 
 export async function buildShiftStart(ctx: Ctx, claim: ClaimResult): Promise<ShiftStartPayload | null> {
   const shift = await one(ctx.pool, 'SELECT * FROM shifts WHERE id=$1', [claim.shiftId]);
-  const agent = await one(ctx.pool, 'SELECT * FROM agents WHERE id=$1', [claim.agentId]);
-  if (!shift || !agent) return null;
+  const ownAgent = await one(ctx.pool, 'SELECT * FROM agents WHERE id=$1', [claim.agentId]);
+  if (!shift || !ownAgent) return null;
+  const agent = await actingAgentRow(ctx.pool, shift, ownAgent);
   let brief = await buildBrief(ctx, shift, { readOnly: !!claim.worktree?.readOnly });
   if (!brief) return null;
   const worktree: WorktreeSpec | null = claim.worktree

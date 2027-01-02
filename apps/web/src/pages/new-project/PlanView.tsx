@@ -6,6 +6,7 @@ import {
   BUILT_WITH_OPTIONS,
   builtWithOption,
   type CrewId,
+  crewCoverageLine,
   DEVOPS_FALLBACK,
   devopsNameOr,
   keyFromName,
@@ -18,6 +19,7 @@ import {
   toolsForBuiltWith,
   withBuiltWith,
   withCeoName,
+  workflowForPlan,
 } from '@aom/shared';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
@@ -314,6 +316,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
               computerName={computer}
               devopsName={devopsName}
             />
+            <CrewCoverage plan={local} />
           </Section>
 
           <Section {...sectionProps('tools')} title={W.W_TOOLS(computer)}>
@@ -578,5 +581,18 @@ function Section({
         </div>
       )}
     </section>
+  );
+}
+
+/** One line: what the chosen crew leaves out or covers with a stand-in on the project's workflow (nothing for a full crew). */
+export function CrewCoverage({ plan }: { plan: Pick<ProjectPlan, 'crew' | 'builtWith'> }) {
+  const crew = planCrewPreset(plan.crew.preset);
+  const def = workflowForPlan(plan.builtWith.chosen);
+  const line = crew && def ? crewCoverageLine(crew, def) : null;
+  if (!line) return null;
+  return (
+    <p data-testid="plan-crew-coverage" className="mt-2 text-sm text-muted">
+      {line}
+    </p>
   );
 }

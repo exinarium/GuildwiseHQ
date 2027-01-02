@@ -501,6 +501,8 @@ describe('bug intake', () => {
     });
 
     it('(b) specifies the draft by itself when a repository is added, with the events of a manual Specify', async () => {
+      // a bug card goes to the design step only while an architect is hired (without one it skips design)
+      await w.hire('Arch', 'architect', 'senior');
       const out = await report('nr2');
       expect((await q('SELECT status FROM cards WHERE id=$1', [out.cardId]))[0]?.status).toBe('draft');
       await ok(
