@@ -434,6 +434,27 @@ export function starterProjectName(remote: string | null | undefined): string {
   return /^[a-z0-9][a-z0-9-]{0,62}$/.test(name) ? name : 'app';
 }
 
+/**
+ * The hint after the locked install that follows an added starter: the install should write only ignored folders, so
+ * a worktree that is no longer clean is named (the commit stands either way).
+ */
+export async function afterInstallHint(repo: string, installed: boolean): Promise<string | undefined> {
+  const hints: string[] = [];
+  if (!installed) hints.push('The packages are not installed yet: run `aom devops install pnpm`.');
+  const s = await git(repo, ['status', '--porcelain=v1', '--untracked-files=all']);
+  const lines = s.stdout.split('\n').filter(Boolean);
+  if (s.exitCode !== 0)
+    hints.push('The state of the worktree after the install could not be read: run `git status`.');
+  else if (lines.length > 0)
+    hints.push(
+      `The install changed ${lines.length} file${lines.length === 1 ? '' : 's'} in the worktree (${lines
+        .slice(0, 5)
+        .map((l) => l.slice(3))
+        .join(', ')}${lines.length > 5 ? ', …' : ''}): check them with \`git status\` before you commit.`,
+    );
+  return hints.length ? hints.join('\n') : undefined;
+}
+
 /** What `aom starter add` prints, its exit code and the card note. */
 export interface StarterAddAnswer {
   status: AddStarterResult['status'];

@@ -1702,7 +1702,8 @@ The runner adds a catalogue starter that allows it (today only `capacitor-web-ga
 the starter in its own staging folder, copies the files a new project would commit beside the existing ones, and commits
 them. Nothing existing is changed; files in the way stop the run and are named. It takes the starter name only (no
 option, path or second word). Exit 0: added, or already present; 1: refused, files in the way, or failed (nothing was
-changed). The result is posted on the card. See "Adding a starter to an existing repository" in
+changed). After the commit the runner runs the locked package install (as `aom devops install pnpm`); when it fails, or
+leaves the worktree not clean, the answer says so. The result is posted on the card. See "Adding a starter to an existing repository" in
 `docs/STACK-CATALOGUE.md`.
 
 **Exit codes:**

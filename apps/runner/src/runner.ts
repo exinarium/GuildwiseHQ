@@ -641,7 +641,12 @@ import { repairVulnerablePnpm } from './toolchain/pnpm.ts';
 import { prepareWorktree, prepNote } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
-import { addStarterToRepo, starterAddAnswer, starterProjectName } from './toolchain/starter-add.ts';
+import {
+  addStarterToRepo,
+  afterInstallHint,
+  starterAddAnswer,
+  starterProjectName,
+} from './toolchain/starter-add.ts';
 import { createStarter } from './toolchain/starter-run.ts';
 import type { Platform } from './toolchain/types.ts';
 import {
@@ -4515,7 +4520,7 @@ export class Runner {
       ).catch(
         (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }) as IpcRpcResponse,
       );
-      if (!inst.ok) installHint = 'The packages are not installed yet: run `aom devops install pnpm`.';
+      installHint = await afterInstallHint(r.dir, inst.ok);
     }
     return starterAddAnswer(r.starterId, res, installHint);
   }

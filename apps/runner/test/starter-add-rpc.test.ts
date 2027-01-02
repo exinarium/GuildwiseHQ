@@ -1,10 +1,12 @@
-import { mkdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { CheckEvidence } from '@aom/shared';
 import { describe, expect, it, vi } from 'vitest';
 import { IpcServer } from '../src/ipc/server.ts';
 import { runnerPaths } from '../src/paths.ts';
 import { ShiftSupervisor } from '../src/shifts/supervisor.ts';
-import { starterAddAnswer, starterProjectName } from '../src/toolchain/starter-add.ts';
+import { afterInstallHint, starterAddAnswer, starterProjectName } from '../src/toolchain/starter-add.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -145,5 +147,37 @@ describe('starter add helpers', () => {
         'run aom devops install pnpm',
       ).result.message,
     ).toContain('aom devops install pnpm');
+  });
+});
+
+describe('the hint after the install that follows an added starter', () => {
+  const repo = () => {
+    const dir = tmp('starter-install-');
+    const git = (...args: string[]) =>
+      execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: dir });
+    git('init', '-q');
+    writeFileSync(join(dir, '.gitignore'), 'node_modules/\n');
+    writeFileSync(join(dir, 'package.json'), '{}\n');
+    git('add', '-A');
+    git('commit', '-qm', 'start');
+    return dir;
+  };
+
+  it('says nothing when the install worked and wrote only ignored folders', async () => {
+    const dir = repo();
+    mkdirSync(join(dir, 'node_modules', 'x'), { recursive: true });
+    writeFileSync(join(dir, 'node_modules', 'x', 'i.js'), '1');
+    expect(await afterInstallHint(dir, true)).toBeUndefined();
+  });
+
+  it('names the files an install changed, and the install command when it failed', async () => {
+    const dir = repo();
+    writeFileSync(join(dir, 'package.json'), '{"x":1}\n');
+    writeFileSync(join(dir, 'new.txt'), 'n');
+    const hint = (await afterInstallHint(dir, false)) ?? '';
+    expect(hint).toContain('aom devops install pnpm');
+    expect(hint).toContain('The install changed 2 files');
+    expect(hint).toContain('package.json');
+    expect(hint).toContain('new.txt');
   });
 });

@@ -148,6 +148,13 @@ AOM_WEB_GAME_REAL=1 AOM_WEB_GAME_NODE_BIN=/path/to/node-24/bin pnpm --filter @ao
 AOM_WEB_GAME_OUT=/some/dir    # keeps the check output, the APK and the screenshots
 ```
 
+The same file has a second case, "added later": the example game becomes an upload's first commit (`README.md` and
+`game/`), the starter is added to a card worktree with the code behind `aom starter add`, and the same check must pass
+with an Android debug build. It also proves that `game/` keeps every byte and that `package.json`, `pnpm-lock.yaml`,
+`scripts/check.mjs` and `docs/PLAYBOOK.md` equal those of a project created from the starter on the same day. Run only
+that case with `-t "added later"`; with `AOM_WEB_GAME_OUT` it writes `added-later.txt` (the commit, its message, the check
+summary, the APK path and size).
+
 A failure names the starter id, the phase (tools, create step, identify, deps, start), the command and the last 8 KiB of
 output. When a tool version drifts, install the new version, run the test, then change the pin and the create command
 together. Astro's creator looks up `github.com` and only works where name resolution works, as it does in the deps box.
