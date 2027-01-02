@@ -76,7 +76,8 @@ import { appIdentityAlertEvents } from './app-identity-alert.ts';
 import { baFinalizeEvents } from './ba-finalize.ts';
 import { applyBaTaskReport, endBaTaskShift } from './ba-tasks.ts';
 import { checkBriefNote } from './brief-check.ts';
-import { cardView, workflowView } from './cards.ts';
+import { cancelCardIn, cardView, workflowView } from './cards.ts';
+import { rejectGameFilesForCard } from './game-files.ts';
 import { markAccountOut } from './claude-accounts.ts';
 import { agentActor, cardMessage, orgScope, projectScope, runnerActor, SYSTEM_ACTOR } from './common.ts';
 import { cardConflictAttemptEvents } from './conflict-attempts.ts';
@@ -2117,6 +2118,21 @@ export async function applyShiftRejected(
       if (atLimit) ev.event.payload.rejectionLimit = atLimit;
     }
   await ctx.store.append(released, { tx });
+  // The runner could not bring a person's game files in: the version is not added, with its plain reason, and the
+  // card that was to bring them in is stopped (the person adds the files again).
+  const filesRejected =
+    msg.reason === 'internal' ? await rejectGameFilesForCard(tx, card.id, msg.detail ?? '', ctx.clock.now()) : null;
+  if (filesRejected) {
+    const fresh = await one(tx, 'SELECT * FROM cards WHERE id=$1', [card.id]);
+    if (fresh && filesRejected.userId && !['done', 'cancelled'].includes(fresh.status)) {
+      const who = { id: filesRejected.userId, displayName: '' };
+      const to = await cancelCardIn(ctx, tx, who, fresh, 'game files could not be added', {
+        actor: SYSTEM_ACTOR,
+        note: "The person's game files could not be added (the files changed on the way or are gone). They can add them again from the project page.",
+      });
+      if (to) deliverTo.add(to);
+    }
+  }
   return deliverTo.size ? { deliverTo: [...deliverTo] } : undefined;
 }
 
