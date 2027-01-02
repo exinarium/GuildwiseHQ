@@ -29,7 +29,8 @@ beforeAll(async () => {
      VALUES ($1,$2,$3,'unclaimed','fp-1','normal','{"title":"Builder queue is long"}',3,'open',now(),now())`,
     [signalId, w.owner.id, w.projectId],
   );
-  // The owner approved 3 builders and 2 reviewers; the project has 1 of each.
+  // The owner approved 3 builders and 2 reviewers; the project has 1 of each. The shape the setup records: only the
+  // roles it staffs, so the tester and writer the owner set to 0 are missing.
   await q(`UPDATE projects SET approved_crew=$2::jsonb WHERE id=$1`, [
     w.projectId,
     JSON.stringify({
@@ -37,7 +38,6 @@ beforeAll(async () => {
         { roleKey: 'ba', count: 1 },
         { roleKey: 'builder', count: 3 },
         { roleKey: 'reviewer', count: 2 },
-        { roleKey: 'tester', count: 0 },
       ],
       reusedAgentIds: [],
       hiredAgentIds: [],

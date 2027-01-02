@@ -74,12 +74,12 @@ export async function staffingGap(env: ActionEnv, roleKey: string, projectId: st
     [projectId, env.orgId],
   );
   if (!p) return false;
-  // The owner's count wins: a role the owner set to 0 on the plan is not a gap.
+  // The owner's count wins: a role the owner set to 0 on the plan (missing from the approved crew) is not a gap.
   if (approvedCount(p.approved_crew, roleKey) === 0) return false;
   const wf = getBuiltinWorkflow(p.workflow_key ?? 'code');
   if (!wf) return false;
   // With an approved crew, docs are on only when it has a writer; without one the writer counts as needed.
-  const docs = p.approved_crew ? (approvedCount(p.approved_crew, 'writer') ?? 0) > 0 : true;
+  const docs = (approvedCount(p.approved_crew, 'writer') ?? 1) > 0;
   if (!crewMinimum({ workflow: wf, docs }).some((r) => r.roleKey === roleKey)) return false;
   const have = await one<{ n: string }>(
     env.ctx.pool,
@@ -97,10 +97,13 @@ export interface ApprovedCrew {
   hiredAgentIds?: string[];
 }
 
-/** The owner's approved count of a role; null when the project has no recorded crew or the role is not in it. */
+/**
+ * The owner's approved count of a role; null when the project has no recorded crew. The setup records only the roles
+ * it staffs (count 1 or more), so a role missing from a recorded crew is one the owner set to 0 on the plan.
+ */
 export function approvedCount(crew: ApprovedCrew | null | undefined, roleKey: string): number | null {
-  const r = crew?.roles?.find((x) => x.roleKey === roleKey);
-  return r ? r.count : null;
+  if (!crew?.roles) return null;
+  return crew.roles.find((x) => x.roleKey === roleKey)?.count ?? 0;
 }
 
 /**
