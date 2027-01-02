@@ -20,8 +20,12 @@ const BRINGER = {
 };
 const HOME = paths.runnerHome('bring-in');
 const ROOTS = join(E2E_DIR, 'bring-in-repos');
-const NOT_RECOGNISED =
-  'Atlas did not recognise what this is built with. Nothing is guessed: choose it yourself, or start and let the team find out.';
+const FALLBACK = 'the DevOps engineer';
+/** The DevOps engineer of the computer under test (its own name), or the fallback words when it has none. */
+let devops = FALLBACK;
+const devopsStart = () => devops.charAt(0).toUpperCase() + devops.slice(1);
+const NOT_RECOGNISED = () =>
+  `${devopsStart()} did not recognise what this is built with. Nothing is guessed: choose it yourself, or start and let the team find out.`;
 const COMPUTER = 'Bring Box';
 
 let api: APIRequestContext;
@@ -170,6 +174,15 @@ test.beforeAll(async ({ browser }) => {
   startRunner({}, HOME);
   await connected(true);
   wsId = ((await (await api.get('/api/workstations')).json()).workstations as any[])[0].id;
+  const agents = ((await (await api.get('/api/agents')).json()).agents ?? []) as {
+    isDevops?: boolean;
+    status?: string;
+    workstationId?: string;
+    name?: string;
+  }[];
+  devops =
+    agents.find((a) => a.isDevops && a.status === 'active' && a.workstationId === wsId)?.name?.trim() ||
+    FALLBACK;
 });
 test.afterAll(async () => {
   killRunner('SIGTERM', HOME);
@@ -184,7 +197,7 @@ test('empty state: "I already have code" sits beside the sentence and opens the 
   await tile.click();
   await expect(page.getByTestId('bring-picker')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Which repository?' })).toBeVisible();
-  await expect(page.getByText(`Atlas reads it on ${COMPUTER}.`, { exact: false })).toBeVisible();
+  await expect(page.getByText(`${devopsStart()} reads it on ${COMPUTER}.`, { exact: false })).toBeVisible();
   await expect(page.getByTestId('bring-empty')).toHaveText(
     'No repositories to show yet. Paste the address of one, or connect your code first.',
   );
@@ -289,9 +302,9 @@ test('an unknown stack says plainly it was not recognised; Built with is empty; 
   await toPicker();
   await page.getByTestId('bring-local-mystery-build').click();
   await expect(page.getByTestId('plan-view')).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByTestId('plan-summary-built')).toHaveText(NOT_RECOGNISED);
+  await expect(page.getByTestId('plan-summary-built')).toHaveText(NOT_RECOGNISED());
   await openSection('built');
-  await expect(page.getByTestId('plan-not-recognised')).toHaveText(NOT_RECOGNISED);
+  await expect(page.getByTestId('plan-not-recognised')).toHaveText(NOT_RECOGNISED());
   await expect(page.getByTestId('plan-found')).toHaveCount(0);
   // nothing guessed: no pick and no alternatives to choose from
   await expect(page.locator('input[name="plan-built-with"]')).toHaveCount(0);
@@ -403,7 +416,7 @@ test('an unreachable address shows the failed state; Try again reads again; Back
   await page.getByTestId('bring-read').click();
   const failed = page.getByTestId('bring-failed');
   await expect(failed).toBeVisible({ timeout: 90_000 });
-  await expect(failed.getByRole('heading')).toHaveText('Atlas could not read gone-repo');
+  await expect(failed.getByRole('heading')).toHaveText(`${devopsStart()} could not read gone-repo`);
   const failure = await failed.getAttribute('data-failure');
   expect(['not_found', 'clone_failed', 'no_access']).toContain(failure);
   const first = await lastInspection();
@@ -429,7 +442,9 @@ test('computer offline shows the failed state at once; Try again opens the plan 
   await expect(failed).toBeVisible({ timeout: 30_000 });
   await expect(failed).toHaveAttribute('data-failure', 'offline');
   await expect(
-    page.getByText(`${COMPUTER} is offline. Atlas reads the repository there, so it has to be on.`),
+    page.getByText(
+      `${COMPUTER} is offline. ${devopsStart()} reads the repository there, so it has to be on.`,
+    ),
   ).toBeVisible();
   await expect(page.getByTestId('bring-failed-back')).toBeVisible();
   startRunner({}, HOME);
@@ -440,7 +455,7 @@ test('computer offline shows the failed state at once; Try again opens the plan 
   await discard();
 });
 
-test('waiting state: while the computer reads, "Atlas is reading" shows its steps; the plan opens when it answers', async () => {
+test('waiting state: while the computer reads, "The DevOps engineer is reading" shows its steps; the plan opens when it answers', async () => {
   await toPicker();
   // hold the computer for a moment (paused, still connected) so the request stays pending
   killRunner('SIGSTOP', HOME);
@@ -448,7 +463,7 @@ test('waiting state: while the computer reads, "Atlas is reading" shows its step
     await page.getByTestId('bring-local-notes-django').click();
     const waiting = page.getByTestId('bring-waiting');
     await expect(waiting).toBeVisible({ timeout: 15_000 });
-    await expect(waiting.getByRole('heading')).toHaveText('Atlas is reading notes-django');
+    await expect(waiting.getByRole('heading')).toHaveText(`${devopsStart()} is reading notes-django`);
     await expect(waiting.getByText('Work out what it is built with')).toBeVisible();
     await expect(waiting.getByText(`Check which tools are on ${COMPUTER}`)).toBeVisible();
     expect((await lastInspection())?.state).toBe('pending');
@@ -560,7 +575,8 @@ test("docs: the help article and the what's-new entry describe bringing in exist
   await expect(page.getByRole('heading', { name: 'Bring in existing code' }).first()).toBeVisible();
   await expect(page.getByText('I already have code').first()).toBeVisible();
   await expect(
-    page.getByText('Atlas did not recognise what this is built with', { exact: false }).first(),
+    // help articles always say "the DevOps engineer", whatever the computer's engineer is called
+    page.getByText('the DevOps engineer did not recognise what this is built with', { exact: false }).first(),
   ).toBeVisible();
   await expect(page.getByText('Try again').first()).toBeVisible();
   // the article names only the two ways the picker offers: a clone on the computer or a pasted address
