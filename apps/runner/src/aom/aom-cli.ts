@@ -511,6 +511,7 @@ export const AOM_LOOSE_WORDS: Readonly<Record<string, LooseWords>> = {
   'env logs': 1,
   devops: 'free', // the request text
   'devops install': 'free', // the tool, add|remove and the packages
+  'starter add': 1,
   'repo create': 0,
   'git push': 'free', // forwards the refspecs
   'git fetch': 'free', // forwards the refspecs
@@ -2827,6 +2828,27 @@ const VERBS: Record<string, Verb> = {
     ctx.io.out(`${typeof r === 'string' ? r : JSON.stringify(r)}\n`);
     return 0;
   },
+  // `aom starter add <starter>`: the runner adds a catalogue starter to this worktree; the starter name is the only input.
+  starter: async (ctx, p) => {
+    const usage = 'usage: aom starter add <starter>   (for example: aom starter add capacitor-web-game)';
+    if (p.positionals[0] !== 'add') throw new UsageError(usage);
+    if (p.flags.size)
+      throw new UsageError(`aom starter add takes only the starter name, no options. ${usage}`);
+    const name = p.positionals[1];
+    if (!name) throw new UsageError(usage);
+    noLooseWords(p, 'starter add', 2);
+    if (/[/\\.:]/.test(name) || !/^[a-z0-9][a-z0-9-]{0,40}$/.test(name))
+      throw new UsageError(
+        `"${name.slice(0, 60)}" is not a starter name: give only the name, such as capacitor-web-game`,
+      );
+    const r = (await rpc(ctx, 'starter.add', { starter: name })) as {
+      message?: string;
+      exitCode?: number;
+    } | null;
+    const message = r?.message ?? JSON.stringify(r);
+    ctx.io.out(message.endsWith('\n') ? message : `${message}\n`);
+    return r?.exitCode ?? 0;
+  },
   // `aom checks rerun`: the next handoff runs every handoff check again at this commit (after a change outside git).
   checks: async (ctx, p) => {
     if (p.positionals[0] !== 'rerun') throw new UsageError('usage: aom checks rerun');
@@ -4576,6 +4598,7 @@ export const USAGE = `usage: aom <verb> [options]
   card facts [<REF>]                         what the server knows: environment, whether each dependency has merged, branch, stage, blockers, open cards that change the same files (overlaps) (look here before you ask)
   block --on dependency <REF> [--kind code|order] [--card <REF>]   architect/planner/BA: this card waits for another card. --kind code (default): needs its code, only the design runs until it merged; --kind order: only lands after it, everything else runs now. Run it again with another --kind to change the kind
   handoff --note "<text>" [--data-file <json>] [--build-command "<c>" --build-result "<r>" --test-command "<c>" --test-result "<r>" [--lint-command "<c>" --lint-result "<r>"] | --no-evidence "<why>"]   builder/scout/researcher: hand the card on (builder: with the build and unit test evidence; scout: candidates)
+  starter add <starter>                      builder: the runner adds a starter from the stack catalogue to this repository (only starters that allow it: capacitor-web-game); game/ and your other files are never changed
   checks rerun                               the next handoff runs every handoff check again at this commit (after a change outside git, such as a removed or reinstalled node_modules; never make an empty commit for it)
   plan --note "<text>"                       planner: hand the card to the architect with the planning note
   group set <id> [--card <REF>] | group clear [--card <REF>]   planner/architect/BA: put an open card in a group (one builder works a group in order) or take it out

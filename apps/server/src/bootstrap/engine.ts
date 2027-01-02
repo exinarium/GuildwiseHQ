@@ -12,6 +12,7 @@ import {
   type BootstrapStepState,
   CreateProjectRequestSchema,
   DevOpsAccessSchema,
+  firstCardIntakes,
   nextStepOf,
   normalizeRemoteUrl,
   runPlanForStarter,
@@ -340,8 +341,8 @@ async function runServerStep(
   if (!ba) throw new HttpError(409, 'no_ba', 'the crew has no analyst');
   const cardIds: string[] = [];
   const refs: string[] = [];
-  for (const c of spec.firstCards) {
-    const r = await baIntakeIn(ctx, tx, orgId, user, { projectId, title: c.title, text: c.description });
+  for (const c of firstCardIntakes(spec.firstCards, Boolean(spec.upload))) {
+    const r = await baIntakeIn(ctx, tx, orgId, user, { projectId, title: c.title, text: c.text });
     cardIds.push(r.cardId);
     if (r.ref) refs.push(r.ref.slice(0, 40));
   }

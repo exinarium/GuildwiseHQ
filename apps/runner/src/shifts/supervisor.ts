@@ -19,6 +19,7 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:pa
 import {
   type AgentRuntimeSpec,
   ASSISTANT_PACK_GENERATOR_PATH,
+  addableStarter,
   BROWSER_SCREENSHOT_SOURCE,
   type BranchUpdateWire,
   type BriefAttachment,
@@ -523,6 +524,7 @@ import {
   toolchainListNote,
   toolchainRpc,
 } from '../toolchain/registry.ts';
+import { STARTER_ADD_RPC, STARTER_NAME } from '../toolchain/starter-add.ts';
 import type { Platform } from '../toolchain/types.ts';
 import { accountHome } from '../toolchain/user-install.ts';
 import { ensureWorktreeBuild } from '../toolchain/worktree-build.ts';
@@ -953,6 +955,17 @@ export interface SupervisorDeps {
     dir: string;
     repo: string;
     change: DependencyChange;
+  }) => Promise<IpcRpcResponse>;
+  /**
+   * `aom starter add <starter>`: the runner adds a catalogue starter to the card's worktree (docs/STACK-CATALOGUE.md).
+   * `dir` is always the shift's worktree; the only agent input is the starter id.
+   */
+  addStarter?: (req: {
+    shiftId: string;
+    dir: string;
+    repo: string;
+    starterId: string;
+    identity: { name: string; email: string };
   }) => Promise<IpcRpcResponse>;
   /** `aom git status|connect` for the DevOps engineer (the runner drives the login on this workstation). */
   git?: { handle(method: string, params: Record<string, unknown>): Promise<IpcRpcResponse> };
@@ -1519,6 +1532,8 @@ class HandoffRefused extends Error {}
 
 export class ShiftSupervisor {
   private readonly active = new Map<string, ActiveShift>();
+  /** Worktrees an `aom starter add` runs in now. */
+  private readonly starterAdds = new Set<string>();
   /** A new shift of a card waits until the previous committing shift of the card has signed off and recorded its tip. */
   private readonly cardBarrier = new CardBarrier();
   private readonly log: Logger;
@@ -5363,6 +5378,7 @@ export class ShiftSupervisor {
         if (req.method === 'card.e2e_change') return this.e2eChangeRpc(s, req.params);
         if (req.method === 'transcript.fetch') return this.transcriptFetch(s, req.params);
         if (req.method === DEVOPS_INSTALL_RPC) return this.devopsInstall(s, req.params);
+        if (req.method === STARTER_ADD_RPC) return this.starterAddRpc(s, req.params);
         if (req.method === 'devops.audit') {
           // runner-bare-bin (S4): a boxed session's in-box refusals are its own word and are dropped below; the runner judges
           // each one again with the guard configuration it wrote and records its OWN verdict (the trusted record)
@@ -6669,6 +6685,70 @@ export class ShiftSupervisor {
       // the environment of this worktree changed (also after a failed or partial install): the cached check results of
       // its shifts are from before, so the next `aom handoff` runs the checks again
       this.forgetCheckResults(dir, 'after a package install');
+    }
+  }
+
+  /** `aom starter add <starter>`: one run per worktree at a time, for the builder of a card in its own worktree. */
+  private async starterAddRpc(s: ActiveShift, params: IpcRpcRequest['params']): Promise<IpcRpcResponse> {
+    const msg = s.msg;
+    if (
+      msg.kind !== 'card' ||
+      msg.agent.isDevops ||
+      msg.agent.roleKey !== 'builder' ||
+      !s.worktree ||
+      !msg.worktree ||
+      msg.worktree.mode === 'readonly' ||
+      !msg.agent.permissions.allowedTools.includes('edit')
+    )
+      return {
+        ok: false,
+        error: '`aom starter add` is for the builder of a card, in its worktree',
+      } as IpcRpcResponse;
+    const p = (params ?? {}) as Record<string, unknown>;
+    const keys = Object.keys(p);
+    if (keys.length !== 1 || keys[0] !== 'starter' || typeof p.starter !== 'string')
+      return { ok: false, error: 'aom starter add takes only the starter name' } as IpcRpcResponse;
+    const starterId = p.starter;
+    if (!STARTER_NAME.test(starterId))
+      return { ok: false, error: `'${starterId.slice(0, 60)}' is not a starter name` } as IpcRpcResponse;
+    const found = addableStarter(starterId);
+    if ('refused' in found) return { ok: false, error: found.refused } as IpcRpcResponse;
+    if (!s.identity)
+      return {
+        ok: false,
+        error: 'no commit identity is set for this shift, so the runner cannot commit the starter',
+      } as IpcRpcResponse;
+    if (!this.deps.addStarter)
+      return { ok: false, error: '`aom starter add` is not available on this computer' } as IpcRpcResponse;
+    const dir = s.worktree.path;
+    if (this.starterAdds.has(dir))
+      return {
+        ok: false,
+        error: 'a starter is being added to this worktree already; wait for it',
+      } as IpcRpcResponse;
+    this.starterAdds.add(dir);
+    try {
+      const res = await this.deps.addStarter({
+        shiftId: msg.shiftId,
+        dir,
+        repo: msg.worktree.remoteUrlNormalized,
+        starterId,
+        identity: { name: s.identity.name, email: s.identity.email },
+      });
+      const note = (res as { result?: { note?: string } }).result?.note;
+      if (note) {
+        try {
+          await this.submit(s, { kind: 'comment', note });
+        } catch (err) {
+          this.log.warn(
+            `could not post the starter note: ${err instanceof Error ? err.message : String(err)}`,
+          );
+        }
+      }
+      return res;
+    } finally {
+      this.starterAdds.delete(dir);
+      this.forgetCheckResults(dir, 'after a starter was added');
     }
   }
 

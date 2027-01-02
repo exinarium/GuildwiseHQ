@@ -83,6 +83,22 @@ export const startSchema = z.discriminatedUnion('kind', [
 ]);
 export type StarterStart = z.infer<typeof startSchema>;
 
+const repoFolder = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,60}$/i, 'one top-level folder name');
+const repoFile = z
+  .string()
+  .regex(/^(?!\/)(?!.*(^|\/)\.\.(\/|$))[^\0]{1,200}$/, 'a relative file path inside the repository');
+
+/**
+ * A starter that may be added to a repository that already exists (`aom starter add`, docs/STACK-CATALOGUE.md).
+ * `personal`: top-level folders that belong to that repository; the starter never writes into them when added later.
+ * `keepExisting`: starter files written only when the repository has none; an existing one is kept as it is.
+ */
+export const addLaterSchema = z.strictObject({
+  personal: z.array(repoFolder).min(1),
+  keepExisting: z.array(repoFile).default([]),
+});
+export type StarterAddLater = z.infer<typeof addLaterSchema>;
+
 export const starterSchema = z
   .object({
     id: starterIdSchema,
@@ -96,9 +112,26 @@ export const starterSchema = z
     /** `runtime`: the runner `STACKS` id the project is detected as (null for the empty repository). */
     identify: z.object({ runtime: z.string().min(1).nullable(), allOf: z.array(identifyRuleSchema).min(1) }),
     start: startSchema,
+    addLater: addLaterSchema.optional(),
   })
   .superRefine((s, ctx) => {
     const empty = s.id === 'empty';
+    if (s.addLater) {
+      if (empty)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['addLater'],
+          message: 'the empty repository cannot be added later',
+        });
+      const written = new Set(s.create.steps.flatMap((st) => (st.kind === 'write' ? [st.path] : [])));
+      for (const [i, p] of s.addLater.keepExisting.entries())
+        if (!written.has(p))
+          ctx.addIssue({
+            code: 'custom',
+            path: ['addLater', 'keepExisting', i],
+            message: `${p} is not written by a write step`,
+          });
+    }
     if (empty !== (s.tools.length === 0))
       ctx.addIssue({
         code: 'custom',
@@ -343,6 +376,7 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
       status: 200,
       readyWithinSec: 60,
     },
+    addLater: { personal: ['game'], keepExisting: ['README.md'] },
   },
   {
     id: 'django',
@@ -591,5 +625,18 @@ export const STARTERS: readonly Starter[] = z.array(starterSchema).parse([
 export function starterById(id: StarterId): Starter {
   const s = STARTERS.find((x) => x.id === id);
   if (!s) throw new Error(`unknown starter ${id}`);
+  return s;
+}
+
+/** A starter the catalogue allows to be added to an existing repository, or why it may not be. */
+export function addableStarter(id: string): Starter | { refused: string } {
+  const s = STARTERS.find((x) => x.id === id);
+  if (!s) return { refused: `'${id}' is not a starter in the stack catalogue` };
+  if (!s.addLater) {
+    const can = STARTERS.filter((x) => x.addLater).map((x) => x.id);
+    return {
+      refused: `'${id}' cannot be added to an existing repository: the stack catalogue does not allow it (starters that can: ${can.join(', ')})`,
+    };
+  }
   return s;
 }

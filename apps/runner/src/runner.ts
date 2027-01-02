@@ -316,6 +316,7 @@ import { runDeployProbe } from './delivery/probe.ts';
 import { DeliveryService } from './delivery/service.ts';
 import { expireKeptContainers, teardownRequest } from './devops/containers.ts';
 import {
+  type DependencyChange,
   installCacheRoot,
   runDependencyChange,
   sweepInstallCaches,
@@ -640,6 +641,12 @@ import { repairVulnerablePnpm } from './toolchain/pnpm.ts';
 import { prepareWorktree, prepNote } from './toolchain/prepare-worktree.ts';
 import { ToolchainRegistry, toolchainHash } from './toolchain/registry.ts';
 import { catalogueToolId, TOOLS } from './toolchain/stacks.ts';
+import {
+  addStarterToRepo,
+  afterInstallHint,
+  starterAddAnswer,
+  starterProjectName,
+} from './toolchain/starter-add.ts';
 import { createStarter } from './toolchain/starter-run.ts';
 import type { Platform } from './toolchain/types.ts';
 import {
@@ -1772,27 +1779,8 @@ export class Runner {
       ...(opts.handoffCallWaitMs ? { handoffCallWaitMs: opts.handoffCallWaitMs } : {}),
       ...(opts.initWorktreeSubmodules ? { initWorktreeSubmodules: opts.initWorktreeSubmodules } : {}),
       // R18-S: script-free unless the owner allowed install scripts for the repository on this workstation
-      devopsInstall: (r) =>
-        runDependencyChange({
-          dir: r.dir,
-          repo: r.repo,
-          change: r.change,
-          exec: this.exec,
-          scriptsAllowed: this.authority.policy().installScripts[r.repo] === true,
-          allowedRegistries: this.authority.policy().installRegistries,
-          allowNetworkConfig: this.authority.policy().installNetworkConfig,
-          runnerRoot: this.paths.root,
-          realHome: homedir(),
-          // outside every agent sandbox (the data dir is denied to agents): never the shared agent cache
-          cacheRoot: installCacheRoot(this.paths),
-          tmpRoot: join(this.paths.root, 'install-stage'),
-          // a package manager DevOps installed and registered as an agent toolchain (uat-runner-fixes-3 finding 1)
-          toolchainDirs: this.toolchains.resolve().pathDirs,
-          // e2e-found-fixes B2: the agents' PATH pin check, read when the tool is looked up
-          toolGate: () => this.toolGate(),
-          ...(opts.packageManagerBrewDirs ? { brewDirs: opts.packageManagerBrewDirs } : {}),
-          log: (l) => process.stderr.write(`[devops] ${r.shiftId.slice(0, 8)} ${l}\n`),
-        }),
+      devopsInstall: (r) => this.dependencyChange(r, opts.packageManagerBrewDirs),
+      addStarter: (r) => this.addStarterTo(r, opts.packageManagerBrewDirs),
       git: this.agentGit,
       toolchains: this.toolchains,
       firstToolCheck: () => this.firstToolCheck?.wait(),
@@ -4468,6 +4456,73 @@ export class Runner {
       () => this.ensureEnvLocked(p, opts, ensureEnvironment),
       () => this.log.info(`env.ensure ${p.projectId}: waiting for another environment preparation to end`),
     );
+  }
+
+  /** A package change in a card worktree (`aom devops install`), under the local policy. */
+  private dependencyChange(
+    r: { shiftId: string; dir: string; repo: string; change: DependencyChange },
+    brewDirs: readonly string[] | undefined,
+  ): Promise<IpcRpcResponse> {
+    return runDependencyChange({
+      dir: r.dir,
+      repo: r.repo,
+      change: r.change,
+      exec: this.exec,
+      scriptsAllowed: this.authority.policy().installScripts[r.repo] === true,
+      allowedRegistries: this.authority.policy().installRegistries,
+      allowNetworkConfig: this.authority.policy().installNetworkConfig,
+      runnerRoot: this.paths.root,
+      realHome: homedir(),
+      // outside every agent sandbox (the data dir is denied to agents): never the shared agent cache
+      cacheRoot: installCacheRoot(this.paths),
+      tmpRoot: join(this.paths.root, 'install-stage'),
+      // a package manager DevOps installed and registered as an agent toolchain (uat-runner-fixes-3 finding 1)
+      toolchainDirs: this.toolchains.resolve().pathDirs,
+      // e2e-found-fixes B2: the agents' PATH pin check, read when the tool is looked up
+      toolGate: () => this.toolGate(),
+      ...(brewDirs ? { brewDirs } : {}),
+      log: (l) => process.stderr.write(`[devops] ${r.shiftId.slice(0, 8)} ${l}\n`),
+    });
+  }
+
+  /**
+   * `aom starter add`: creates the starter in a staging folder with the same boxed create a new project uses, copies the
+   * files a new project would commit into the worktree and commits them (toolchain/starter-add.ts). Then the locked
+   * install runs as for `aom devops install pnpm`; its failure only adds a hint.
+   */
+  private async addStarterTo(
+    r: {
+      shiftId: string;
+      dir: string;
+      repo: string;
+      starterId: string;
+      identity: { name: string; email: string };
+    },
+    brewDirs: readonly string[] | undefined,
+  ): Promise<IpcRpcResponse> {
+    const res = await addStarterToRepo(r.starterId, r.dir, starterProjectName(r.repo), {
+      create: (st, parent, name) => this.createStarterBoxed(st, parent, name),
+      stageRoot: join(this.paths.root, 'starter-stage'),
+      identity: r.identity,
+      identify: (folder) => identifyStarters(viewOf(folder)),
+      log: (l) => process.stderr.write(`[starter] ${r.shiftId.slice(0, 8)} ${l}\n`),
+    });
+    let installHint: string | undefined;
+    if (res.status === 'added') {
+      const inst = await this.dependencyChange(
+        {
+          shiftId: r.shiftId,
+          dir: r.dir,
+          repo: r.repo,
+          change: { tool: 'pnpm', action: 'install', packages: [], dev: false },
+        },
+        brewDirs,
+      ).catch(
+        (e: unknown) => ({ ok: false, error: e instanceof Error ? e.message : String(e) }) as IpcRpcResponse,
+      );
+      installHint = await afterInstallHint(r.dir, inst.ok);
+    }
+    return starterAddAnswer(r.starterId, res, installHint);
   }
 
   /** Runs a starter's create steps in the deps box (Linux), never on the user's own account, in one environment lock. */
