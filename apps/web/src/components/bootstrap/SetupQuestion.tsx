@@ -1,6 +1,7 @@
 import {
   BOOTSTRAP_WORDS,
   type BootstrapJobDto,
+  type BootstrapStepKey,
   DESK_SUBKIND,
   type DeskItemDto,
   refusedToolText,
@@ -11,10 +12,15 @@ import { SetupAnswerControls } from '../desk/SetupAnswerControls.tsx';
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
-/** The plain words of one setup question: what is asked, why, and the refusal sentence. */
+/**
+ * The plain words of one setup question: what is asked, why, and the refusal sentence. A Not now stops the setup only
+ * for a tool the tools step waits on while the starter needs it; a tool the test copy waits on only leaves the test copy
+ * out, and the setup goes on to Ready.
+ */
 export function setupQuestionWords(
   item: DeskItemDto,
   job: Pick<BootstrapJobDto, 'projectName' | 'computer' | 'toolsNeededBy'>,
+  stepKey?: BootstrapStepKey,
 ): { title: string; why: string; computer: string; refused: string } {
   const d = item.data ?? {};
   const computer = item.hold?.workstationName ?? (str(d.workstationName) || job.computer);
@@ -24,7 +30,7 @@ export function setupQuestionWords(
       title: BOOTSTRAP_WORDS.questionTool(label, str(d.toolVersion), computer),
       why: BOOTSTRAP_WORDS.whyToolSetup(label),
       computer,
-      refused: refusedToolText(label, job.toolsNeededBy),
+      refused: refusedToolText(label, stepKey === 'tools' ? job.toolsNeededBy : undefined),
     };
   }
   if (item.subkind === DESK_SUBKIND.workstationHold)
@@ -51,12 +57,15 @@ export const setupQuestionHeadingId = (id: string) => `setup-question-${id}`;
 export function SetupQuestion({
   item,
   job,
+  stepKey,
 }: {
   item: DeskItemDto;
   job: Pick<BootstrapJobDto, 'id' | 'projectName' | 'computer' | 'toolsNeededBy'>;
+  /** The step whose row shows the question. */
+  stepKey: BootstrapStepKey;
 }) {
   const qc = useQueryClient();
-  const w = setupQuestionWords(item, job);
+  const w = setupQuestionWords(item, job, stepKey);
   return (
     <section
       className="mt-2 flex flex-col gap-2 rounded-card border border-line bg-surface-2 p-3"

@@ -19,8 +19,8 @@ import {
   STARTERS,
   STEP_WHERE,
   type StartRunRequest,
-  stepsNotApplicable,
   streamId,
+  toolsNeededBy,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { baIntakeIn } from '../commands/ba-intake.ts';
@@ -139,9 +139,8 @@ export async function toolDeskOf(
   };
 }
 
-/** The plan makes a starter: its tools are needed to make it, so a Not now to one stops the setup. */
-export const toolRequiredByStarter = (spec: BootstrapSpec): boolean =>
-  !stepsNotApplicable(spec).includes('starter');
+/** The plan makes a starter: its tools are needed to make it, so a Not now to one stops the setup (same rule as the page). */
+export const toolRequiredByStarter = (spec: BootstrapSpec): boolean => toolsNeededBy(spec) !== undefined;
 
 /** Adds the repository row of a job once; a redelivered answer finds it and adds nothing. */
 async function ensureRepoRow(

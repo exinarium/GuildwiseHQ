@@ -158,7 +158,7 @@ export function BootstrapStepList({
                   {s.note && <p className="text-sm text-muted">{s.note}</p>}
                   {(s.questionIds ?? []).map((id) => {
                     const q = questions.get(id);
-                    return q && job ? <SetupQuestion key={id} item={q} job={job} /> : null;
+                    return q && job ? <SetupQuestion key={id} item={q} job={job} stepKey={s.key} /> : null;
                   })}
                   {s.progress && (
                     <p
@@ -247,7 +247,7 @@ export function BootstrapStepList({
                         </div>
                       </div>
                       {s.error.deskItemId && job && questions.get(s.error.deskItemId) && (
-                        <SetupQuestion item={questions.get(s.error.deskItemId)!} job={job} />
+                        <SetupQuestion item={questions.get(s.error.deskItemId)!} job={job} stepKey={s.key} />
                       )}
                       <div className="mt-3 flex flex-wrap gap-2">
                         {s.canRetry && (

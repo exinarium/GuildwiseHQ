@@ -141,6 +141,52 @@ describe('a setup question in its step row', () => {
     expect(confirm).not.toContain(BOOTSTRAP_WORDS.refusedToolOptional('Node.js'));
   });
 
+  it('Not now to a tool the test copy waits on keeps the optional sentence, also when the starter needs the tool', async () => {
+    const item = toolItem();
+    const j = job(item, { toolsNeededBy: 'Next.js' });
+    j.steps = j.steps.map((s) =>
+      s.key === 'tools'
+        ? { ...s, state: 'done', questionIds: undefined, needsYou: undefined }
+        : s.key === 'testcopy'
+          ? { ...s, state: 'running', questionIds: [item.id], needsYou: { kind: 'desk', count: 1 } }
+          : s,
+    );
+    mount(<BootstrapStepList job={j} />);
+    const row = screen.getByTestId('bootstrap-step-testcopy');
+    await userEvent.click(within(row).getByTestId('setup-question-not-now'));
+    const confirm = screen.getByTestId('setup-question-refuse').textContent;
+    expect(confirm).toContain(BOOTSTRAP_WORDS.refusedToolOptional('Node.js'));
+    expect(confirm).not.toContain(BOOTSTRAP_WORDS.refusedToolRequired('Node.js', 'Next.js'));
+  });
+
+  it('a failed test copy with its open tool question keeps the optional sentence on a starter project', async () => {
+    const item = toolItem();
+    const j = job(item, { toolsNeededBy: 'Next.js' });
+    j.steps = j.steps.map((s) =>
+      s.key === 'tools'
+        ? { ...s, state: 'done', questionIds: undefined, needsYou: undefined }
+        : s.key === 'testcopy'
+          ? {
+              ...s,
+              state: 'failed',
+              canRetry: true,
+              error: {
+                code: 'start_failed',
+                title: 'The test copy did not start.',
+                body: '',
+                deskItemId: item.id,
+              },
+            }
+          : s,
+    );
+    mount(<BootstrapStepList job={j} />);
+    const row = screen.getByTestId('bootstrap-step-testcopy');
+    await userEvent.click(within(row).getByTestId('setup-question-not-now'));
+    const confirm = screen.getByTestId('setup-question-refuse').textContent;
+    expect(confirm).toContain(BOOTSTRAP_WORDS.refusedToolOptional('Node.js'));
+    expect(confirm).not.toContain(BOOTSTRAP_WORDS.refusedToolRequired('Node.js', 'Next.js'));
+  });
+
   it('a refused tool the starter needs shows the stop sentence with Ask again', () => {
     const item = toolItem();
     const body = BOOTSTRAP_WORDS.refusedToolRequired('Node.js', 'Next.js');
