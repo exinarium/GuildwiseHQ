@@ -9,12 +9,37 @@ import {
 } from '@aom/shared';
 import { execa } from 'execa';
 import { ghAuthArgs, ghAuthConfig } from '../forge/git-auth.ts';
-import { noteCreated, privateGhFor, repoLimit, resolveCreateName } from '../forge/repo-limit.ts';
+import {
+  noteCreated,
+  privateGhFor,
+  repoLimit,
+  resolveCreateName,
+  underDefaultOwner,
+} from '../forge/repo-limit.ts';
 import { BranchLedger } from '../git/branch-ledger.ts';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 import { isRunnerLocalOrigin } from '../git/local-origin.ts';
 import { tipStore } from '../git/pushable-tips.ts';
 import { withRepoLock } from '../git/repo-lock.ts';
+import { ghRepoId } from './gh-repo-id.ts';
+
+type MoveStep = NonNullable<RepoMoveToHostResult['step']>;
+/** `limit`: refused by the repository limit, reported as it is (not as a copy failure). */
+type MoveFailure = { ok: false; step: MoveStep; error: string; limit?: true };
+
+/** A failure once the repository is on GitHub: it says so, with the real reason. */
+function notMoved(fullName: string, step: MoveStep, why: string): RepoMoveToHostResult {
+  return {
+    ok: false,
+    step,
+    code: 'created_not_copied',
+    error:
+      `${fullName} was created on GitHub but the code could not be moved to it: ${why}. Try again.`.slice(
+        0,
+        500,
+      ),
+  };
+}
 
 /**
  * `repo.move_to_host`: the project's code, kept on this computer, goes to GitHub with its whole history. In order:
@@ -167,6 +192,8 @@ export class RepoMover {
     const view = await this.gh(['repo', 'view', fullName, '--json', 'url,sshUrl,isEmpty,owner']);
     let url: string;
     let sshUrl: string | undefined;
+    let noted = false;
+    let recordName = fullName;
     if (view.exitCode === 0) {
       const v = JSON.parse(String(view.stdout)) as {
         url: string;
@@ -185,6 +212,13 @@ export class RepoMover {
       url = v.url;
       sshUrl = v.sshUrl;
       this.rememberTarget(p.remoteUrlNormalized, fullName);
+      // an empty repository of this account under the default owner is what this move would have made (an earlier try
+      // created it and stopped): the limit "only repositories Guildwise creates" knows it from now on, before the push
+      if (v.isEmpty && underDefaultOwner(fullName)) {
+        const failed = this.note(fullName, { fullName });
+        if (failed) return failed;
+        noted = true;
+      }
     } else if (!/could not resolve|not found|404/i.test(String(view.stderr))) {
       return { ok: false, step: 'create', error: `could not check ${fullName}: ${this.reason(view)}` };
     } else {
@@ -200,33 +234,74 @@ export class RepoMover {
           step: 'create',
           error: `GitHub refused to create ${fullName}: ${this.reason(made)}`,
         };
-      const again = await this.gh([
-        'repo',
-        'view',
-        fullName,
-        '--json',
-        'url,sshUrl,nameWithOwner,databaseId',
-      ]);
-      if (again.exitCode !== 0)
-        return {
-          ok: false,
-          step: 'create',
-          error: `${fullName} was created but its address could not be read: ${this.reason(again)}`,
-        };
-      const m = JSON.parse(String(again.stdout)) as {
-        url: string;
-        sshUrl?: string;
-        nameWithOwner?: string;
-        databaseId?: number;
-      };
-      url = m.url;
-      sshUrl = m.sshUrl;
+      // limit "only repositories Guildwise creates" recognises it from now on (first, before anything that can fail)
+      const failed = this.note(fullName, { fullName });
+      if (failed) return failed;
+      noted = true;
       this.rememberTarget(p.remoteUrlNormalized, fullName);
-      noteCreated('github.com', {
-        fullName: m.nameWithOwner ?? fullName,
-        ...(typeof m.databaseId === 'number' ? { id: m.databaseId } : {}),
-      });
+      const again = await this.gh(['repo', 'view', fullName, '--json', 'url,sshUrl,nameWithOwner']);
+      if (again.exitCode !== 0)
+        return notMoved(fullName, 'create', `its address could not be read: ${this.reason(again)}`);
+      try {
+        const m = JSON.parse(String(again.stdout)) as {
+          url: string;
+          sshUrl?: string;
+          nameWithOwner?: string;
+        };
+        url = m.url;
+        sshUrl = m.sshUrl;
+        if (m.nameWithOwner) recordName = m.nameWithOwner;
+      } catch {
+        return notMoved(fullName, 'create', 'its address could not be read');
+      }
     }
+    if (noted) {
+      // the numeric id makes the record rename-proof; it is optional (the entry with the name is already there)
+      const id = await ghRepoId((a) => this.gh(a), recordName);
+      if (id !== undefined) this.note(fullName, { fullName: recordName, id });
+    }
+    // from here the repository is on GitHub: every failure says so, with the real reason
+    const moved = await this.pushAndSwitch(p, clone, bare, url, sshUrl).catch(
+      (err): MoveFailure => ({ ok: false, step: 'push', error: this.say(err) }),
+    );
+    if (!moved.ok)
+      return moved.limit
+        ? { ok: false, step: moved.step, error: moved.error }
+        : notMoved(fullName, moved.step, moved.error);
+    const { remoteUrl, want } = moved;
+
+    // 6. the runner's own records follow the origin
+    const from = normalizeRemoteUrl(bare);
+    const to = normalizeRemoteUrl(remoteUrl);
+    BranchLedger.forRoot(this.deps.dataDir).rekey(from, to);
+    try {
+      tipStore()?.rekey(from, to);
+    } catch {
+      /* a damaged store fails closed elsewhere */
+    }
+    await this.deps.afterMove?.().catch(() => {});
+
+    const result: RepoMoveToHostResult = {
+      ok: true,
+      remoteUrl,
+      pushed: {
+        branches: [...want.keys()].filter((r) => r.startsWith('refs/heads/')).map((r) => r.slice(11)),
+        tags: [...want.keys()].filter((r) => r.startsWith('refs/tags/')).length,
+      },
+    };
+    mkdirSync(this.deps.dir, { recursive: true });
+    writeFileSync(this.file(p.moveId), `${JSON.stringify(result)}\n`);
+    return result;
+  }
+
+  /** Push every branch and tag, check the host has them, then point origin at it (undone on a failure). */
+  private async pushAndSwitch(
+    p: RepoMoveToHostPayload,
+    clone: string,
+    bare: string,
+    url: string,
+    sshUrl: string | undefined,
+  ): Promise<MoveFailure | { ok: true; remoteUrl: string; want: Map<string, string> }> {
     const host = new URL(url).host;
     const proto = String((await this.gh(['config', 'get', 'git_protocol', '-h', host])).stdout).trim();
     const useSsh = proto === 'ssh' && !!sshUrl;
@@ -235,7 +310,7 @@ export class RepoMover {
 
     // 3. push everything, never forced
     const pushLimit = repoLimit('push', remoteUrl);
-    if (!pushLimit.ok) return { ok: false, step: 'push', error: pushLimit.message };
+    if (!pushLimit.ok) return { ok: false, step: 'push', error: pushLimit.message, limit: true };
     const bareHeads = await this.refs(bare, [
       'for-each-ref',
       '--format=%(objectname) %(refname)',
@@ -293,27 +368,16 @@ export class RepoMover {
       return { ok: false, step: 'switch', error: this.reason(fetch) };
     }
 
-    // 6. the runner's own records follow the origin
-    const from = normalizeRemoteUrl(bare);
-    const to = normalizeRemoteUrl(remoteUrl);
-    BranchLedger.forRoot(this.deps.dataDir).rekey(from, to);
-    try {
-      tipStore()?.rekey(from, to);
-    } catch {
-      /* a damaged store fails closed elsewhere */
-    }
-    await this.deps.afterMove?.().catch(() => {});
+    return { ok: true, remoteUrl, want };
+  }
 
-    const result: RepoMoveToHostResult = {
-      ok: true,
-      remoteUrl,
-      pushed: {
-        branches: [...want.keys()].filter((r) => r.startsWith('refs/heads/')).map((r) => r.slice(11)),
-        tags: [...want.keys()].filter((r) => r.startsWith('refs/tags/')).length,
-      },
-    };
-    mkdirSync(this.deps.dir, { recursive: true });
-    writeFileSync(this.file(p.moveId), `${JSON.stringify(result)}\n`);
-    return result;
+  /** Records a repository on GitHub as made by Guildwise; a failure ends the move (the repository exists either way). */
+  private note(fullName: string, repo: { fullName: string; id?: number }): RepoMoveToHostResult | null {
+    try {
+      noteCreated('github.com', repo);
+      return null;
+    } catch (err) {
+      return notMoved(fullName, 'create', `it could not be recorded as made by Guildwise: ${this.say(err)}`);
+    }
   }
 }

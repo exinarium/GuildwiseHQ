@@ -181,7 +181,7 @@ describe('model access of a path-limited Claude Code box', () => {
   it("the mount plan: the scope, the box's config dir writable, its session settings read-only, the claude install read-only", () => {
     const sb = scopedClaudeSandbox({
       cwd: '/w',
-      writeScope: { dirs: ['/w/docs'], files: [] },
+      cwdMode: { kind: 'scope', scope: { dirs: ['/w/docs'], files: [] } },
       sandbox: { home: '/h', scratch: '/s', tmp: '/t', configDir: '/c' },
       ownDir: '/c/session-settings/x',
       claudeBin: process.execPath,
@@ -195,6 +195,30 @@ describe('model access of a path-limited Claude Code box', () => {
     expect(sb.writable).toEqual(['/c', '/c/session-settings/x/subagent-live']);
     expect(sb.readonly).toContain('/r/bin');
     expect(sb.readonly).toContain('/c/session-settings/x');
+    expect(sb.readOnlyCwd).toBe(false);
+    expect(sb.fenceHead).toBe(true);
+  });
+
+  it('the working folder mode: the whole folder writable or read-only, no write scope; a builder keeps its HEAD', () => {
+    const base = {
+      cwd: '/w',
+      sandbox: { home: '/h', scratch: '/s', tmp: '/t', configDir: '/c' },
+      claudeBin: process.execPath,
+      aomReadPaths: ['/r/bin'],
+      toolchainReadDirs: [],
+      readDirs: [],
+      gitDirs: [],
+      mayCommit: true,
+    };
+    const builder = scopedClaudeSandbox({ ...base, cwdMode: { kind: 'writable' }, movesBranch: true });
+    expect(builder.readOnlyCwd).toBe(false);
+    expect(builder.writeScope).toBeUndefined();
+    expect(builder.fenceHead).toBeUndefined();
+    const tester = scopedClaudeSandbox({ ...base, cwdMode: { kind: 'writable' } });
+    expect(tester.fenceHead).toBe(true);
+    const reviewer = scopedClaudeSandbox({ ...base, cwdMode: { kind: 'readOnly' }, mayCommit: false });
+    expect(reviewer.readOnlyCwd).toBe(true);
+    expect(reviewer.writeScope).toBeUndefined();
   });
 });
 

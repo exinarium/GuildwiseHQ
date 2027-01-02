@@ -3,16 +3,18 @@ import {
   type BootstrapJobDto,
   completePlan,
   PROJECT_PLAN_CAPABILITY,
+  type ProjectDto,
   type ProjectPlan,
   type ProjectPlanPayload,
 } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootstrapPass } from '../src/bootstrap/pass.ts';
 import { buildDevopsShiftStart } from '../src/runner-gateway/brief.ts';
+import { uniqueEmail } from './helpers/app.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
-import { createWorld, type World } from './helpers/world.ts';
+import { createWorld, ok, type World } from './helpers/world.ts';
 
 /** "Start the project" as one job: eight steps, each with its own state, the runner's answers, Try again and Skip. */
 
@@ -342,6 +344,50 @@ describe('bootstrap job', () => {
     expect(tools.state).toBe('failed');
     expect(tools.lastError?.code).toBe('tools_declined');
     expect(tools.canSkip).toBe(true);
+  });
+
+  it('the projects list tells who may continue a setup that is not done, and nobody else its job', async () => {
+    const from = r.received.length;
+    const { jobId, projectId } = await startJob('CORNR');
+    const setupFor = async (cookie: string) =>
+      ((await w.t.req('GET', '/api/projects', { cookie })).body.projects as ProjectDto[]).find(
+        (p) => p.id === projectId,
+      );
+    expect((await setupFor(w.owner.cookie))?.setup).toEqual({ jobId, needsYou: false });
+    // a project without a setup job carries none
+    const other = ((await owner('GET', '/api/projects')).body.projects as ProjectDto[]).find(
+      (p) => p.id === w.projectId,
+    );
+    expect(other).toBeDefined();
+    expect(other?.setup).toBeUndefined();
+
+    // stopped at the repository step: it needs the person
+    await answer(await stepCommand(from, 'repository'), true, {
+      ok: false,
+      code: 'create_refused',
+      facts: {},
+    });
+    expect((await job(jobId)).state).toBe('failed');
+    expect((await setupFor(w.owner.cookie))?.setup).toEqual({ jobId, needsYou: true });
+
+    // a member of the project who neither started the job nor manages the organization: only that it is being set up
+    const m = await w.t.userSession(uniqueEmail('setup-member'));
+    await ok(
+      w.t.req('POST', `/api/projects/${projectId}/members`, {
+        cookie: w.owner.cookie,
+        body: { email: m.email },
+      }),
+      201,
+    );
+    await ok(w.t.req('POST', `/api/projects/${projectId}/members/accept`, { cookie: m.cookie }));
+    const seen = await setupFor(m.cookie);
+    expect(seen?.setup).toEqual({});
+    expect(JSON.stringify(seen)).not.toContain(jobId);
+
+    // done: no setup for anyone
+    await qa(`UPDATE bootstrap_jobs SET state='done' WHERE id=$1`, [jobId]);
+    expect((await setupFor(w.owner.cookie))?.setup).toBeUndefined();
+    expect((await setupFor(m.cookie))?.setup).toBeUndefined();
   });
 
   it('another member cannot read the job', async () => {

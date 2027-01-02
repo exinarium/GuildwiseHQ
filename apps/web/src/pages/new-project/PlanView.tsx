@@ -27,6 +27,7 @@ import { useDevopsName } from '../../api/queries/agents.ts';
 import { useAiSeats } from '../../api/queries/crews.ts';
 import { useEditPlan, usePlanDraft, useStartFromPlan } from '../../api/queries/project-plan.ts';
 import { useProjects } from '../../api/queries/projects.ts';
+import { ContinueSetupOffer } from '../../components/bootstrap/ProjectSetup.tsx';
 import { useCeoName } from '../../components/ceo/useCeoName.ts';
 import { AiPlanCard } from '../../components/crew/AiPlanCard.tsx';
 import { CrewPicker, crewSummary } from '../../components/crew/CrewPicker.tsx';
@@ -205,6 +206,7 @@ export function PlanView({ draft, onRedraft }: { draft: PlanDraftDto; onRedraft:
           )}
         </div>
       </div>
+      <ContinueSetupOffer name={local.name} />
       <div className="grid grid-cols-1 gap-6 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <div className="flex flex-col gap-3">
           <Section {...sectionProps('built')} title={W.W_BUILT_WITH}>

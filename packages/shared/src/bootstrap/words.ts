@@ -50,6 +50,11 @@ export const BOOTSTRAP_WORDS = {
   runningTitle: (name: string) => `${name} is running`,
   openProject: 'Open the project',
   emptyStarter: 'Nothing to create: the repository starts empty.',
+  /** A project whose setup job is not done (the project pages, the projects list and the new-project offer). */
+  settingUp: 'Setting up',
+  setupNeedsYou: 'Setup needs you',
+  continueSetup: 'Continue the setup',
+  continueSetupTitle: (name: string) => `${name} is still being set up`,
 } as const;
 
 export function stepTitle(
@@ -214,6 +219,11 @@ export function failureText(
       return {
         title: `${repo} could not be copied to ${computer}.`,
         body: `Nothing was changed. Try again, or ask ${devops} to look.`,
+      };
+    case 'created_not_copied':
+      return {
+        title: `${repo || 'The repository'} was created on GitHub but could not be copied to ${computer}.`,
+        body: 'Try again.',
       };
     case 'starter_failed':
     case 'starter_timeout': {

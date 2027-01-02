@@ -28,9 +28,12 @@ const FAIL_CODES: readonly BootstrapErrorCode[] = [
   'folder_exists',
   'create_refused',
   'clone_failed',
+  'created_not_copied',
+  'internal',
 ];
-const asCode = (c: string | undefined): BootstrapErrorCode =>
-  FAIL_CODES.includes(c as BootstrapErrorCode) ? (c as BootstrapErrorCode) : 'create_refused';
+/** The runner's code of a repository step; one it does not know (or none) is `internal`, never a made-up refusal. */
+export const asCode = (c: string | undefined): BootstrapErrorCode =>
+  FAIL_CODES.includes(c as BootstrapErrorCode) ? (c as BootstrapErrorCode) : 'internal';
 
 /** `~`-relative display of a folder under the user's home; anything else is not shown. */
 export const homeRelative = (p: string): string | undefined => {

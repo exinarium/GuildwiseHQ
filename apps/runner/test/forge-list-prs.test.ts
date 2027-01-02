@@ -4,6 +4,7 @@ import { GitHubForge, MemoryTokenStore } from '../src/forge/index.ts';
 import { listOpenPrs } from '../src/forge/list-prs.ts';
 import type { ForgeEnv, RemoteRepo } from '../src/forge/types.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 
 /** Scripted CLI: rules are matched against "cmd arg arg ..."; nothing runs for real. */
 class FakeExec implements Executor {
@@ -12,6 +13,8 @@ class FakeExec implements Executor {
   async run(cmd: string, args: string[], _opts?: ExecOptions): Promise<ExecResult> {
     const line = [cmd, ...args].join(' ');
     this.calls.push(line);
+    const badJson = /(^|\/)gh$/.test(cmd) ? ghJsonFieldError(args) : null;
+    if (badJson) return badJson;
     for (const [re, r] of this.rules) if (re.test(line)) return { exitCode: 0, stdout: '', stderr: '', ...r };
     return { exitCode: 127, stdout: '', stderr: 'not found' };
   }

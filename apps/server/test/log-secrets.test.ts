@@ -16,6 +16,12 @@ const TWO_FACTOR_KEY = 'boot-two-factor-key-value-0123456789abc';
 const SMTP_PASSWORD = 'smtp-pass-value-77';
 const lines: string[] = [];
 const logged = () => lines.join('');
+/** True when a pool.query call (text, values) or (config) carries the address among its parameters. */
+const carriesEmail = (args: unknown[], email: string): boolean => {
+  const [first, second] = args;
+  const params = Array.isArray(second) ? second : (first as { values?: unknown } | null)?.values;
+  return Array.isArray(params) && params.some((v) => typeof v === 'string' && v.toLowerCase() === email);
+};
 let t: TestApp;
 
 beforeAll(async () => {
@@ -65,19 +71,29 @@ describe('requests', () => {
   it('a 500 keeps err.code, never the request body or secret fields of the error', async () => {
     const email = uniqueEmail('boom');
     const pool = t.app.ctx.pool;
-    const real = pool.query.bind(pool);
-    // the first query of the sign-in fails as a driver error with secrets attached
-    (pool as { query: unknown }).query = async () => {
-      (pool as { query: unknown }).query = real;
-      throw Object.assign(new Error('connection lost'), {
-        code: 'E_BOOM_57P01',
-        databaseUrl: t.app.ctx.config.databaseUrl,
-        password: 'err-password-value',
-        token: 'err-token-value',
-      });
+    const real = pool.query.bind(pool) as (...args: unknown[]) => unknown;
+    // The sign-in's queries fail as a driver error with secrets attached. Only calls carrying this test's address
+    // fail; the notifier's poll and other background work share this pool and pass through to the real query.
+    let planted = 0;
+    (pool as { query: unknown }).query = (...args: unknown[]) => {
+      if (!carriesEmail(args, email)) return real(...args);
+      planted++;
+      return Promise.reject(
+        Object.assign(new Error('connection lost'), {
+          code: 'E_BOOM_57P01',
+          databaseUrl: t.app.ctx.config.databaseUrl,
+          password: 'err-password-value',
+          token: 'err-token-value',
+        }),
+      );
     };
-    const r = await t.req('POST', '/api/auth/login', { body: { email, password: 'body-password-value-1' } });
-    (pool as { query: unknown }).query = real;
+    let r: Awaited<ReturnType<TestApp['req']>>;
+    try {
+      r = await t.req('POST', '/api/auth/login', { body: { email, password: 'body-password-value-1' } });
+    } finally {
+      (pool as { query: unknown }).query = real;
+    }
+    expect(planted).toBeGreaterThan(0);
     expect(r.status).toBe(500);
     const out = logged();
     expect(out).toContain('E_BOOM_57P01');

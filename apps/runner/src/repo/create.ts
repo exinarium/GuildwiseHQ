@@ -14,7 +14,13 @@ import { execa } from 'execa';
 import { type ActorScope, assertAppTransport } from '../forge/app-actor.ts';
 import { ghAuthArgs, ghCredentialHelper } from '../forge/git-auth.ts';
 import { forgeOfKind } from '../forge/index.ts';
-import { noteCreated, privateGhFor, repoLimit, resolveCreateName } from '../forge/repo-limit.ts';
+import {
+  noteCreated,
+  privateGhFor,
+  repoLimit,
+  resolveCreateName,
+  underDefaultOwner,
+} from '../forge/repo-limit.ts';
 import type { ForgeEnv } from '../forge/types.ts';
 import { GIT_HARDEN_ENV, hardenedGitArgs } from '../git/harden.ts';
 import {
@@ -27,6 +33,16 @@ import {
 } from '../git/identity.ts';
 import { addSignOff } from '../git/sign-off.ts';
 import { cliHint } from '../policy/local-command.ts';
+import { ghRepoId } from './gh-repo-id.ts';
+
+/** A failure once the repository is on GitHub: it says so, with the real reason. */
+function notCopied(p: RepoCreatePayload, why: string): RepoCreateResult {
+  return {
+    ok: false,
+    code: 'created_not_copied',
+    error: `${p.name} was created on GitHub but could not be copied to this computer: ${why}`,
+  };
+}
 
 /**
  * Executes the `repo.create` command (approved repository setup). The server sends it only to the project owner's own
@@ -145,25 +161,14 @@ export class RepoCreator {
     if (!named.ok) return { ok: false, error: named.message, code: 'no_default_owner' };
     if (named.name !== p.name) p = { ...p, name: named.name };
     const bad = repoNameError(p.name);
-    if (bad) return { ok: false, error: bad };
+    if (bad) return { ok: false, error: bad, code: 'internal' };
     const limit = repoLimit('create', { host: 'github.com', fullName: p.name });
     if (!limit.ok) return { ok: false, error: limit.message, code: 'outside_limit' };
     const repo = p.name.split('/')[1] as string;
 
-    const root = this.deps.repoRoots()[0];
-    if (!root)
-      return {
-        ok: false,
-        error: `this computer has no repository root: run \`${cliHint('repos add <path>')}\` first`,
-      };
-    if (!existsSync(root)) return { ok: false, error: `the repository root ${root} does not exist` };
-    const realRoot = realpathSync(root);
-    const target = resolve(realRoot, repo);
-    const rel = relative(realRoot, target);
-    if (!rel || rel.startsWith('..') || rel.includes(sep))
-      return { ok: false, error: 'the clone path is outside the repository root' };
-    if (existsSync(target) && !realpathSync(target).startsWith(realRoot + sep))
-      return { ok: false, error: 'the clone path is outside the repository root' };
+    const t = this.targetFor(repo);
+    if (!t.ok) return { ok: false, error: t.error, code: 'internal' };
+    const { realRoot, target } = t;
 
     const who = await this.gh(['api', 'user', '--jq', '.login']);
     if (who.exitCode !== 0)
@@ -178,7 +183,9 @@ export class RepoCreator {
     const view = await this.gh(['repo', 'view', p.name, '--json', 'url,sshUrl,isEmpty,owner']);
     let url: string | undefined;
     let sshUrl: string | undefined;
+    let fullName = p.name;
     let existing = false;
+    let noted = false;
     if (view.exitCode === 0) {
       const v = JSON.parse(String(view.stdout)) as {
         url: string;
@@ -196,8 +203,20 @@ export class RepoCreator {
       url = v.url;
       sshUrl = v.sshUrl;
       existing = true;
+      // An empty repository of this account under the default owner, found for this request, is what this create
+      // would have made (an earlier try created it and stopped): the limit "only repositories Guildwise creates" knows it
+      // from now on, before the clone asks for it.
+      if (v.isEmpty && underDefaultOwner(p.name)) {
+        const failed = this.note(p, { fullName });
+        if (failed) return failed;
+        noted = true;
+      }
     } else if (!/could not resolve|not found|404/i.test(String(view.stderr))) {
-      return { ok: false, error: `could not check ${p.name}: ${String(view.stderr || view.stdout).trim()}` };
+      return {
+        ok: false,
+        error: `could not check ${p.name}: ${String(view.stderr || view.stdout).trim()}`,
+        code: 'internal',
+      };
     } else {
       const args = ['repo', 'create', p.name, p.visibility === 'public' ? '--public' : '--private'];
       if (p.description) args.push('--description', p.description);
@@ -208,31 +227,61 @@ export class RepoCreator {
           error: `gh repo create failed: ${String(made.stderr || made.stdout).trim()}`,
           code: 'create_refused',
         };
-      const again = await this.gh([
-        'repo',
-        'view',
-        p.name,
-        '--json',
-        'url,sshUrl,id,nameWithOwner,databaseId',
-      ]);
+      // limit "only repositories Guildwise creates" recognises it from now on (first, before anything that can fail)
+      const failed = this.note(p, { fullName });
+      if (failed) return failed;
+      noted = true;
+      const again = await this.gh(['repo', 'view', p.name, '--json', 'url,sshUrl,nameWithOwner']);
       if (again.exitCode !== 0)
-        return {
-          ok: false,
-          error: `${p.name} was created but its URL could not be read: ${String(again.stderr).trim()}`,
+        return notCopied(p, `its address could not be read: ${String(again.stderr || again.stdout).trim()}`);
+      try {
+        const made2 = JSON.parse(String(again.stdout)) as {
+          url: string;
+          sshUrl?: string;
+          nameWithOwner?: string;
         };
-      const made2 = JSON.parse(String(again.stdout)) as {
-        url: string;
-        sshUrl?: string;
-        nameWithOwner?: string;
-        databaseId?: number;
-      };
-      ({ url, sshUrl } = made2);
-      // limit "only repositories Guildwise creates" recognises it from now on
-      noteCreated('github.com', {
-        fullName: made2.nameWithOwner ?? p.name,
-        ...(typeof made2.databaseId === 'number' ? { id: made2.databaseId } : {}),
-      });
+        ({ url, sshUrl } = made2);
+        if (made2.nameWithOwner) fullName = made2.nameWithOwner;
+      } catch {
+        return notCopied(p, 'its address could not be read');
+      }
     }
+    if (!url) return notCopied(p, 'GitHub gave no address for it');
+    if (noted) {
+      // the numeric id makes the record rename-proof; it is optional (the entry with the name is already there)
+      const id = await ghRepoId((a) => this.gh(a), fullName);
+      if (id !== undefined) this.note(p, { fullName, id });
+    }
+    try {
+      return await this.copy(p, { url, sshUrl, realRoot, target, existing });
+    } catch (err) {
+      if (err instanceof AppIdentityError) throw err;
+      return notCopied(p, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /**
+   * Records a repository on GitHub as created by Guildwise. Null when recorded; else the result that ends the run (the
+   * repository exists on GitHub either way).
+   */
+  private note(p: RepoCreatePayload, repo: { fullName: string; id?: number }): RepoCreateResult | null {
+    try {
+      noteCreated('github.com', repo);
+      return null;
+    } catch (err) {
+      return notCopied(
+        p,
+        `it could not be recorded as made by Guildwise: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  /** Clone the repository that is on GitHub, make the first commit and push it. Throws with the reason on a failure. */
+  private async copy(
+    p: RepoCreatePayload,
+    o: { url: string; sshUrl: string | undefined; realRoot: string; target: string; existing: boolean },
+  ): Promise<RepoCreateResult> {
+    const { url, sshUrl, realRoot, target, existing } = o;
     // Clone with the protocol the owner's gh uses for this host (ssh here: the owner's other repos are git@github.com:
     // remotes). Over https, git borrows gh's login (`gh auth git-credential`) so no username prompt can block it.
     const host = /^https?:\/\//.test(url) ? new URL(url).host : undefined;
@@ -256,11 +305,11 @@ export class RepoCreator {
         origin.exitCode !== 0 ||
         ![remoteUrl, url, `${url}.git`, sshUrl].includes(String(origin.stdout).trim())
       )
-        return { ok: false, error: `${target} already exists and is not a clone of ${p.name}` };
+        throw new Error(`${target} already exists and is not a clone of ${p.name}`);
     } else {
       const clone = await this.git(realRoot, [...auth, 'clone', remoteUrl, target]);
       if (clone.exitCode !== 0)
-        return { ok: false, error: `git clone failed: ${String(clone.stderr || clone.stdout).trim()}` };
+        throw new Error(`git clone failed: ${String(clone.stderr || clone.stdout).trim()}`);
       // Later pushes (the finalize step) run plain git in this clone: keep gh's login for https there too.
       if (!useSsh && host)
         await this.git(target, ['config', `credential.https://${host}.helper`, this.helperFor(host)]);
@@ -272,12 +321,12 @@ export class RepoCreator {
     if (p.firstCommit !== false && !String(published.stdout).trim()) {
       const head = await this.git(target, ['symbolic-ref', 'HEAD', `refs/heads/${p.branch}`]);
       if (head.exitCode !== 0)
-        return { ok: false, error: `git could not switch to ${p.branch}: ${String(head.stderr).trim()}` };
+        throw new Error(`git could not switch to ${p.branch}: ${String(head.stderr).trim()}`);
       const readme = join(target, 'README.md');
       if (!existsSync(readme)) writeFileSync(readme, `# ${p.projectName}\n`);
       await this.git(target, ['add', 'README.md']);
       const who = await this.identityFor(p, target, remoteUrl);
-      if (!who) return { ok: false, error: NO_COMMIT_IDENTITY_MESSAGE };
+      if (!who) throw new Error(NO_COMMIT_IDENTITY_MESSAGE);
       const commit = await this.git(
         target,
         [
@@ -295,13 +344,13 @@ export class RepoCreator {
         commitEnv(who),
       );
       if (commit.exitCode !== 0)
-        return { ok: false, error: `git commit failed: ${String(commit.stderr || commit.stdout).trim()}` };
+        throw new Error(`git commit failed: ${String(commit.stderr || commit.stdout).trim()}`);
       const appAuth = actor && this.deps.scopeFor ? await this.deps.scopeFor(p.postAs).auth(remoteUrl) : null;
       const push = appAuth
         ? await this.git(target, [...appAuth.args, 'push', '-u', 'origin', p.branch], appAuth.env)
         : await this.git(target, [...auth, 'push', '-u', 'origin', p.branch]);
       if (push.exitCode !== 0)
-        return { ok: false, error: `git push failed: ${String(push.stderr || push.stdout).trim()}` };
+        throw new Error(`git push failed: ${String(push.stderr || push.stdout).trim()}`);
     }
 
     const result: RepoCreateResult = {

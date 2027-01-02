@@ -139,6 +139,7 @@ describe('words', () => {
       'folder_exists',
       'create_refused',
       'clone_failed',
+      'created_not_copied',
       'starter_failed',
       'starter_timeout',
       'no_identity',
@@ -159,6 +160,12 @@ describe('words', () => {
       expect(t.title.length).toBeGreaterThan(0);
       expect(t.body.length).toBeGreaterThan(0);
     }
+  });
+  it('a repository made on GitHub but not copied says so, and never that nothing was changed', () => {
+    expect(failureText('created_not_copied', { repoFullName: 'acme/coffee-corner' }, s, 'Studio')).toEqual({
+      title: 'acme/coffee-corner was created on GitHub but could not be copied to Studio.',
+      body: 'Try again.',
+    });
   });
   it('the download failure follows np-07, with and without percent', () => {
     const withPercent = failureText(

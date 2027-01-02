@@ -1,8 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { memoryAccessStore } from '../src/forge/github-access.ts';
+import { bindRepoLimit } from '../src/forge/repo-limit.ts';
 import { RepoCreator } from '../src/repo/create.ts';
+import { ghJsonFieldCheckSh } from './gh-json-fields.ts';
 import { cleanupTmp, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -19,11 +22,16 @@ function fakeGh(login = 'octo', protocol?: 'ssh' | 'https') {
     `#!/bin/sh
 D="${dir}"
 echo "$@" >> "$D/calls.log"
+${ghJsonFieldCheckSh()}
 key() { echo "$1" | tr '/' '_'; }
 case "$1 $2" in
   "api user") echo "${login}" ;;
+  "api repos/"*)
+    if [ -f "$D/fail-id" ]; then echo "HTTP 502" >&2; exit 1; fi
+    echo 4242 ;;
   "repo view")
     K=$(key "$3")
+    if [ -f "$D/fail-view-after-create" ] && [ -f "$D/created-$K" ]; then echo "HTTP 502: view failed" >&2; exit 1; fi
     if [ ! -d "$D/$K.git" ]; then echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1; fi
     OWNER=$(cat "$D/$K.owner")
     EMPTY=true
@@ -37,7 +45,8 @@ case "$1 $2" in
   "repo create")
     K=$(key "$3")
     git init --bare -q "$D/$K.git"
-    echo "${login}" > "$D/$K.owner" ;;
+    echo "${login}" > "$D/$K.owner"
+    touch "$D/created-$K" ;;
   *) echo "unexpected: $@" >&2; exit 2 ;;
 esac
 `,
@@ -188,5 +197,165 @@ describe('repo.create on the runner', () => {
     writeFileSync(gh.bin, '#!/bin/sh\necho "not logged in" >&2\nexit 1\n');
     const out = await new RepoCreator({ dir: tmp(), repoRoots: () => [root], ghBin: gh.bin }).run(payload());
     expect(out.error).toMatch(/gh is not logged in/);
+  });
+});
+
+describe('repo.create under the limit "Only repositories Guildwise creates"', () => {
+  afterEach(() => bindRepoLimit(null));
+
+  /** The runner's GitHub record: connected, mode created, default owner acme; `writes` sees each write as it happens. */
+  function bindCreated(onWrite?: () => void) {
+    const store = memoryAccessStore({
+      kind: 'ok',
+      access: {
+        version: 1,
+        hosts: {
+          'github.com': {
+            connected: true,
+            account: { login: 'acme', id: 7 },
+            limit: { mode: 'created', repos: [] },
+            created: [],
+            owners: ['acme', 'other'],
+            defaultOwner: 'acme',
+            updatedAt: '2027-01-01T00:00:00Z',
+          },
+        },
+      },
+    });
+    const write = store.write.bind(store);
+    store.write = (a) => {
+      onWrite?.();
+      write(a);
+    };
+    bindRepoLimit(store, 'Studio');
+    return store;
+  }
+  const created = (store: ReturnType<typeof memoryAccessStore>) =>
+    store.current.kind === 'ok' ? (store.current.access.hosts['github.com']?.created ?? []) : [];
+
+  it('records the new repository with its numeric id from gh api, clones it and asks gh for no unknown field', async () => {
+    const { gh, root, make } = setup('acme');
+    const store = bindCreated();
+    const r = await make().run(payload());
+    expect(r).toMatchObject({ ok: true, remoteUrl: gh.origin('acme_newrepo') });
+    expect(created(store)).toEqual([{ fullName: 'acme/newrepo', id: 4242 }]);
+    expect(gh.calls()).toContain('api repos/acme/newrepo --jq .id');
+    expect(gh.calls()).not.toContain('databaseId');
+    expect(gh.calls()).toContain('repo view acme/newrepo --json url,sshUrl,nameWithOwner');
+    expect(git(gh.origin('acme_newrepo'), 'log', '--format=%s', 'main').trim()).toBe('Initial commit');
+    expect(existsSync(join(root, 'newrepo', 'README.md'))).toBe(true);
+  });
+
+  it('records the repository right after gh repo create, before anything else can fail', async () => {
+    const { gh, make } = setup('acme');
+    const store = bindCreated(() => {
+      // the first write happens before the view after create
+      if (created(store).length === 0) expect(gh.calls()).toMatch(/repo create acme\/newrepo[^\n]*\n$/);
+    });
+    await make().run(payload());
+    expect(created(store)).toHaveLength(1);
+  });
+
+  it('goes on without the numeric id when gh api fails', async () => {
+    const { gh, make } = setup('acme');
+    const store = bindCreated();
+    writeFileSync(join(gh.dir, 'fail-id'), '');
+    const r = await make().run(payload());
+    expect(r.ok).toBe(true);
+    expect(created(store)).toEqual([{ fullName: 'acme/newrepo' }]);
+  });
+
+  it('a view that fails after the create says the repository was created, keeps it on the list, and a retry finishes', async () => {
+    const { gh, root, make } = setup('acme');
+    const store = bindCreated();
+    writeFileSync(join(gh.dir, 'fail-view-after-create'), '');
+    const first = await make().run(payload());
+    expect(first).toMatchObject({ ok: false, code: 'created_not_copied' });
+    expect(first.error).toMatch(
+      /^acme\/newrepo was created on GitHub but could not be copied to this computer: .*view failed/,
+    );
+    expect(created(store)).toEqual([{ fullName: 'acme/newrepo' }]);
+    rmSync(join(gh.dir, 'fail-view-after-create'));
+    const again = await make().run(payload());
+    expect(again).toMatchObject({ ok: true, existing: true });
+    expect(gh.calls().match(/repo create/g)).toHaveLength(1);
+    expect(created(store)).toEqual([{ fullName: 'acme/newrepo', id: 4242 }]);
+    expect(existsSync(join(root, 'newrepo', 'README.md'))).toBe(true);
+  });
+
+  it('a clone that fails after the create is created_not_copied with the real reason, the entry already kept', async () => {
+    const { root, make } = setup('acme');
+    const store = bindCreated();
+    mkdirSync(join(root, 'newrepo'));
+    const r = await make().run(payload());
+    expect(r).toMatchObject({ ok: false, code: 'created_not_copied' });
+    expect(r.error).toMatch(
+      /was created on GitHub but could not be copied to this computer: .*already exists and is not a clone/,
+    );
+    expect(created(store)).toEqual([{ fullName: 'acme/newrepo', id: 4242 }]);
+  });
+
+  it('a retry on an empty repository left by an earlier try is recorded as created before the clone', async () => {
+    const { gh, root, make } = setup('acme');
+    execFileSync('git', ['init', '--bare', '-q', gh.origin('acme_newrepo')]);
+    writeFileSync(join(gh.dir, 'acme_newrepo.owner'), 'acme');
+    const store = bindCreated(() => expect(existsSync(join(root, 'newrepo'))).toBe(false));
+    const r = await make().run(payload());
+    expect(r).toMatchObject({ ok: true, existing: true });
+    expect(gh.calls()).not.toContain('repo create');
+    expect(created(store)).toEqual([{ fullName: 'acme/newrepo', id: 4242 }]);
+    expect(git(gh.origin('acme_newrepo'), 'log', '--format=%s', 'main').trim()).toBe('Initial commit');
+  });
+
+  it('an empty repository outside the default owner is reused but never recorded as created', async () => {
+    const { gh, make } = setup('acme');
+    const store = bindCreated();
+    const hosts = store.current.kind === 'ok' ? store.current.access.hosts : {};
+    (hosts['github.com'] as { limit: { mode: string } }).limit.mode = 'all';
+    execFileSync('git', ['init', '--bare', '-q', gh.origin('other_newrepo')]);
+    writeFileSync(join(gh.dir, 'other_newrepo.owner'), 'acme');
+    await make().run(payload({ name: 'other/newrepo' }));
+    expect(created(store)).toEqual([]);
+  });
+
+  it('a repository with content is still refused, not recorded and not cloned', async () => {
+    const { gh, root, make } = setup('acme');
+    const store = bindCreated();
+    const origin = gh.origin('acme_newrepo');
+    execFileSync('git', ['init', '--bare', '-q', origin]);
+    writeFileSync(join(gh.dir, 'acme_newrepo.owner'), 'acme');
+    const seed = tmp('aom-seed-');
+    git(seed, 'init', '-q', '-b', 'main');
+    writeFileSync(join(seed, 'a.txt'), 'x');
+    git(seed, 'add', '.');
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'x'], { cwd: seed });
+    git(seed, 'push', origin, 'main');
+    const r = await make().run(payload());
+    expect(r).toMatchObject({ ok: false, code: 'repo_exists_other' });
+    expect(created(store)).toEqual([]);
+    expect(existsSync(join(root, 'newrepo'))).toBe(false);
+  });
+
+  it('a failure before anything exists on GitHub without its own code is internal, never create_refused', async () => {
+    const { gh, make } = setup('acme');
+    bindCreated();
+    expect(await make([]).run(payload())).toMatchObject({ ok: false, code: 'internal' });
+    writeFileSync(
+      gh.bin,
+      `#!/bin/sh\ncase "$1 $2" in\n  "api user") echo acme ;;\n  *) echo "HTTP 502: Bad gateway" >&2; exit 1 ;;\nesac\n`,
+    );
+    const r = await make().run(payload());
+    expect(r).toMatchObject({ ok: false, code: 'internal' });
+    expect(r.error).toMatch(/could not check acme\/newrepo: HTTP 502/);
+  });
+
+  it('a refused gh repo create stays create_refused', async () => {
+    const { gh, make } = setup('acme');
+    bindCreated();
+    writeFileSync(
+      gh.bin,
+      `#!/bin/sh\ncase "$1 $2" in\n  "api user") echo acme ;;\n  "repo view") echo "Could not resolve to a Repository" >&2; exit 1 ;;\n  *) echo "name already exists" >&2; exit 1 ;;\nesac\n`,
+    );
+    expect(await make().run(payload())).toMatchObject({ ok: false, code: 'create_refused' });
   });
 });

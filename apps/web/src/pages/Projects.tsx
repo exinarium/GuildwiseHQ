@@ -28,6 +28,7 @@ import { Link, useSearchParams } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import { useWorkflows } from '../api/queries/agents.ts';
 import { useMe } from '../api/queries/auth.ts';
+import { type ProjectSetup, useProjectSetups } from '../api/queries/bootstrap.ts';
 import {
   useArchivedProjects,
   useCreateProject,
@@ -36,6 +37,7 @@ import {
   useRestoreProject,
 } from '../api/queries/projects.ts';
 import { useWorkstations } from '../api/queries/workstations.ts';
+import { ContinueSetupOffer, ProjectSetupStatus } from '../components/bootstrap/ProjectSetup.tsx';
 import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { DeleteProjectDialog } from '../components/DeleteProjectDialog.tsx';
 import { NEW_PROJECT_PATH } from '../components/home/words.ts';
@@ -75,7 +77,15 @@ import { W_EMPTY_ACTION, W_EMPTY_LINE, W_EMPTY_TITLE } from './new-project/words
 
 const TYPE_ICON = { code: Code2, research: FlaskConical, feed: Rss } as const;
 
-function ProjectCard({ p, activeOrgId }: { p: ProjectDto; activeOrgId: string | null }) {
+function ProjectCard({
+  p,
+  activeOrgId,
+  setup,
+}: {
+  p: ProjectDto;
+  activeOrgId: string | null;
+  setup: ProjectSetup | null;
+}) {
   const guest = !!activeOrgId && p.orgId !== activeOrgId;
   const Icon = TYPE_ICON[p.workflowKey as keyof typeof TYPE_ICON] ?? FolderKanban;
   return (
@@ -108,6 +118,7 @@ function ProjectCard({ p, activeOrgId }: { p: ProjectDto; activeOrgId: string | 
       </div>
       <p className="mt-3 flex flex-wrap items-center gap-1.5">
         <PausedBadge project={p} />
+        <ProjectSetupStatus project={p} setup={setup} />
         <Badge>{p.workflowKey}</Badge>
         {p.department && <Badge tone="violet">{p.department}</Badge>}
         {guest ? (
@@ -130,6 +141,8 @@ export function Projects() {
   const ceoName = useCeoName();
   const canCreate = me.data?.activeOrg?.role === 'owner' || me.data?.activeOrg?.role === 'admin';
   const projects = useProjects();
+  // one open-jobs request for the whole list (only when the viewer may continue a setup), never one per project
+  const setupOf = useProjectSetups(projects.data ?? []);
   const archived = useArchivedProjects();
   const [showArchived, setShowArchived] = useState(false);
   // `/projects?new=1` ("Fill in the form yourself" on /new) opens the New project form.
@@ -232,6 +245,7 @@ export function Projects() {
                     ? 'Clear the department filter to change the order: it only makes sense for all projects.'
                     : undefined
                 }
+                setupOf={setupOf}
                 onReorder={(ids) =>
                   rank.rank(ids).catch((e) => toast.error(`The order was not saved: ${errorMessage(e)}`))
                 }
@@ -245,7 +259,7 @@ export function Projects() {
               </h2>
               <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {shared.map((p) => (
-                  <ProjectCard key={p.id} p={p} activeOrgId={activeOrgId} />
+                  <ProjectCard key={p.id} p={p} activeOrgId={activeOrgId} setup={setupOf(p)} />
                 ))}
               </ul>
             </section>
@@ -497,6 +511,7 @@ function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange:
     >
       <form onSubmit={submit} noValidate className="flex flex-col gap-4" aria-label="New project">
         <TextInput label="Name" value={name} onChange={(e) => onName(e.target.value)} error={errors.name} />
+        <ContinueSetupOffer name={name} />
         <TextInput
           label="Key"
           value={key}

@@ -8,6 +8,7 @@ import { executeCompletion } from '../src/git/completion.ts';
 import type { PrCreator, PrInput } from '../src/git/gh.ts';
 import { ensureWorktree } from '../src/git/worktrees.ts';
 import type { ExecResult, Executor } from '../src/toolchain/exec.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -77,6 +78,8 @@ class ArgsExec implements Executor {
   calls: string[][] = [];
   async run(cmd: string, args: string[]): Promise<ExecResult> {
     this.calls.push([cmd, ...args]);
+    const badJson = /(^|\/)gh$/.test(cmd) ? ghJsonFieldError(args) : null;
+    if (badJson) return badJson;
     if (args[0] === 'pr' && args[1] === 'list') return { exitCode: 0, stdout: '[]', stderr: '' };
     if (args[0] === 'pr' && args[1] === 'create')
       return { exitCode: 0, stdout: 'https://github.com/acme/web/pull/12\n', stderr: '' };
