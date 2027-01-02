@@ -1,7 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
-import { EXAMPLE_GAME, type GameFile, gameZip, MP3, PNG } from '../../packages/shared/test/helpers/game-fixtures.ts';
+import {
+  EXAMPLE_GAME,
+  type GameFile,
+  gameZip,
+  MP3,
+  PNG,
+} from '../../packages/shared/test/helpers/game-fixtures.ts';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import {
@@ -54,7 +60,10 @@ const NEWER: GameFile[] = [
 
 async function expectNoGitWords(p: Page, where: string) {
   const visible = await p.locator('body').innerText();
-  expect(visible.match(GIT_WORDS)?.[0] ?? null, `${where}: visible text says a git word\n${visible}`).toBeNull();
+  expect(
+    visible.match(GIT_WORDS)?.[0] ?? null,
+    `${where}: visible text says a git word\n${visible}`,
+  ).toBeNull();
 }
 async function shot(p: Page, name: string) {
   await p.screenshot({ path: shotPath(`${name}.png`), fullPage: true });
@@ -66,7 +75,9 @@ const versions = async () =>
     [projectId],
   );
 const cardCount = async () =>
-  Number((await q<{ n: string }>('SELECT count(*) n FROM cards WHERE project_id=$1', [projectId]))[0]?.n ?? 0);
+  Number(
+    (await q<{ n: string }>('SELECT count(*) n FROM cards WHERE project_id=$1', [projectId]))[0]?.n ?? 0,
+  );
 
 async function openAdd(choice: 'replace' | 'add') {
   await page.goto(`/p/${projectKey}`);
@@ -90,9 +101,13 @@ test.beforeAll(async ({ browser }) => {
   });
   api = await apiAs(PERSON.email, PERSON.password);
   page = await (
-    await browser.newContext({ storageState: await api.storageState(), viewport: { width: 1280, height: 900 } })
+    await browser.newContext({
+      storageState: await api.storageState(),
+      viewport: { width: 1280, height: 900 },
+    })
   ).newPage();
-  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json()).code as string;
+  const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
+    .code as string;
   pairRunner(BASE_URL, code, 'Game Files Box', HOME);
   const root = `${E2E_DIR}/repos-game-files`;
   mkdirSync(root, { recursive: true });
@@ -132,8 +147,11 @@ test('start a project from the example game: its Game files part lists the first
   await expect
     .poll(
       async () =>
-        (await q<{ state: string }>("SELECT state FROM bootstrap_steps WHERE job_id=$1 AND step='commit'", [jobId]))[0]
-          ?.state,
+        (
+          await q<{ state: string }>("SELECT state FROM bootstrap_steps WHERE job_id=$1 AND step='commit'", [
+            jobId,
+          ])
+        )[0]?.state,
       { timeout: 100_000, intervals: [2_000] },
     )
     .toBe('done');
@@ -166,7 +184,10 @@ test('a project that was not started from files has no Game files part', async (
   const list = ((await res.json()).projects ?? []) as { id: string; key: string }[];
   expect(list.length, 'the admin has a project').toBeGreaterThan(0);
   const other = list[0]!;
-  const ctx = await page.context().browser()!.newContext({ storageState: await admin.storageState() });
+  const ctx = await page
+    .context()
+    .browser()!
+    .newContext({ storageState: await admin.storageState() });
   const p = await ctx.newPage();
   await p.goto(`/p/${other.key}`);
   await expect(p.getByRole('heading').first()).toBeVisible({ timeout: 30_000 });
@@ -251,7 +272,11 @@ test('Send: a new upload appears in the Game files part with a card, and Add fil
   await page.getByTestId('gf-send').click({ timeout: 30_000 });
   await expect(page.getByTestId('gf-sent')).toBeVisible({ timeout: 30_000 });
   await expectNoGitWords(page, 'S5 sent');
-  await page.getByTestId('gf-close').first().click().catch(() => {});
+  await page
+    .getByTestId('gf-close')
+    .first()
+    .click()
+    .catch(() => {});
   const v = await versions();
   expect(v.map((x) => x.kind)).toEqual(['first', 'replace']);
   expect(await cardCount()).toBe(cards + 1);
@@ -261,7 +286,9 @@ test('Send: a new upload appears in the Game files part with a card, and Add fil
   await expect(rows.first()).toContainText('A newer version of the whole game');
   await expect(rows.first()).toContainText(`${NEWER.length} files`);
   await expect(rows.nth(1)).toContainText('First upload');
-  await expect(rows.first().getByTestId('game-files-state')).toHaveText(/Being added|Added|Could not be added/);
+  await expect(rows.first().getByTestId('game-files-state')).toHaveText(
+    /Being added|Added|Could not be added/,
+  );
   await expectNoGitWords(page, 'Game files part after Send');
   await shot(page, 'game-files-part-after-send');
 });
