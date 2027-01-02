@@ -1,14 +1,14 @@
 import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, request, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
-import { q, TEST_OR_LATER, waitFor } from '../support/db.ts';
+import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, HR, HRGUEST, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
 import { openDeskItem } from '../support/ui.ts';
 
 // M9: HR board, track record, metrics, recommendations (docs/PLAN.md M9 AC). One owner with a mock runner, a builder on
-// Opus and a reviewer, project HRB on the toy repo. Cards reach Test and the reviewer tests them (no tester is hired), so
-// the numbers below count cards built and approved; the reviewer's test shifts add no build or review shift. Refs are deterministic because cards are created in order.
+// Opus and a reviewer, project HRB on the toy repo. Cards stop at the Test queue (no tester is hired), so every number
+// below is the track record of build and review shifts only. Refs are deterministic because cards are created in order.
 test.describe.configure({ mode: 'serial' });
 
 const HOME = paths.runnerHome('hr');
@@ -54,12 +54,12 @@ const cardRow = async (ref: string) =>
       ref,
     ])
   )[0];
-/** The card reached Test: built and approved by the reviewer. With no tester hired the reviewer tests, so it may have moved on. */
+/** The card reached the Test queue: built and approved by the reviewer. */
 const inTest = (ref: string) =>
   waitFor(
-    `${ref} at Test or later`,
+    `${ref} in the test queue`,
     () => cardRow(ref),
-    (c) => c !== undefined && TEST_OR_LATER.includes(c.stage) && c.status !== 'claimed',
+    (c) => c?.stage === 'test' && c.status === 'queued',
     120_000,
   );
 
@@ -133,6 +133,13 @@ test('setup: a paired mock runner, project HRB on the toy repo, a senior reviewe
     },
   });
   expect(rae.status(), await rae.text()).toBe(201);
+  // A tester who stays paused: with nobody of the role on the team the reviewer would stand in and test, so cards would
+  // go on past Test. A hired but paused tester keeps them in the Test queue, as this spec counts build and review only.
+  const tess = await api.post('/api/agents', {
+    data: { name: 'Tess', roleKey: 'tester', seniority: 'senior', workstationId, projectId, runtime: 'mock' },
+  });
+  expect(tess.status(), await tess.text()).toBe(201);
+  await q(`UPDATE agents SET paused_at=now() WHERE name='Tess'`);
 
   // Hire the builder from the HR board: themed name generator, then the model typed in.
   await page.goto('/agents');
@@ -169,10 +176,6 @@ test('stats: four clean small cards give exact numbers against the team average,
   for (const n of [1, 2, 3, 4]) {
     const ref = await createCard(`Clean card ${n}`);
     expect(ref).toBe(`HRB-${n}`);
-    await new Promise((r) => setTimeout(r, 30000));
-    console.log('DBG agents', JSON.stringify(await q(`SELECT name, role_key, status, paused_at, allowed_project_ids, hired_for_project_id, permissions, capacity, workstation_id FROM agents`)));
-    console.log('DBG ws', JSON.stringify(await q(`SELECT * FROM workstations`)), JSON.stringify(await q(`SELECT * FROM projects`)).slice(0,1500));
-    console.log('DBG trans', JSON.stringify(await q(`SELECT id, project_id, stage, status, required_capabilities, excluded_agent_ids, retry_after, claim_id FROM cards`)));
     await inTest(ref);
   }
   await page.goto('/agents');
