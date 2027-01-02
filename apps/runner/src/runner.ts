@@ -864,6 +864,8 @@ interface EnsureEnvOpts {
   toolsOnly?: boolean;
   onlyTools?: readonly string[];
   extraTools?: readonly string[];
+  /** The version each extra tool must have (a starter's pins). */
+  extraToolVersions?: Readonly<Record<string, string>>;
   /** Grouped approvals: only these exact actions run (an approved `env.ensure`). */
   approvedActions?: ReadonlySet<string>;
   /** With `approvedActions`: the checksum-verified downloads the profile or the tick allows run too. */
@@ -2038,6 +2040,10 @@ export class Runner {
           ? await this.findRepo(p.repoRemoteUrlNormalized).catch(() => undefined)
           : undefined;
         const ids = (p.tools ?? []).map((t) => t.id);
+        // The starter's pins: "Install the tools" installs exactly these versions (the system Node.js does not count).
+        const extraToolVersions = Object.fromEntries(
+          (p.tools ?? []).filter((t) => t.version).map((t) => [t.id, t.version as string]),
+        );
         const report = await this.ensureEnv(
           {
             requestId: p.jobId,
@@ -2054,7 +2060,7 @@ export class Runner {
             ...(p.toolPolicy ? { toolPolicy: p.toolPolicy } : {}),
             ...(p.orgId ? { orgId: p.orgId } : {}),
           } as EnvEnsurePayload,
-          { toolsOnly: true, onlyTools: ids, extraTools: ids },
+          { toolsOnly: true, onlyTools: ids, extraTools: ids, extraToolVersions },
         );
         void repo;
         return toolReportsById(ids, report.tools, (name) => catalogueToolId(name));
@@ -4725,6 +4731,7 @@ export class Runner {
         ...(opts.toolsOnly ? { toolsOnly: true } : {}),
         ...(opts.onlyTools ? { onlyTools: opts.onlyTools } : {}),
         ...(opts.extraTools ? { extraTools: opts.extraTools } : {}),
+        ...(opts.extraToolVersions ? { extraToolVersions: opts.extraToolVersions } : {}),
         ...(opts.depsAllowed ? { depsAllowed: opts.depsAllowed } : {}),
         platform: this.platform(),
         findRepo: (n) => this.findRepo(n),

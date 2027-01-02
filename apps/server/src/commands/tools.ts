@@ -73,6 +73,7 @@ const ToolRequestBody = z.object({
   why: z.string().max(300).optional(),
 });
 
+/** A known download size in MB; an unknown size (0 bytes) is not shown at all. */
 const sizeWords = (bytes: number): string => `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
 
 /**
@@ -123,7 +124,7 @@ export async function applyToolRequest(
     const who = agent?.name ?? 'An agent';
     const body = `${who} needs it${q.why ? ` so ${q.why}` : ''}. ${
       q.onList ? 'From the trusted list' : 'Not on the trusted list'
-    }, ${sizeWords(q.sizeBytes)}.`;
+    }${q.sizeBytes > 0 ? `, ${sizeWords(q.sizeBytes)}` : ''}.`;
     await ctx.store.append(
       [
         {

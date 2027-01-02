@@ -372,6 +372,12 @@ const config = defineConfig({
     { name: 'home', testMatch: 'home.spec.ts', dependencies: ['auth'] },
     // "Start the project" as one tracked job (2.0 B5): its own user, runner and local-folder project.
     { name: 'bootstrap', testMatch: 'bootstrap.spec.ts', dependencies: ['auth'] },
+    // The setup page while the test copy waits for its computer's tools (waiting sentence, Desk button, failure reason), at 375 and 1280 px.
+    {
+      name: 'bootstrap-testcopy-waiting',
+      testMatch: 'bootstrap-testcopy-waiting.spec.ts',
+      dependencies: ['auth'],
+    },
     // The way back into an unfinished project setup: project pages, projects list, new-project offer, people without rights.
     { name: 'project-setup-way-back', testMatch: 'project-setup-way-back.spec.ts', dependencies: ['auth'] },
     // The screenshot run for docs/guide (never part of `pnpm e2e`): AOM_E2E_GUIDE=1 playwright test --project=guide

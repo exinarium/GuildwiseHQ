@@ -11,6 +11,7 @@ import {
   jobStateOf,
   stepSubtitle,
   stepTitle,
+  toolName,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
@@ -38,6 +39,7 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
   const ba = ordered.find((c) => c.role_key === 'ba')?.name;
   const online = ctx.services.runners.isOnline(job.workstation_id as string);
   const slug = repoNameOf(spec);
+  const copy = await testCopyDetails(db, job, parsed);
   const steps: BootstrapStepDto[] = BOOTSTRAP_STEPS.map((key, i) => {
     const r = stepRows[i] as Row;
     const p = parsed[i]!;
@@ -68,13 +70,32 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
     };
     if (canSkip({ key, state }))
       dto.skipLabel = key === 'tools' ? BOOTSTRAP_WORDS.skipTools : BOOTSTRAP_WORDS.skipTestCopy;
-    if (state === 'failed' && errCode && text) dto.error = { code: errCode, ...text };
+    if (state === 'failed' && errCode && text) {
+      dto.error = { code: errCode, ...text };
+      if (key === 'testcopy' && copy.output) dto.error.output = copy.output;
+      if (key === 'testcopy' && copy.openDeskItemId) dto.error.deskItemId = copy.openDeskItemId;
+    }
     if (errCode && r.error_at) dto.lastError = { code: errCode, at: iso(r.error_at as Date) ?? '' };
     if (notApplicable) dto.note = BOOTSTRAP_WORDS.notNeeded;
     else if (state === 'skipped') dto.note = BOOTSTRAP_WORDS.skipped(key);
-    if (state === 'running' && p.waitingOnDesk) dto.needsYou = { kind: 'desk', count: p.waitingOnDesk };
-    else if (state === 'running' && STEP_RUNNER.has(key) && !online)
+    const checking = key === 'testcopy' && state === 'running' && !p.envId && !!p.envCheckId;
+    if (state === 'running' && key === 'testcopy' && p.waitingFor && !p.envId) {
+      const w = p.waitingFor;
+      dto.needsYou = {
+        kind: 'desk',
+        count: p.waitingOnDesk ?? 1,
+        deskItemId: w.deskItemId,
+        text: BOOTSTRAP_WORDS.waitingForYes(
+          w.toolId ? toolName(spec, w.toolId) : (copy.waitingLabel ?? 'a tool'),
+          w.toolVersion ?? '',
+          computer,
+        ),
+      };
+    } else if (state === 'running' && p.waitingOnDesk)
+      dto.needsYou = { kind: 'desk', count: p.waitingOnDesk };
+    else if (state === 'running' && (STEP_RUNNER.has(key) || checking) && !online)
       dto.needsYou = { kind: 'computer_offline', computer };
+    else if (checking) dto.note = BOOTSTRAP_WORDS.checkingTools(computer);
     if (r.started_at) dto.startedAt = iso(r.started_at as Date) ?? '';
     if (r.finished_at) dto.finishedAt = iso(r.finished_at as Date) ?? '';
     return dto;
@@ -119,6 +140,60 @@ export async function jobDto(ctx: Ctx, db: Queryable, job: Row): Promise<Bootstr
 }
 
 const STEP_RUNNER = new Set(['repository', 'tools', 'starter', 'commit']);
+
+/** Where the run's failure text splits into its reason and its output tail (see `applyRunReplayFailed`). */
+const OUTPUT_MARK = '\n\nLast output:\n';
+
+/** What the test copy step shows besides its words: why the copy failed, and the tool question that is still open. */
+async function testCopyDetails(
+  db: Queryable,
+  job: Row,
+  steps: Awaited<ReturnType<typeof loadSteps>>,
+): Promise<{
+  output?: { reason: string; lines: string[] };
+  openDeskItemId?: string;
+  waitingLabel?: string;
+}> {
+  const step = steps.find((s) => s.key === 'testcopy');
+  if (!step) return {};
+  const out: {
+    output?: { reason: string; lines: string[] };
+    openDeskItemId?: string;
+    waitingLabel?: string;
+  } = {};
+  if (step.waitingFor) {
+    const item = await one(db, 'SELECT data FROM desk_items WHERE id=$1', [step.waitingFor.deskItemId]);
+    const label = (item?.data as { toolLabel?: unknown } | undefined)?.toolLabel;
+    if (typeof label === 'string') out.waitingLabel = label;
+  }
+  if (step.state !== 'failed') return out;
+  if (step.envId) {
+    const env = await one(db, 'SELECT last_error FROM run_environments WHERE id=$1', [step.envId]);
+    const text = (env?.last_error as string | null) ?? null;
+    if (text) out.output = splitOutput(text);
+  }
+  const open = await one(
+    db,
+    `SELECT id FROM desk_items WHERE kind='tool' AND status='open' AND project_id=$1 AND data->>'workstationId' = $2
+      ORDER BY created_at DESC LIMIT 1`,
+    [job.project_id, job.workstation_id],
+  );
+  if (open) out.openDeskItemId = open.id as string;
+  return out;
+}
+
+/** The failing step and the last 15 lines of its output, each kept short. */
+export function splitOutput(text: string): { reason: string; lines: string[] } {
+  const at = text.indexOf(OUTPUT_MARK);
+  const reason = (at >= 0 ? text.slice(0, at) : text).trim().slice(0, 300);
+  const tail = at >= 0 ? text.slice(at + OUTPUT_MARK.length) : '';
+  const lines = tail
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .slice(-15)
+    .map((l) => l.slice(0, 300));
+  return { reason, lines };
+}
 
 export async function loadJobDto(ctx: Ctx, jobId: string): Promise<BootstrapJobDto | null> {
   const job = await one(ctx.pool, 'SELECT * FROM bootstrap_jobs WHERE id=$1', [jobId]);

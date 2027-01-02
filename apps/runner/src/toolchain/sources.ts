@@ -38,17 +38,23 @@ export const nodeUserInstall: UserInstallResolver = async (ctx) => {
   // first and its versions start with `v`)
   const want = ctx.params.nodeVersion ?? ctx.params.nodeMajor;
   const major = want?.split('.')[0];
-  const pick = want
-    ? index.find((e) => {
-        const v = e.version.replace(/^v/, '');
-        return v.split('.')[0] === major && versionAtLeast(v, want);
-      })
-    : index.find((e) => e.lts !== false);
+  // A starter's pin (`nodeExact`): exactly that release, never a newer patch the trusted list does not name.
+  const exact = ctx.params.nodeExact === '1' && ctx.params.nodeVersion ? ctx.params.nodeVersion : undefined;
+  const pick = exact
+    ? index.find((e) => e.version.replace(/^v/, '') === exact)
+    : want
+      ? index.find((e) => {
+          const v = e.version.replace(/^v/, '');
+          return v.split('.')[0] === major && versionAtLeast(v, want);
+        })
+      : index.find((e) => e.lts !== false);
   if (!pick)
     throw new UserInstallError(
-      want
-        ? `no Node.js release meets ${want} in nodejs.org/dist/index.json`
-        : 'no Node.js LTS release in nodejs.org/dist/index.json',
+      exact
+        ? `no Node.js ${exact} in nodejs.org/dist/index.json`
+        : want
+          ? `no Node.js release meets ${want} in nodejs.org/dist/index.json`
+          : 'no Node.js LTS release in nodejs.org/dist/index.json',
     );
   const v = pick.version;
   const os = ctx.platform === 'darwin' ? 'darwin' : 'linux';

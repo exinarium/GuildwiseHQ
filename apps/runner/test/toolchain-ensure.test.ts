@@ -14,7 +14,7 @@ import {
   SYSTEM_DEPENDENCY,
 } from '../src/toolchain/ensure.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
-import { androidHome } from '../src/toolchain/stacks.ts';
+import { androidHome, pinParams } from '../src/toolchain/stacks.ts';
 import type { Platform } from '../src/toolchain/types.ts';
 import {
   toolchainsRoot,
@@ -793,6 +793,39 @@ describe('gate-fixes-3 (S2): `extraTools` adds a catalogued tool no repository u
     });
     expect(installer.calls).toEqual(['node-bun']);
     expect(r.tools.map((t) => [t.tool, t.status])).toEqual([['Bun', 'installed']]);
+  });
+
+  it("a starter's Node.js pin (extraToolVersions): the system Node.js does not count, the pinned version is installed", async () => {
+    const { m, installer, deps, payload } = setup({ 'README.md': '# app' });
+    m.answers.set('node --version', ok('v22.24.0'));
+    m.answers.set('npm --version', ok('10.9.4'));
+    // without the pin the system Node.js passes (the "done 1 of 1" with no Node.js installed)
+    const loose = await ensureEnvironment(payload(access()), {
+      ...deps,
+      toolsOnly: true,
+      onlyTools: ['node'],
+      extraTools: ['node'],
+    });
+    expect(loose.tools.map((t) => t.status)).toEqual(['ok']);
+    expect(installer.calls).toEqual([]);
+    installer.effects.set('node', { answers: ownNode('v22.23.5') });
+    const r = await ensureEnvironment(payload(access()), {
+      ...deps,
+      toolsOnly: true,
+      onlyTools: ['node'],
+      extraTools: ['node'],
+      extraToolVersions: { node: '22.23.5' },
+    });
+    expect(installer.calls).toEqual(['node']);
+    expect(r.tools.map((t) => [t.tool, t.status, t.version])).toEqual([['Node.js', 'installed', '22.23.5']]);
+  });
+
+  it('pinParams: Node.js exact, Python major.minor, .NET major; nothing without a version', () => {
+    expect(pinParams('node', '22.23.5')).toEqual({ nodeVersion: '22.23.5', nodeMajor: '22', nodeExact: '1' });
+    expect(pinParams('python', '3.13.9')).toEqual({ pythonVersion: '3.13' });
+    expect(pinParams('dotnet-sdk', '10.0.100')).toEqual({ sdkMajor: '10' });
+    expect(pinParams('go', '1.25.5')).toEqual({});
+    expect(pinParams('node', undefined)).toEqual({});
   });
 });
 
