@@ -64,7 +64,9 @@ export const BootstrapFactsSchema = z.strictObject({
     .regex(/^[0-9a-f]{7,64}$/)
     .optional(),
   envId: z.uuid().optional(),
-  agentIds: z.array(z.uuid()).max(20).optional(),
+  agentIds: z.array(z.uuid()).max(100).optional(),
+  /** Of `agentIds`: the people already in the organization who joined the project (the rest are new). */
+  reusedAgentIds: z.array(z.uuid()).max(100).optional(),
   cardIds: z.array(z.uuid()).max(20).optional(),
   refs: z.array(z.string().max(40)).max(8).optional(),
   waitingOnDesk: z.number().int().min(0).max(100).optional(),

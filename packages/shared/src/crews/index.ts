@@ -191,4 +191,5 @@ export function seatCheck(crew: CrewPreset, seats: AiSeats): SeatCheck {
 }
 
 export * from './capacity.ts';
+export * from './sizing.ts';
 export * from './staffing.ts';

@@ -25,14 +25,17 @@ import {
   type ProjectPlanPayload,
   ProjectPlanRunResultSchema,
   ProjectPlanSchema,
+  planCrewRoles,
   planFromInspection,
   planFromStarter,
   planTextHasSecret,
   RepoInspectResultSchema,
   STEP_WHERE,
+  sizePlanCrew,
   specFromPlan,
   stepsNotApplicable,
   streamId,
+  UNLIMITED_SHIFTS,
 } from '@aom/shared';
 import type { AuthSession } from '../auth/sessions.ts';
 import { advanceBootstrap } from '../bootstrap/engine.ts';
@@ -45,6 +48,7 @@ import { ceoName } from '../push/ceo-name.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { wsServesOrgSql } from '../simulation/fit.ts';
 import { orgScope, userActor } from './common.ts';
+import { planStaffing } from './staffing-plan.ts';
 
 type User = AuthSession['user'];
 export type PlanOrg = { id: string; role: OrgRole | null };
@@ -79,6 +83,15 @@ export async function userComputers(
       ORDER BY w.last_seen_at DESC NULLS LAST, w.paired_at DESC`,
     [userId, orgId],
   );
+}
+
+/** The shift limit in force on a connected computer; null when it is offline or has no limit. */
+export function computerShiftLimit(ctx: Ctx, workstationId: string): number | null {
+  const conn = ctx.services.runners.isOnline(workstationId)
+    ? ctx.services.runners.get(workstationId)
+    : undefined;
+  const n = conn?.maxShifts;
+  return n === undefined || n === null || n >= UNLIMITED_SHIFTS ? null : n;
 }
 
 async function loadOpen(db: Queryable, userId: string, orgId: string, lock = false): Promise<Row | null> {
@@ -137,7 +150,7 @@ async function planFromRepository(
     takenKeys: await takenKeys(db, org.id),
   });
   if (!built.ok) throw unprocessable('bad_inspection', built.reason);
-  return { plan: built.plan, workstationId: ws.id };
+  return { plan: sizePlanCrew(built.plan), workstationId: ws.id };
 }
 
 /** Builds the plan for a source that needs no model (repository, starter); nothing is sent to the computer. */
@@ -159,7 +172,7 @@ async function directPlan(
     repoOwner: null,
   });
   if (!built.ok) throw badRequest('unknown_starter', built.reason);
-  return { plan: built.plan, workstationId: ws.id };
+  return { plan: sizePlanCrew(built.plan), workstationId: ws.id };
 }
 
 /** Queues `project.plan` for the draft's computer, or marks the draft failed (offline, outdated, Ada paused). */
@@ -265,6 +278,25 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<PlanDraftDto> {
         [ws],
       )
     : null;
+  const plan = (d.plan as ProjectPlan | null) ?? null;
+  const staffing =
+    plan && d.state === 'ready'
+      ? {
+          roles: (
+            await planStaffing(
+              db,
+              d.org_id as string,
+              planCrewRoles(plan).filter((r) => r.count > 0),
+              ctx.clock.now(),
+            )
+          ).map((r) => ({
+            roleKey: r.roleKey,
+            count: r.count,
+            reuse: r.reuse.map((p) => ({ agentId: p.agentId, name: p.name, everywhere: p.everywhere })),
+            hire: r.hire,
+          })),
+        }
+      : null;
   return {
     id: d.id as string,
     version: d.version as number,
@@ -275,12 +307,13 @@ async function toDto(ctx: Ctx, db: Queryable, d: Row): Promise<PlanDraftDto> {
     question: (d.question as string | null) ?? null,
     plan: (d.plan as ProjectPlan | null) ?? null,
     failure: (d.failure as PlanFailure | null) ?? null,
-    computer: w ? { id: w.id, name: w.name } : null,
-    computers,
+    computer: w ? { id: w.id, name: w.name, maxShifts: computerShiftLimit(ctx, w.id) } : null,
+    computers: computers.map((c) => ({ ...c, maxShifts: computerShiftLimit(ctx, c.id) })),
     repoOwner: null,
     offlineSince: d.failure === 'offline' && w ? iso(w.last_seen_at) : null,
     projectId: (d.project_id as string | null) ?? null,
     updatedAt: iso(d.updated_at as Date) ?? new Date(0).toISOString(),
+    staffing,
   };
 }
 
@@ -608,8 +641,9 @@ export async function applyPlanResult(
       [draftId, parsed.data.question],
     );
   } else {
-    // the key may have been taken since the request was sent: take the next free one, else the result is not usable
-    const plan = { ...parsed.data.plan };
+    // the key may have been taken since the request was sent: take the next free one, else the result is not usable;
+    // a runner from before the crew counts sends only a preset: size it here (never below the workflow minimum)
+    const plan = sizePlanCrew({ ...parsed.data.plan }, { ada: true });
     const key = freeKey(plan.key, await takenKeys(ctx.pool, d.org_id as string));
     const again = key && PLAN_KEY_PATTERN.test(key) ? ProjectPlanSchema.safeParse({ ...plan, key }) : null;
     if (!again?.success) await setFailed(ctx.pool, draftId, 'bad_output');

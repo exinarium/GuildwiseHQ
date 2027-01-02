@@ -28,6 +28,7 @@ import { orgScope, userActor } from '../commands/common.ts';
 import { hireCrewIn } from '../commands/crews.ts';
 import { addRepoIn, createProjectIn } from '../commands/projects.ts';
 import { startRunIn } from '../commands/runs.ts';
+import { staffProjectIn } from '../commands/staffing-plan.ts';
 import { orgToolPolicy, runnerHasToolManager } from '../commands/tools.ts';
 import { deliver, environmentRequestEvents } from '../commands/workstation-setup.ts';
 import type { Ctx } from '../context.ts';
@@ -581,6 +582,22 @@ async function runServerStep(
     return {};
   }
   if (key === 'crew') {
+    // the owner's counts per role: people already in the organization first, new hires for the rest
+    if (spec.crewRoles && spec.crewRoles.length > 0) {
+      const staffed = await staffProjectIn(
+        ctx,
+        tx,
+        user,
+        { id: orgId },
+        {
+          projectId,
+          workstationId: job.workstation_id as string,
+          roles: spec.crewRoles,
+        },
+      );
+      return { agentIds: staffed.agentIds, reusedAgentIds: staffed.reusedAgentIds };
+    }
+    // a job started before the counts: the preset crew
     const done = await hireCrewIn(ctx, tx, user, { id: orgId }, {
       crewId: spec.crewId,
       projectId,

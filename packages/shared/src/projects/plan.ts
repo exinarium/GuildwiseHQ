@@ -5,10 +5,24 @@
  * there is no half-filled plan.
  */
 import { z } from 'zod';
-import { CrewIdSchema } from '../crews/index.ts';
+import {
+  CrewIdSchema,
+  type CrewRole,
+  PLAN_MAX_PER_ROLE,
+  presetRoles,
+  proposeCrew,
+  raiseToProposal,
+} from '../crews/index.ts';
 import { scanReportForSecrets } from '../investigation/index.ts';
+import { getBuiltinRole } from '../roles/builtin.ts';
 import { remoteUrlError } from '../safe.ts';
-import { builtWithOption, isStarterId, planCrewPreset, toolsForBuiltWith } from './plan-catalogue.ts';
+import {
+  builtWithOption,
+  isStarterId,
+  planCrewPreset,
+  toolsForBuiltWith,
+  workflowForPlan,
+} from './plan-catalogue.ts';
 
 /** Messages shown on the fields (the old new-project dialog's words). */
 export const PLAN_NAME_REQUIRED = 'Name is required';
@@ -126,13 +140,32 @@ export type PlanFirstCard = z.infer<typeof PlanFirstCardSchema>;
 
 export const PLAN_MAX_FIRST_CARDS = 8;
 
+/** One role of the crew: how many people and why (one line). */
+export const PlanCrewRoleSchema = z.strictObject({
+  roleKey: z.string().regex(/^[a-z_]{2,40}$/),
+  count: z.number().int().min(0).max(PLAN_MAX_PER_ROLE),
+  reason: z.string().trim().min(1).max(200),
+});
+export type PlanCrewRole = z.infer<typeof PlanCrewRoleSchema>;
+
+export const PlanCrewSchema = z.strictObject({
+  /** Ada's shorthand, and the template for plans made before the counts. */
+  preset: CrewIdSchema,
+  reason: z.string().trim().min(1).max(300),
+  /** People per role: the truth when present. The owner may go below the minimum (the plan warns). */
+  roles: z.array(PlanCrewRoleSchema).max(20).optional(),
+  /** Docs are on: the crew has a writer. Default off. */
+  docs: z.boolean().optional(),
+});
+export type PlanCrew = z.infer<typeof PlanCrewSchema>;
+
 const ProjectPlanShape = z.strictObject({
   version: z.literal(1),
   name: z.string().trim().min(1, PLAN_NAME_REQUIRED).max(120),
   key: z.string().regex(PLAN_KEY_PATTERN, PLAN_KEY_INVALID),
   builtWith: PlanBuiltWithSchema,
   repository: PlanRepositorySchema,
-  crew: z.strictObject({ preset: CrewIdSchema, reason: z.string().trim().min(1).max(300) }),
+  crew: PlanCrewSchema,
   tools: z.array(PlanToolSchema).max(40),
   runsOn: z.strictObject({ workstationId: z.uuid() }),
   firstCards: z.array(PlanFirstCardSchema).min(1).max(PLAN_MAX_FIRST_CARDS),
@@ -147,6 +180,7 @@ function planTexts(p: PlanShape): string[] {
     ...(p.builtWith.pick ? [p.builtWith.pick.reason] : []),
     ...p.builtWith.alternatives.map((a) => a.reason),
     p.crew.reason,
+    ...(p.crew.roles ?? []).map((r) => r.reason),
   ];
   for (const c of p.firstCards) out.push(c.title, c.description);
   if (p.repository.kind === 'existing') out.push(p.repository.remote, p.repository.name);
@@ -197,6 +231,12 @@ export function planRules(p: PlanShape, ctx: z.RefinementCtx): void {
   if (p.tools.length !== want.length || p.tools.some((t, i) => t.id !== want[i]))
     issue(['tools'], 'the tools do not match the stack');
   if (!planCrewPreset(p.crew.preset)) issue(['crew', 'preset'], 'unknown crew');
+  const roleKeys = (p.crew.roles ?? []).map((r) => r.roleKey);
+  roleKeys.forEach((k, i) => {
+    if (!getBuiltinRole(k) || k === 'devops' || k === 'ceo')
+      issue(['crew', 'roles', i, 'roleKey'], 'unknown role');
+  });
+  if (new Set(roleKeys).size !== roleKeys.length) issue(['crew', 'roles'], 'each role once');
   if (planTexts(p).some(planTextHasSecret)) issue([], 'Remove the password or key from the text.');
 }
 
@@ -212,7 +252,13 @@ export const AdaPlanAnswerSchema = z.discriminatedUnion('kind', [
     builtWith: z.strictObject({ pick: ChoiceSchema, alternatives: z.tuple([ChoiceSchema, ChoiceSchema]) }),
     /** Ignored for a no-code stack. */
     repository: z.enum(['new', 'local']),
-    crew: z.strictObject({ preset: z.string().max(40), reason: z.string().trim().min(1).max(300) }),
+    crew: z.strictObject({
+      preset: z.string().max(40),
+      reason: z.string().trim().min(1).max(300),
+      /** Only to raise counts above the server's proposal; a lower count is raised back. */
+      roles: z.array(PlanCrewRoleSchema).max(20).optional(),
+      docs: z.boolean().optional(),
+    }),
     firstCards: z.array(PlanFirstCardSchema).min(1).max(PLAN_MAX_FIRST_CARDS),
   }),
   z.strictObject({ kind: z.literal('question'), question: PlanQuestionSchema }),
@@ -264,6 +310,39 @@ export function freeKey(key: string, taken: readonly string[]): string | null {
   return null;
 }
 
+/** The crew with its counts: Ada's roles (or the preset's) raised to the server's proposal for the workflow. */
+function sizedCrew<C extends { preset: string; reason: string; roles?: CrewRole[]; docs?: boolean }>(
+  crew: C,
+  builtWithId: string,
+  firstCards: number,
+): C & { roles: CrewRole[]; docs: boolean } {
+  const docs = crew.docs ?? false;
+  const wf = workflowForPlan(builtWithId);
+  const preset = planCrewPreset(crew.preset);
+  const ada = crew.roles ?? (preset ? presetRoles(preset) : undefined);
+  const roles = wf
+    ? raiseToProposal(ada, proposeCrew({ workflow: wf, docs, parallelFirstCards: firstCards }))
+    : (ada ?? []);
+  return { ...crew, roles, docs };
+}
+
+/**
+ * Sizes Ada's plan on the server (a runner from before the counts sends only a preset): the roles are raised to the
+ * proposal for the plan's workflow, never below. A plan that already has counts is kept as it is (the owner may have
+ * set them) unless `ada` says they are Ada's, which are raised too. Idempotent.
+ */
+export function sizePlanCrew(plan: ProjectPlan, opts: { ada?: boolean } = {}): ProjectPlan {
+  if (plan.crew.roles && !opts.ada) return plan;
+  return { ...plan, crew: sizedCrew(plan.crew, plan.builtWith.chosen, plan.firstCards.length) };
+}
+
+/** The counts a plan staffs: its roles, else (a plan from before the counts) its preset's. */
+export function planCrewRoles(plan: Pick<ProjectPlan, 'crew'>): CrewRole[] {
+  if (plan.crew.roles) return plan.crew.roles;
+  const preset = planCrewPreset(plan.crew.preset);
+  return preset ? presetRoles(preset) : [];
+}
+
 export type CompletePlanResult = { ok: true; plan: ProjectPlan } | { ok: false; reason: string };
 
 /** Turns Ada's answer into a whole plan with the facts filled in by code. Any failure: `{ ok: false }`, never a part. */
@@ -284,7 +363,7 @@ export function completePlan(answer: AdaPlanProposal, facts: PlanFacts): Complet
     key,
     builtWith: { ...answer.builtWith, chosen: chosen.id },
     repository,
-    crew: answer.crew,
+    crew: sizedCrew(answer.crew, chosen.id, answer.firstCards.length),
     tools: chosen.tools.map((t) => ({ id: t.id, install: true })),
     runsOn: { workstationId: facts.workstationId },
     firstCards: answer.firstCards,

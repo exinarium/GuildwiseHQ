@@ -605,6 +605,13 @@ export const projectProjectors: Record<string, Projector> = {
       p.projectId,
     ]);
   },
+  ProjectCrewApproved: async (tx, e) => {
+    const p = (e.event as EventOf<'ProjectCrewApproved'>).payload;
+    await exec(tx, 'UPDATE projects SET approved_crew=$2::jsonb WHERE id=$1', [
+      p.projectId,
+      JSON.stringify({ roles: p.roles, reusedAgentIds: p.reusedAgentIds, hiredAgentIds: p.hiredAgentIds }),
+    ]);
+  },
   ProjectMcpServersSet: async (tx, e) => {
     const p = (e.event as EventOf<'ProjectMcpServersSet'>).payload;
     await exec(tx, 'UPDATE projects SET mcp_servers=$2::text[] WHERE id=$1', [p.projectId, p.servers]);
