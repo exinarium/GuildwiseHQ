@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ReleaseSignPayload, ReleaseSignResult } from '@aom/shared';
 import { z } from 'zod';
+import { cliHint } from '../policy/local-command.ts';
 import type { SigningKey } from '../policy/schema.ts';
 import { policyDir, writeFileAtomic } from '../policy/store.ts';
 import { minisigKeyId, verifyMinisign } from '../update/minisign.ts';
@@ -82,9 +83,8 @@ export async function signArtefact(o: {
   const { payload: p, key } = o;
   if (key.keyId !== p.keyId) throw new Error(`key ${key.keyId} is not the requested key ${p.keyId}`);
   if (o.allowedRoot && !insideRoot(o.allowedRoot, o.artefactPath))
-    throw new Error(`refused: ${o.artefactPath} is not a prepared release artefact of this workstation`);
-  if (!existsSync(o.artefactPath))
-    throw new Error(`the artefact ${o.artefactPath} is not on this workstation`);
+    throw new Error(`refused: ${o.artefactPath} is not a prepared release artefact of this computer`);
+  if (!existsSync(o.artefactPath)) throw new Error(`the artefact ${o.artefactPath} is not on this computer`);
   const sha = sha256File(o.artefactPath);
   if (sha !== p.artefactSha256)
     throw new Error(
@@ -92,7 +92,7 @@ export async function signArtefact(o: {
     );
   if (!o.interactive && secretKeyKind(key.keyFile) !== 'plain')
     throw new Error(
-      `key ${key.keyId} needs a passphrase: approve it at the keyboard (guildwise-runner approve)`,
+      `key ${key.keyId} needs a passphrase: approve it at the keyboard (${cliHint('approve')})`,
     );
   const work = mkdtempSync(join(tmpdir(), 'aom-sign-'));
   try {
@@ -129,7 +129,7 @@ export function verifyArtefactSignature(o: {
   expectedSha256?: string;
   writeBeside?: boolean;
 }): { ok: true; keyId: string } | { ok: false; reason: string } {
-  if (!existsSync(o.artefactPath)) return { ok: false, reason: 'the artefact is not on this workstation' };
+  if (!existsSync(o.artefactPath)) return { ok: false, reason: 'the artefact is not on this computer' };
   const bytes = readFileSync(o.artefactPath);
   if (o.expectedSha256 && createHash('sha256').update(bytes).digest('hex') !== o.expectedSha256)
     return { ok: false, reason: 'the artefact on disk is not the one that was signed' };

@@ -116,7 +116,8 @@ describe('a repeated post command', () => {
     ]);
     const out = await postPrReview(poster(h), payload());
     expect(out).toEqual({ ok: true, reviewUrl: 'https://x/mine', alreadyPosted: true });
-    expect(h.calls.map((c) => c.method)).toEqual(['GET']);
+    // the reviews, then who the token is (a marker hit only counts from the reviewer's own review)
+    expect(h.calls.map((c) => c.method)).toEqual(['GET', 'GET']);
   });
 });
 

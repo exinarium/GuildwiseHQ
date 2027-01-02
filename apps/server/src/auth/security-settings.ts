@@ -165,7 +165,7 @@ export async function setSecuritySetting(
     if (!served.ok)
       throw conflict(
         RUNNER_RELEASE_UNSIGNED,
-        `this server's runner release does not verify (${served.reason}): build it with RUNNER_RELEASE=official or own-key first`,
+        `this server's release of the Guildwise app does not verify (${served.reason}): build it with RUNNER_RELEASE=official or own-key first`,
       );
   }
   // With only the database-stored key, refusing it would refuse every two-factor login: an env key comes first.
@@ -184,7 +184,7 @@ export async function setSecuritySetting(
       if (unsigned > 0 && opts.confirmUnlink !== true)
         throw conflict(
           CONFIRM_UNLINK_REQUIRED,
-          `${unsigned} workstation(s) run an unsigned or outdated runner and will be unlinked: confirm to continue`,
+          `${unsigned} computer(s) run an unsigned or outdated Guildwise app and will be unlinked: confirm to continue`,
           { unsignedWorkstations: unsigned },
         );
       unlinked = await sweepUnsignedRunnersIn(ctx, tx, { by: by.id });

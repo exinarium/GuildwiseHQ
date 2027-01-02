@@ -58,7 +58,7 @@ describe('AC3: a policy changed outside the runner is detected at load and every
     const text = readFileSync(s.file, 'utf8');
     writeFileSync(s.file, text.replace('"installNetworkConfig": true', '"installNetworkConfig": false'));
     const r = new PolicyStore(dir).read();
-    expect(r.error).toMatch(/changed outside the runner/);
+    expect(r.error).toMatch(/changed outside the Guildwise app/);
     expect(r.policy).toEqual(DEFAULT_POLICY);
   });
 
@@ -139,7 +139,7 @@ describe('AC3: a policy changed outside the runner is detected at load and every
       file,
       readFileSync(file, 'utf8').replace('"installNetworkConfig": true', '"installNetworkConfig": false'),
     );
-    expect(() => readPolicy(file)).toThrow(/changed outside the runner/);
+    expect(() => readPolicy(file)).toThrow(/changed outside the Guildwise app/);
   });
 
   it('Rework 1 (S1): setup refuses to re-seal a sealed policy whose key was deleted', () => {
@@ -152,12 +152,12 @@ describe('AC3: a policy changed outside the runner is detected at load and every
       installNetworkConfig: true,
     }));
     rmSync(join(dir, POLICY_KEY_FILE));
-    expect(() => readPolicy(file, sealMarkerFor(data))).toThrow(/changed outside the runner/);
+    expect(() => readPolicy(file, sealMarkerFor(data))).toThrow(/changed outside the Guildwise app/);
     // a hand-edited copy without the seal field but with the pins is refused too
     const obj = JSON.parse(readFileSync(file, 'utf8'));
     delete obj.integrity;
     writeFileSync(file, JSON.stringify(obj));
-    expect(() => readPolicy(file)).toThrow(/changed outside the runner/);
+    expect(() => readPolicy(file)).toThrow(/changed outside the Guildwise app/);
     expect(existsSync(join(dir, POLICY_KEY_FILE))).toBe(false);
   });
 

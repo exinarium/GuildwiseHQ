@@ -21,8 +21,10 @@ import {
   BUN_VERSION,
   GRADLE_VERSION,
   MAVEN_VERSION,
+  PNPM_VERSION,
   UV_VERSION,
 } from '../src/toolchain/pins.ts';
+import { pnpmVersionAt } from '../src/toolchain/pnpm.ts';
 import {
   androidCmdlineUserInstall,
   bunUserInstall,
@@ -32,6 +34,7 @@ import {
   jdkUserInstall,
   mavenUserInstall,
   nodeUserInstall,
+  pnpmUserInstall,
   pythonUserInstall,
   rustUserInstall,
   uvToolUserInstall,
@@ -282,6 +285,37 @@ describe('user-space installs per stack (fixture downloads)', () => {
     );
   });
 
+  it("a starter's pin (nodeExact) installs exactly that release, not the newest of the major", async () => {
+    const index = JSON.stringify([
+      { version: 'v22.24.0', lts: 'Jod' },
+      { version: 'v22.23.5', lts: 'Jod' },
+      { version: 'v22.23.4', lts: 'Jod' },
+    ]);
+    const ctx = (params: Record<string, string>) => ({
+      params,
+      platform: 'linux' as const,
+      arch: 'x64',
+      root: '/tc',
+      fetchText: async (url: string) => {
+        if (url.endsWith('index.json')) return index;
+        const v = /dist\/(v[\d.]+)\//.exec(url)?.[1] ?? '';
+        return `${'a'.repeat(64)}  node-${v}-linux-x64.tar.xz\n`;
+      },
+    });
+    const exact = { nodeVersion: '22.23.5', nodeMajor: '22', nodeExact: '1' };
+    expect((await nodeUserInstall(ctx(exact)))?.archives?.[0]).toMatchObject({
+      version: '22.23.5',
+      url: 'https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.xz',
+    });
+    // without the flag a repository's pin keeps "the newest of the major that meets it"
+    expect(
+      (await nodeUserInstall(ctx({ nodeVersion: '22.23.5', nodeMajor: '22' })))?.archives?.[0]?.version,
+    ).toBe('22.24.0');
+    await expect(nodeUserInstall(ctx({ ...exact, nodeVersion: '22.23.9' }))).rejects.toThrow(
+      'no Node.js 22.23.9 in nodejs.org/dist/index.json',
+    );
+  });
+
   it('node: a bad checksum is refused and nothing is unpacked', async () => {
     const w = world();
     nodeFixture(w, false);
@@ -377,6 +411,174 @@ describe('user-space installs per stack (fixture downloads)', () => {
     bunFixture(w, false);
     expect((await w.install('node-bun', bunUserInstall))?.detail).toContain('checksum mismatch: refused');
     nothingInstalled(w.root, 'bun');
+  });
+
+  const PNPM_WRAPPER = `https://registry.npmjs.org/pnpm/-/pnpm-${PNPM_VERSION}.tgz`;
+  const PNPM_EXE = `https://registry.npmjs.org/@pnpm/exe.linux-x64/-/exe.linux-x64-${PNPM_VERSION}.tgz`;
+  const integrity = (file: string): string =>
+    `sha512-${createHash('sha512').update(readFileSync(file)).digest('base64')}`;
+  /** The registry tarballs of pnpm: the wrapper (placeholder, dist payload) and the native binary package. */
+  function pnpmFixture(w: ReturnType<typeof world>, good: { wrapper?: boolean; exe?: boolean } = {}) {
+    const wrapper = tarball({
+      'package/pnpm': '#!/bin/sh\n# placeholder\n',
+      'package/package.json': JSON.stringify({ name: 'pnpm', version: PNPM_VERSION }),
+      'package/dist/node-gyp-bin/node-gyp': '#!gyp',
+    });
+    const exe = tarball({
+      'package/pnpm': `#!/bin/sh\necho ${PNPM_VERSION}\n`,
+      'package/package.json': JSON.stringify({ name: '@pnpm/exe.linux-x64', version: PNPM_VERSION }),
+      'package/LICENSE': 'MIT',
+    });
+    const meta = (name: string, tarballUrl: string, file: string, ok: boolean) =>
+      JSON.stringify({
+        name,
+        version: PNPM_VERSION,
+        dist: {
+          tarball: tarballUrl,
+          integrity: ok ? integrity(file) : integrity(wrapper === file ? exe : wrapper),
+        },
+      });
+    w.net.texts.set(
+      `https://registry.npmjs.org/pnpm/${PNPM_VERSION}`,
+      meta('pnpm', PNPM_WRAPPER, wrapper, good.wrapper ?? true),
+    );
+    w.net.texts.set(
+      `https://registry.npmjs.org/@pnpm%2fexe.linux-x64/${PNPM_VERSION}`,
+      meta('@pnpm/exe.linux-x64', PNPM_EXE, exe, good.exe ?? true),
+    );
+    w.net.files.set(PNPM_WRAPPER, wrapper);
+    w.net.files.set(PNPM_EXE, exe);
+  }
+
+  /** A pnpm 12.8.1 the npm recipe installed: `<root>/lib/node_modules/pnpm`, its four names linked relatively. */
+  function oldNpmPnpm(root: string): void {
+    const pkg = join(root, 'lib', 'node_modules', 'pnpm');
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'pnpm', version: '12.8.1' }));
+    writeFileSync(join(pkg, 'pnpm'), '#!/bin/sh\necho 12.8.1\n', { mode: 0o755 });
+    mkdirSync(join(root, 'bin'), { recursive: true });
+    for (const b of ['pnpm', 'pn', 'pnpx', 'pnx'])
+      symlinkSync('../lib/node_modules/pnpm/pnpm', join(root, 'bin', b));
+  }
+
+  it('pnpm: both registry tarballs sha512-checked, the native binary replaces the placeholder, four names linked', async () => {
+    const w = world();
+    pnpmFixture(w);
+    expect(await w.install('node-pnpm', pnpmUserInstall)).toMatchObject({ ok: true });
+    const dir = join(w.root, 'pnpm', PNPM_VERSION);
+    for (const b of ['pnpm', 'pn', 'pnpx', 'pnx']) expect(linkedInto(w.root, b)).toBe(join(dir, 'pnpm'));
+    // the native binary, executable, beside the wrapper's dist payload and package.json; the exe's other files dropped
+    expect(readFileSync(join(dir, 'pnpm'), 'utf8')).toContain(`echo ${PNPM_VERSION}`);
+    expect(execFileSync(join(w.root, 'bin', 'pnpm'), [], { encoding: 'utf8' }).trim()).toBe(PNPM_VERSION);
+    expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).name).toBe('pnpm');
+    expect(existsSync(join(dir, 'dist', 'node-gyp-bin', 'node-gyp'))).toBe(true);
+    expect(existsSync(join(dir, 'LICENSE'))).toBe(false);
+    expect(existsSync(join(dir, '.native'))).toBe(true);
+    expect(pnpmVersionAt(join(w.root, 'bin', 'pnpm'))).toBe(PNPM_VERSION);
+    expect(w.net.downloads).toEqual([PNPM_WRAPPER, PNPM_EXE]);
+  });
+
+  it('pnpm: 12.8.1 from the npm recipe is replaced; every name moves to the checked version', async () => {
+    const w = world();
+    oldNpmPnpm(w.root);
+    expect(pnpmVersionAt(join(w.root, 'bin', 'pnpm'))).toBe('12.8.1');
+    pnpmFixture(w);
+    expect(await w.install('node-pnpm', pnpmUserInstall, { pmVersion: '12.8.1' })).toMatchObject({
+      ok: true,
+    });
+    for (const b of ['pnpm', 'pn', 'pnpx', 'pnx']) {
+      expect(readlinkSync(join(w.root, 'bin', b))).toBe(join(w.root, 'pnpm', PNPM_VERSION, 'pnpm'));
+      expect(pnpmVersionAt(join(w.root, 'bin', b))).toBe(PNPM_VERSION);
+    }
+  });
+
+  it('pnpm: a bad wrapper checksum is refused before anything moves; the old pnpm stays linked', async () => {
+    const w = world();
+    oldNpmPnpm(w.root);
+    pnpmFixture(w, { wrapper: false });
+    expect((await w.install('node-pnpm', pnpmUserInstall))?.detail).toContain('checksum mismatch: refused');
+    expect(existsSync(join(w.root, 'pnpm'))).toBe(false);
+    for (const b of ['pnpm', 'pn', 'pnpx', 'pnx'])
+      expect(readlinkSync(join(w.root, 'bin', b))).toBe('../lib/node_modules/pnpm/pnpm');
+    expect(w.net.downloads).toEqual([PNPM_WRAPPER]);
+  });
+
+  it('pnpm: a bad native checksum leaves the wrapper unlinked and the old pnpm in use; a retry completes it', async () => {
+    const w = world();
+    oldNpmPnpm(w.root);
+    pnpmFixture(w, { exe: false });
+    expect((await w.install('node-pnpm', pnpmUserInstall))?.detail).toContain('checksum mismatch: refused');
+    const dir = join(w.root, 'pnpm', PNPM_VERSION);
+    expect(existsSync(join(dir, '.native'))).toBe(false);
+    for (const b of ['pnpm', 'pn', 'pnpx', 'pnx'])
+      expect(pnpmVersionAt(join(w.root, 'bin', b))).toBe('12.8.1');
+    pnpmFixture(w);
+    w.net.downloads.length = 0;
+    expect(await w.install('node-pnpm', pnpmUserInstall)).toMatchObject({ ok: true });
+    expect(w.net.downloads).toEqual([PNPM_EXE]);
+    expect(pnpmVersionAt(join(w.root, 'bin', 'pnx'))).toBe(PNPM_VERSION);
+  });
+
+  it('pnpm: registry metadata that names another package, version or tarball, or has no sha512, is refused', async () => {
+    const ctx = (texts: Record<string, string>) => ({
+      params: {},
+      platform: 'linux' as const,
+      arch: 'x64',
+      root: '/r',
+      fetchText: async (url: string) => {
+        const t = texts[url];
+        if (t === undefined) throw new Error(`no fixture for ${url}`);
+        return t;
+      },
+    });
+    const wrapperMeta = `https://registry.npmjs.org/pnpm/${PNPM_VERSION}`;
+    const good = {
+      name: 'pnpm',
+      version: PNPM_VERSION,
+      dist: { tarball: PNPM_WRAPPER, integrity: 'sha512-AAAA' },
+    };
+    for (const bad of [
+      { ...good, name: 'pnpm-evil' },
+      { ...good, version: '12.8.1' },
+      { ...good, dist: { ...good.dist, tarball: 'https://evil.example/pnpm.tgz' } },
+      { ...good, dist: { ...good.dist, integrity: 'sha1-AAAA' } },
+    ])
+      await expect(pnpmUserInstall(ctx({ [wrapperMeta]: JSON.stringify(bad) }))).rejects.toThrow(
+        /metadata does not match|no sha512 integrity/,
+      );
+    // the base64 integrity becomes the hex sha512 the download is checked against
+    const plan = await pnpmUserInstall(
+      ctx({
+        [wrapperMeta]: JSON.stringify(good),
+        [`https://registry.npmjs.org/@pnpm%2fexe.linux-x64/${PNPM_VERSION}`]: JSON.stringify({
+          name: '@pnpm/exe.linux-x64',
+          version: PNPM_VERSION,
+          dist: { tarball: PNPM_EXE, integrity: 'sha512-AAAA' },
+        }),
+      }),
+    );
+    expect(plan?.archives.map((a) => [a.url, a.checksum])).toEqual([
+      [PNPM_WRAPPER, { algo: 'sha512', hex: '000000' }],
+      [PNPM_EXE, { algo: 'sha512', hex: '000000' }],
+    ]);
+  });
+
+  it('pnpm: never a vulnerable version, and a partial pin that the pinned release does not meet is refused', async () => {
+    const ctx = (pmVersion: string) => ({
+      params: { pmVersion },
+      platform: 'linux' as const,
+      arch: 'x64',
+      root: '/r',
+      fetchText: async () => {
+        throw new Error('nothing fetched');
+      },
+    });
+    await expect(pnpmUserInstall(ctx('11'))).rejects.toThrow(/pin a full pnpm version/);
+    // a vulnerable pin is raised to the pinned release (its metadata is the first thing fetched)
+    await expect(pnpmUserInstall(ctx('12.8.1'))).rejects.toThrow(/nothing fetched/);
+    // a JavaScript pnpm (before 11) has no checked download here: the npm recipe at that safe version
+    expect(await pnpmUserInstall(ctx('9.15.0'))).toBeNull();
+    expect(await pnpmUserInstall({ ...ctx('12.30.1'), platform: 'win32' })).toBeNull();
   });
 
   function dotnetFixture(w: ReturnType<typeof world>, good = true) {
@@ -721,6 +923,7 @@ describe('user-space installs per stack (fixture downloads)', () => {
         'maven',
         'node',
         'node-bun',
+        'node-pnpm',
         'playwright-chromium',
         'python',
         'python-pipenv',

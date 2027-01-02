@@ -37,3 +37,29 @@ test('counts each outcome, the duration and the not-run-here lines', () => {
   assert.match(out, /chat: b \(b\.spec\.ts:2\)/);
   assert.match(out, /not run here: deploy-move/);
 });
+
+test('names storage-vault and approval-passkey as ran or skipped, never both silently', () => {
+  const ran = summarize({
+    suites: [
+      {
+        specs: [
+          {
+            title: 'v',
+            file: 'v.spec.ts',
+            line: 1,
+            tests: [t('storage-vault', 'passed'), t('storage-vault', 'passed')],
+          },
+          { title: 'p', file: 'p.spec.ts', line: 1, tests: [t('approval-passkey', 'skipped')] },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(ran.localApproval, [
+    'ran: storage-vault (passed 2, failed 0)',
+    'skipped: approval-passkey (agent session)',
+  ]);
+  const out = formatSummary(ran);
+  assert.match(out, /^ran: storage-vault \(passed 2, failed 0\)$/m);
+  assert.match(out, /^skipped: approval-passkey \(agent session\)$/m);
+  assert.deepEqual(summarize(report).localApproval, []);
+});

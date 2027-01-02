@@ -1,0 +1,153 @@
+{
+  "outcome": "completed",
+  "headSha": "2c6cf5e4629793f4c28ef0d368d9456e522b348b",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 33061,
+  "summary": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (new shop, only refunded/pending, or other currency) it computes 0/0 and returns { cents: NaN }, which formatMoney renders as 'EUR NaN.NaN'. Add 'if (paid.length === 0) return money(0, currency);' and preferably build the result with money(...) so the whole-cents check applies. Add a test in test/sales.test.ts for averageOrderValue([], 'EUR') and for a list with only refunded / other-currency orders, both expecting { cents: 0, currency: 'EUR' }. The averaging and rounding for the non-empty case are correct and tested.",
+  "findings": [
+    {
+      "path": "src/reports/sales.ts",
+      "line": 20,
+      "severity": "high",
+      "title": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (new shop, only refunded/pending, or",
+      "body": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (new shop, only refunded/pending, or other currency) it computes 0/0 and returns { cents: NaN }, which formatMoney renders as 'EUR NaN.NaN'. Add 'if (paid.length === 0) return money(0, currency);' and preferably build the result with money(...) so the whole-cents check applies. Add a test in test/sales.test.ts for averageOrderValue([], 'EUR') and for a list with only refunded / other-currency orders, both expecting { cents: 0, currency: 'EUR' }. The averaging and rounding for the non-empty case are correct and tested.",
+      "anchored": false
+    },
+    {
+      "path": "test/sales.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (new shop, only refunded/pending, or",
+      "body": "src/reports/sales.ts:20 divides by paid.length without a guard: with no paid orders (new shop, only refunded/pending, or other currency) it computes 0/0 and returns { cents: NaN }, which formatMoney renders as 'EUR NaN.NaN'. Add 'if (paid.length === 0) return money(0, currency);' and preferably build the result with money(...) so the whole-cents check applies. Add a test in test/sales.test.ts for averageOrderValue([], 'EUR') and for a list with only refunded / other-currency orders, both expecting { cents: 0, currency: 'EUR' }. The averaging and rounding for the non-empty case are correct and tested.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "A shop with no paid orders shows 0",
+      "body": "A shop with no paid orders shows 0",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "New shops have no orders yet and should see 0.: With no paid orders paid.length is 0, so 0/0 = NaN and the function retu",
+      "body": "New shops have no orders yet and should see 0.: With no paid orders paid.length is 0, so 0/0 = NaN and the function returns { cents: NaN }.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "A shop with no paid orders shows 0: Empty or no-paid input divides by zero and returns NaN cents (formatMoney renders it",
+      "body": "A shop with no paid orders shows 0: Empty or no-paid input divides by zero and returns NaN cents (formatMoney renders it as '€NaN.NaN'); no test covers this case.",
+      "anchored": false
+    },
+    {
+      "path": "src/reports/sales.ts",
+      "line": null,
+      "severity": "low",
+      "title": "New exported function `averageOrderValue` in `src/reports/sales.ts`; no other callers in the repo yet (grep).",
+      "body": "- New exported function `averageOrderValue` in `src/reports/sales.ts`; no other callers in the repo yet (grep). Existing `paidOrders` / `totalSales` unchanged.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Any future dashboard/API consumer receives the returned Money; a NaN there propagates into `formatMoney` and any JSON ou",
+      "body": "- Any future dashboard/API consumer receives the returned Money; a NaN there propagates into `formatMoney` and any JSON output (NaN serialises as `null`).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "New shop / shop with only pending or refunded orders / orders in another currency: `paid.length === 0` -> `0 / 0 = NaN` ",
+      "body": "- New shop / shop with only pending or refunded orders / orders in another currency: `paid.length === 0` -> `0 / 0 = NaN` -> `{ cents: NaN }`. Likelihood: certain for every new shop (the case the card names). Impact: dashboard shows `€NaN.NaN` instead of 0; violates AC2.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Result bypasses `money()` so the whole-cents invariant check is skipped; harmless today because Math.round gives an inte",
+      "body": "- Result bypasses `money()` so the whole-cents invariant check is skipped; harmless today because Math.round gives an integer for finite input, but it is how the NaN slips through unchecked.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Rounding: Math.round rounds .5 up (1500.5 -> 1501), consistent with `multiply` in money.ts.",
+      "body": "- Rounding: Math.round rounds .5 up (1500.5 -> 1501), consistent with `multiply` in money.ts. Fine for positive amounts.",
+      "anchored": false
+    },
+    {
+      "path": "src/reports/sales.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff against base 2eca5d2: only sales.ts and sales.test.ts changed.",
+      "body": "- Diff against base 2eca5d2: only sales.ts and sales.test.ts changed.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`totalSales(paid, currency)` re-filters an already-filtered list: idempotent, correct.",
+      "body": "- `totalSales(paid, currency)` re-filters an already-filtered list: idempotent, correct.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Test 'averages the paid orders' would fail if refunded orders were counted or rounding were floor.",
+      "body": "- Test 'averages the paid orders' would fail if refunded orders were counted or rounding were floor.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No test for the empty / no-paid case; the existing suite passes despite the bug.",
+      "body": "- No test for the empty / no-paid case; the existing suite passes despite the bug.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Nothing material; the builder's test run (39/39) was not repeated, per role.",
+      "body": "- Nothing material; the builder's test run (39/39) was not repeated, per role. No dashboard UI exists in this repo to inspect.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Guard: `if (paid.length === 0) return money(0, currency);` and build the result through `money()`.",
+      "body": "- Guard: `if (paid.length === 0) return money(0, currency);` and build the result through `money()`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add a test: `averageOrderValue([], 'EUR')` and a list with only refunded/other-currency orders -> `{ cents: 0, currency:",
+      "body": "- Add a test: `averageOrderValue([], 'EUR')` and a list with only refunded/other-currency orders -> `{ cents: 0, currency: 'EUR' }`.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 3278,
+    "cacheReadTokens": 172657,
+    "cacheWriteTokens": 21759,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.2742114
+  }
+}

@@ -7,13 +7,27 @@ const j = (v: unknown) => JSON.stringify(v);
 
 /** The CEO as the owner's front door, step 1: turns, permission questions, the job log, corrections and order authority. */
 export const ceoFrontDoorProjectors: Record<string, Projector> = {
+  // A CEO's waiting messages follow its home: they start on the new home, in order (nothing is sent again). Only the
+  // computer changes; the order, the author and the rest of each turn stay.
+  AgentRehomed: async (tx, e) => {
+    const p = ev<'AgentRehomed'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ceo_turns t SET workstation_id = $2::uuid FROM ceo_settings c
+        WHERE c.agent_id = $1 AND t.org_id = c.org_id AND t.status = 'queued'
+          AND t.workstation_id IS DISTINCT FROM $2::uuid`,
+      [p.agentId, p.workstationId],
+    );
+  },
   CeoTurnQueued: async (tx, e) => {
     const p = ev<'CeoTurnQueued'>(e).payload;
     await exec(
       tx,
       `INSERT INTO ceo_turns (id, org_id, thread_id, message_id, mode, status, queued, model, workstation_id,
-         order_entry_id, order_version_hash, queued_at)
-       VALUES ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb,$8,$9,$10,$11) ON CONFLICT (id) DO NOTHING`,
+         order_entry_id, order_version_hash, queued_at, retry_of, source)
+       VALUES ($1,$2,$3,$4,$5,'queued',$6,$7::jsonb,$8,$9,$10,
+               COALESCE((SELECT queued_at FROM ceo_turns WHERE id = $12::uuid), $11), $12::uuid, $13)
+       ON CONFLICT (id) DO NOTHING`,
       [
         p.turnId,
         p.orgId,
@@ -26,15 +40,36 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
         p.orderEntryId ?? null,
         p.orderVersionHash ?? null,
         e.createdAt,
+        p.retryOf ?? null,
+        p.source ?? null,
       ],
     );
+    // the failed turn knows its retry (one retry per owner message)
+    if (p.retryOf) await exec(tx, 'UPDATE ceo_turns SET retried_by=$2 WHERE id=$1', [p.retryOf, p.turnId]);
   },
   CeoTurnStarted: async (tx, e) => {
     const p = ev<'CeoTurnStarted'>(e).payload;
     await exec(
       tx,
-      `UPDATE ceo_turns SET status='running', started_at=$2, workstation_id=$3, model=$4::jsonb WHERE id=$1`,
-      [p.turnId, e.createdAt, p.workstationId, j(p.model)],
+      `UPDATE ceo_turns SET status='running', started_at=$2, workstation_id=$3, model=$4::jsonb, local_tools=$5
+        WHERE id=$1`,
+      [p.turnId, e.createdAt, p.workstationId, j(p.model), p.localTools ?? null],
+    );
+  },
+  CeoTurnActed: async (tx, e) => {
+    const p = ev<'CeoTurnActed'>(e).payload;
+    await exec(tx, 'UPDATE ceo_turns SET acted_at = COALESCE(acted_at, $2) WHERE id=$1', [
+      p.turnId,
+      e.createdAt,
+    ]);
+  },
+  // write-once, and only while the turn runs: a late report cannot make a finished turn look restricted
+  CeoTurnProfileReported: async (tx, e) => {
+    const p = ev<'CeoTurnProfileReported'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ceo_turns SET reported_profile=$2 WHERE id=$1 AND status='running' AND reported_profile IS NULL`,
+      [p.turnId, p.profile],
     );
   },
   CeoTurnFinished: async (tx, e) => {
@@ -42,7 +77,7 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE ceo_turns SET status=$2, finished_at=$3, error=$4, degraded=$5, tool_counts=$6::jsonb,
-              model=COALESCE($7::jsonb, model) WHERE id=$1`,
+              model=COALESCE($7::jsonb, model), not_answered = not_answered OR $8 WHERE id=$1`,
       [
         p.turnId,
         p.status,
@@ -51,6 +86,7 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
         p.degraded ?? null,
         p.toolCounts ? j(p.toolCounts) : null,
         p.model ? j(p.model) : null,
+        p.notAnswered === true,
       ],
     );
   },
@@ -161,6 +197,50 @@ export const ceoFrontDoorProjectors: Record<string, Projector> = {
         p.class ?? null,
         e.createdAt,
       ],
+    );
+    if (p.involvementDecisionId)
+      await exec(tx, 'UPDATE involvement_decisions SET correction_id=$2 WHERE id=$1', [
+        p.involvementDecisionId,
+        p.correctionId,
+      ]);
+  },
+  CeoCompensationTaken: async (tx, e) => {
+    const p = ev<'CeoCompensationTaken'>(e).payload;
+    // Only a failed release can be taken again: any other earlier row for the key stays as it is.
+    await exec(
+      tx,
+      `INSERT INTO ceo_compensations (id, org_id, key, kind, status, by_user_id, action_id, involvement_decision_id,
+         desk_item_id, correction_id, review_id, result, message, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb,$13,$14)
+       ON CONFLICT (org_id, key) DO UPDATE SET id=EXCLUDED.id, status=EXCLUDED.status, by_user_id=EXCLUDED.by_user_id,
+         action_id=EXCLUDED.action_id, involvement_decision_id=EXCLUDED.involvement_decision_id,
+         desk_item_id=EXCLUDED.desk_item_id, correction_id=EXCLUDED.correction_id, review_id=EXCLUDED.review_id,
+         result=EXCLUDED.result, message=EXCLUDED.message, created_at=EXCLUDED.created_at, settled_at=NULL
+       WHERE ceo_compensations.status='failed'`,
+      [
+        p.compensationId,
+        p.orgId,
+        p.key,
+        p.kind,
+        p.status,
+        p.by,
+        p.actionId ?? null,
+        p.involvementDecisionId ?? null,
+        p.deskItemId ?? null,
+        p.correctionId ?? null,
+        p.reviewId ?? null,
+        j(p.result),
+        p.message,
+        e.createdAt,
+      ],
+    );
+  },
+  CeoCompensationSettled: async (tx, e) => {
+    const p = ev<'CeoCompensationSettled'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ceo_compensations SET status=$2, result=$3::jsonb, message=$4, settled_at=$5 WHERE id=$1`,
+      [p.compensationId, p.status, j(p.result), p.message, e.createdAt],
     );
   },
   CeoCorrectionEdited: async (tx, e) => {

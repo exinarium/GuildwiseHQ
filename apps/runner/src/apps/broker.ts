@@ -66,7 +66,7 @@ export class AppTokenBroker {
     if (have) return have;
     const app = this.deps.store.get(instance);
     if (!app)
-      throw new AppTokenError('installation_not_found', 'This app is not connected on this workstation.');
+      throw new AppTokenError('installation_not_found', 'This app is not connected on this computer.');
     const factory = (this.deps.providers ?? APP_PROVIDERS)[app.provider];
     const p = factory.create(
       {

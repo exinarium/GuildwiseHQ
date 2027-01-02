@@ -1,8 +1,14 @@
-import { CreateClientLinkSchema } from '@aom/shared';
+import { CreateClientLinkSchema, FormStartTargetInputSchema } from '@aom/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { requireOrg } from '../auth/guards.ts';
 import { whoOf } from '../auth/org-context.ts';
+import {
+  discardHeldFormStarts,
+  getFormStart,
+  setFormStartTarget,
+  startHeldFormStarts,
+} from '../commands/form-starts.ts';
 import {
   createClientLink,
   getPublication,
@@ -40,6 +46,28 @@ export function publicFormAdminRoutes(ctx: Ctx) {
       return resetPublicLink(ctx, whoOf(a), req.params.id);
     });
 
+    // "When someone fills in this form": members read; Owner and Admins who own the target project change it.
+    app.get('/api/forms/:id/start-target', { schema: { params: IdParams } }, async (req) => {
+      const a = await requireOrg(ctx, req);
+      return getFormStart(ctx, whoOf(a), req.params.id);
+    });
+    app.put(
+      '/api/forms/:id/start-target',
+      { schema: { params: IdParams, body: FormStartTargetInputSchema } },
+      async (req) => {
+        const a = await requireOrg(ctx, req, { min: 'admin' });
+        return setFormStartTarget(ctx, whoOf(a), req.params.id, req.body);
+      },
+    );
+    app.post('/api/forms/:id/held-starts/start', { schema: { params: IdParams } }, async (req) => {
+      const a = await requireOrg(ctx, req, { min: 'admin' });
+      return startHeldFormStarts(ctx, whoOf(a), req.params.id);
+    });
+    app.post('/api/forms/:id/held-starts/discard', { schema: { params: IdParams } }, async (req) => {
+      const a = await requireOrg(ctx, req, { min: 'admin' });
+      return discardHeldFormStarts(ctx, whoOf(a), req.params.id);
+    });
+
     app.get('/api/forms/:id/client-links', { schema: { params: IdParams } }, async (req) => {
       const a = await requireOrg(ctx, req);
       return { links: await listClientLinks(ctx, a.orgId, req.params.id) };
@@ -65,10 +93,15 @@ export function publicFormAdminRoutes(ctx: Ctx) {
 
     app.get(
       '/api/forms/:id/submissions',
-      { schema: { params: IdParams, querystring: z.object({ cursor: z.iso.datetime().optional() }) } },
+      {
+        schema: {
+          params: IdParams,
+          querystring: z.object({ cursor: z.iso.datetime().optional(), submission: z.uuid().optional() }),
+        },
+      },
       async (req) => {
         const a = await requireOrg(ctx, req);
-        return listSubmissions(ctx, a.orgId, req.params.id, req.query.cursor);
+        return listSubmissions(ctx, a.orgId, req.params.id, req.query.cursor, req.query.submission);
       },
     );
   };

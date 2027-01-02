@@ -1,0 +1,19 @@
+I've sent SHOP-727 back for changes, scored 2/5 with risk rated high. Both acceptance criteria pass for the endpoint, but the way the 404 was added breaks the cart.
+
+**What works:** a `getProduct` request for an unknown SKU answers 404 with `No product with SKU <sku>`, and the new test checks that. Known SKUs still answer 200 as before.
+
+**The problem:** the builder made `Catalog.findBySku` (`src/catalog/products.ts:24`) throw a not-found error when the SKU doesn't exist. Before, it returned nothing. Two functions in the cart still expect it to return nothing:
+- **`addLine`** (`src/orders/cart.ts:24-25`): adding an unknown SKU to a cart now crashes. It used to return `unknown_sku` cleanly.
+- **`cartTotal`** (`src/orders/cart.ts:37-38`): a cart holding a product that has since been removed from the catalogue can no longer be totalled. It used to skip that line.
+
+The type checker doesn't flag either case and no cart test covers them, which is why all 39 tests still pass. The project is a library, so code outside this repository that uses the cart would break too.
+
+**Fix I asked for:**
+- Leave `findBySku` as it was and raise the not-found error in the product endpoint itself, the same way `getOrder` already does at `handlers.ts:62`.
+- Undo the small `unitPrice` change.
+- Add cart tests for an unknown SKU and for a product missing from the catalogue.
+- Keep the new endpoint test.
+
+With the fix kept inside the endpoint, the risk should drop to low.
+
+I also passed on a list of what to test by hand. The checklist and risk analysis are in my scratch directory as `checklist-SHOP-727.json` and `risk-SHOP-727.md`.

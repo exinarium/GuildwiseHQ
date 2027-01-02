@@ -1,5 +1,10 @@
 import { z } from 'zod';
-import { IntegrationSuiteSchema, IntegrationTestsSchema, SuiteStatusSchema } from '../runs/integration.ts';
+import {
+  IntegrationSuiteSchema,
+  IntegrationTestsSchema,
+  SuiteStatusSchema,
+  UNIT_SUITES_MAX,
+} from '../runs/integration.ts';
 import { RunPlanSchema, RunSettingsSchema } from '../runs/plan.ts';
 import {
   PostMergeFailingTestSchema,
@@ -150,6 +155,8 @@ export const runEvents = [
       commit: z.string().max(64).nullable(),
       workstationHint: Id.nullable(),
       requestedAt: z.string(),
+      /** The unitSuiteKeys the merge check already covered for this merge (absent: skip nothing). */
+      skipSuites: z.array(z.string().max(120)).max(UNIT_SUITES_MAX).optional(),
     }),
   ),
   /** Another merge landed while a run was going: folded into the one waiting run (newest card and head). */
@@ -161,6 +168,8 @@ export const runEvents = [
       cardId: Id,
       commit: z.string().max(64).nullable(),
       workstationHint: Id.nullable(),
+      /** The waiting run's new skip set: the suites covered for every merge folded in (absent: skip nothing). */
+      skipSuites: z.array(z.string().max(120)).max(UNIT_SUITES_MAX).optional(),
     }),
   ),
   /** The waiting run was sent to a workstation as `postmerge.run`. */

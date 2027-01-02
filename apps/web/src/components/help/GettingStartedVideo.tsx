@@ -6,7 +6,7 @@ import {
   slugOfInfoUrl,
   versionedUrl,
 } from '../../lib/video-manifest.ts';
-import { GETTING_STARTED_SLUG, videoInfoUrl } from '../../lib/videos.ts';
+import { GETTING_STARTED_SLUG, publishedVideo, videoInfoUrl } from '../../lib/videos.ts';
 
 /** What the harness of `e2e/video/*.spec.ts` writes next to every video (seconds from the start). */
 export interface VideoInfo {
@@ -146,13 +146,14 @@ export function VideoPlayer({
 }
 
 /**
- * The "Getting started" video with its chapters (the Get started checklist, a workstation, a project, a lean team, a card
+ * The "Getting started" video with its chapters (the setup page, a workstation, a project, a lean team, a card
  * and the BA, the Desk, the board, Help). The files live in the media container (media/videos); when the media service is
  * down, the manifest does not list the video or no encoding loads, the whole section is hidden (the written article says
  * the same).
  */
 export function GettingStartedVideo() {
-  const info = useVideoInfo();
+  // a recording of screens the app no longer has is not shown (and not even requested)
+  const info = useVideoInfo(publishedVideo(GETTING_STARTED_SLUG) ? VIDEO_INFO_URL : null);
   const [broken, setBroken] = useState(false);
   if (info === null || info === 'none' || broken) return null;
   return (
@@ -167,8 +168,8 @@ export function GettingStartedVideo() {
       </h2>
       <p className="mt-1 mb-3 text-sm text-muted">
         A voice-over tutorial of under three minutes, from an empty organization to a team at work: the Get
-        started checklist, a workstation, a project, a lean team, a first card and the business analyst, the
-        Desk and the board. Captions are on; use the CC button to turn them off.
+        started checklist, a computer, a project, a lean team, a first card and the business analyst, the Desk
+        and the board. Captions are on; use the CC button to turn them off.
       </p>
       <VideoPlayer info={info} onBroken={() => setBroken(true)} />
     </section>

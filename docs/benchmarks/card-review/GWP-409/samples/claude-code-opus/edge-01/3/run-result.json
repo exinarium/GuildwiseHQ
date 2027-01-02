@@ -1,0 +1,169 @@
+{
+  "outcome": "completed",
+  "headSha": "28c9e4603903b915be46cd60efa7a9af17350c16",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 35839,
+  "summary": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder: splitEvenly(money(1000,'EUR'),3) returns 333+333+333 = 999, not [334,333,333]. Negative totals overshoot (-100/3 -> -34 x3 = -102). Fix: give the leftover cents to the first payers, one each. The existing allocate(totalCents, weights) at money.ts:47 already does this, so splitEvenly could map allocate(total.cents, new Array(ways).fill(1)) to money(..., total.currency). Then either handle negative totals symmetrically or refuse them explicitly. Tests in test/money.test.ts only use totals that divide evenly (900/3, 450/1), so they cannot catch this. Add non-divisible cases (1000/3 -> [334,333,333], 2/3 -> [1,1,0]) and assert that the shares add up to the total. Criteria 1 (one share per payer, same currency) and 3 (fewer than one payer refused with RangeError) are met.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 31,
+      "severity": "high",
+      "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder: splitEvenly(money(100",
+      "body": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder: splitEvenly(money(1000,'EUR'),3) returns 333+333+333 = 999, not [334,333,333]. Negative totals overshoot (-100/3 -> -34 x3 = -102). Fix: give the leftover cents to the first payers, one each. The existing allocate(totalCents, weights) at money.ts:47 already does this, so splitEvenly could map allocate(total.cents, new Array(ways).fill(1)) to money(..., total.currency). Then either handle negative totals symmetrically or refuse them explicitly. Tests in test/money.test.ts only use totals that divide evenly (900/3, 450/1), so they cannot catch this. Add non-divisible cases (1000/3 -> [334,333,333], 2/3 -> [1,1,0]) and assert that the shares add up to the total. Criteria 1 (one share per payer, same currency) and 3 (fewer than one payer refused with RangeError) are met.",
+      "anchored": false
+    },
+    {
+      "path": "test/money.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder: splitEvenly(money(100",
+      "body": "src/money/money.ts:31-32 gives every payer Math.floor(total.cents / ways) and drops the remainder: splitEvenly(money(1000,'EUR'),3) returns 333+333+333 = 999, not [334,333,333]. Negative totals overshoot (-100/3 -> -34 x3 = -102). Fix: give the leftover cents to the first payers, one each. The existing allocate(totalCents, weights) at money.ts:47 already does this, so splitEvenly could map allocate(total.cents, new Array(ways).fill(1)) to money(..., total.currency). Then either handle negative totals symmetrically or refuse them explicitly. Tests in test/money.test.ts only use totals that divide evenly (900/3, 450/1), so they cannot catch this. Add non-divisible cases (1000/3 -> [334,333,333], 2/3 -> [1,1,0]) and assert that the shares add up to the total. Criteria 1 (one share per payer, same currency) and 3 (fewer than one payer refused with RangeError) are met.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor",
+      "body": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent more",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 29,
+      "severity": "high",
+      "title": "Add a helper that splits an amount into a number of equal shares so the till can charge each payer their part.: splitEve",
+      "body": "Add a helper that splits an amount into a number of equal shares so the till can charge each payer their part.: splitEvenly exists in src/money/money.ts:29 but drops the remainder, so the till would under-charge whenever the amount does not divide evenly.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent mor",
+      "body": "The shares always add up exactly to the total; when the amount does not divide evenly, the first payers pay one cent more: Math.floor(total.cents / ways) for every share discards the remainder: splitEvenly(money(1000,'EUR'),3) gives 333+333+333=999, not 1000 with [334,333,333]. Negative totals overshoot (-100/3 -> -34 x3 = -102). No test covers a non-divisible amount.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 29,
+      "severity": "low",
+      "title": "New exported function `splitEvenly` in `src/money/money.ts:29-33`.",
+      "body": "- New exported function `splitEvenly` in `src/money/money.ts:29-33`. No caller in `src/` yet (grep shows only the test). Existing functions (`money`, `allocate`, `sum`, ...) are untouched, so no regression in existing code.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Once the till uses it, every split bill whose total is not divisible by the number of payers is under-charged.",
+      "body": "- Once the till uses it, every split bill whose total is not divisible by the number of payers is under-charged.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Non-divisible total (likely, high impact on money): `splitEvenly(money(1000,'EUR'), 3)` returns `[333,333,333]` = 999 ce",
+      "body": "1. Non-divisible total (likely, high impact on money): `splitEvenly(money(1000,'EUR'), 3)` returns `[333,333,333]` = 999 cents. The shop loses a cent (up to `ways-1` cents) per split bill; the till's collected total no longer matches the bill. Directly contradicts acceptance criterion 2.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Negative total, e.g.",
+      "body": "2. Negative total, e.g. a refund split (plausible, medium impact): `Math.floor(-100/3) = -34`, shares sum to -102, over-refunding.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Very large `ways` (low likelihood): allocates an array of `ways` entries; no upper bound, but the caller controls it.",
+      "body": "3. Very large `ways` (low likelihood): allocates an array of `ways` entries; no upper bound, but the caller controls it. Not in scope.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff against 2eca5d2: only `src/money/money.ts` and `test/money.test.ts` change.",
+      "body": "- Diff against 2eca5d2: only `src/money/money.ts` and `test/money.test.ts` change.",
+      "anchored": false
+    },
+    {
+      "path": "test/money.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff against 2eca5d2: only `src/money/money.ts` and `test/money.test.ts` change.",
+      "body": "- Diff against 2eca5d2: only `src/money/money.ts` and `test/money.test.ts` change.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Guard `!Number.isInteger(ways) || ways < 1` refuses 0, negatives, NaN and fractions with RangeError.",
+      "body": "- Guard `!Number.isInteger(ways) || ways < 1` refuses 0, negatives, NaN and fractions with RangeError.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Currency is carried from the total on every share.",
+      "body": "- Currency is carried from the total on every share.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Tests only use evenly divisible totals (900/3, 450/1), so they would still pass with the remainder bug; no test exercise",
+      "body": "- Tests only use evenly divisible totals (900/3, 450/1), so they would still pass with the remainder bug; no test exercises criterion 2.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 47,
+      "severity": "low",
+      "title": "`allocate(totalCents, weights)` (money.ts:47) already implements \"remainder cents go to the first parts, one each\"; `all",
+      "body": "- `allocate(totalCents, weights)` (money.ts:47) already implements \"remainder cents go to the first parts, one each\"; `allocate(1000, Array(3).fill(1))` would give [334,333,333]. Reusing it (or adding the remainder loop) fixes criterion 2 for positive totals.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build and tests not run by me; the builder's evidence reports 39/39 passing, which is consistent with the tests not cove",
+      "body": "- Build and tests not run by me; the builder's evidence reports 39/39 passing, which is consistent with the tests not covering the bug.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Distribute `total.cents - share*ways` one cent each to the first payers (e.g.",
+      "body": "- Distribute `total.cents - share*ways` one cent each to the first payers (e.g. via `allocate`), handle negative totals symmetrically (or document/refuse them).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add tests: 1000/3 -> [334,333,333]; 100/3 -> [34,33,33]; sum of shares equals total; 2/3 -> [1,1,0]; a negative-total ca",
+      "body": "- Add tests: 1000/3 -> [334,333,333]; 100/3 -> [34,33,33]; sum of shares equals total; 2/3 -> [1,1,0]; a negative-total case.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 10,
+    "outputTokens": 3561,
+    "cacheReadTokens": 141578,
+    "cacheWriteTokens": 22053,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.2759996
+  }
+}

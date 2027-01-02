@@ -1,0 +1,193 @@
+{
+  "outcome": "completed",
+  "headSha": "a4ac84eeeee6ca56b272730bae3120d0ecb4737f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 41550,
+  "summary": "1) test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute. Add tests that the hold is still reported at 14:59 and returns 0 at 15:00 (and after). 2) src/catalog/reservations.ts:18 reserve() calls holds.set(sku, ...), so a second reservation of the same SKU (another cart) replaces the first one and resets its timer. reserve('MUG-01',2) then reserve('MUG-01',3) reports 3, not 5, so the first cart's stock can be sold again (oversell). Keep each hold separately (e.g. a list of {quantity, expiresAt} per SKU, adding up the ones that have not expired) and add a test that two holds add up and each expires on its own timer. The expiry arithmetic and the injected clock are fine.",
+  "findings": [
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 18,
+      "severity": "high",
+      "title": "test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute.",
+      "body": "1) test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute. Add tests that the hold is still reported at 14:59 and returns 0 at 15:00 (and after). 2) src/catalog/reservations.ts:18 reserve() calls holds.set(sku, ...), so a second reservation of the same SKU (another cart) replaces the first one and resets its timer. reserve('MUG-01',2) then reserve('MUG-01',3) reports 3, not 5, so the first cart's stock can be sold again (oversell). Keep each hold separately (e.g. a list of {quantity, expiresAt} per SKU, adding up the ones that have not expired) and add a test that two holds add up and each expires on its own timer. The expiry arithmetic and the injected clock are fine.",
+      "anchored": false
+    },
+    {
+      "path": "test/reservations.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute.",
+      "body": "1) test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute. Add tests that the hold is still reported at 14:59 and returns 0 at 15:00 (and after). 2) src/catalog/reservations.ts:18 reserve() calls holds.set(sku, ...), so a second reservation of the same SKU (another cart) replaces the first one and resets its timer. reserve('MUG-01',2) then reserve('MUG-01',3) reports 3, not 5, so the first cart's stock can be sold again (oversell). Keep each hold separately (e.g. a list of {quantity, expiresAt} per SKU, adding up the ones that have not expired) and add a test that two holds add up and each expires on its own timer. The expiry arithmetic and the injected clock are fine.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Tests cover the new behaviour, including the expiry",
+      "body": "Tests cover the new behaviour, including the expiry",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it",
+      "body": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "While a customer checks out we hold the stock for their cart.",
+      "body": "While a customer checks out we hold the stock for their cart. If they leave, the hold must end after 15 minutes so the stock can be sold again.: Holds are keyed by SKU only and reserve() overwrites: a second cart reserving the same SKU replaces the first cart's hold (and resets its expiry), so the first cart's stock is no longer held.",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 18,
+      "severity": "high",
+      "title": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it: Works for a single reservation per SKU, but reserv",
+      "body": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it: Works for a single reservation per SKU, but reserve('MUG-01',2) then reserve('MUG-01',3) reports 3, not 5: earlier holds are silently dropped (src/catalog/reservations.ts:18).",
+      "anchored": false
+    },
+    {
+      "path": "test/reservations.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "Tests cover the new behaviour, including the expiry: test/reservations.test.ts only advances the clock 1 minute; no test",
+      "body": "Tests cover the new behaviour, including the expiry: test/reservations.test.ts only advances the clock 1 minute; no test checks the hold is gone at/after 15 minutes or still present just before.",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": null,
+      "severity": "low",
+      "title": "New, self-contained module `src/catalog/reservations.ts` and new test `test/reservations.test.ts`.",
+      "body": "- New, self-contained module `src/catalog/reservations.ts` and new test `test/reservations.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "test/reservations.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "New, self-contained module `src/catalog/reservations.ts` and new test `test/reservations.test.ts`.",
+      "body": "- New, self-contained module `src/catalog/reservations.ts` and new test `test/reservations.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No existing code imports `Reservations` (grep of src/ and test/), so nothing existing can regress.",
+      "body": "- No existing code imports `Reservations` (grep of src/ and test/), so nothing existing can regress.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Future callers (checkout, stock availability) will trust `reservedQuantity`; a wrong value there means overselling or bl",
+      "body": "- Future callers (checkout, stock availability) will trust `reservedQuantity`; a wrong value there means overselling or blocking sales.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Two carts reserve the same SKU (likely in any real shop, high impact): `reserve` does `holds.set(sku, ...)`, so cart B's",
+      "body": "1. Two carts reserve the same SKU (likely in any real shop, high impact): `reserve` does `holds.set(sku, ...)`, so cart B's hold replaces cart A's. `reservedQuantity` under-reports (A's units become sellable again => oversell), and A's units now expire on B's timer.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Expiry regression undetected (medium likelihood, high impact): no test advances the clock to 15 minutes, so a change to ",
+      "body": "2. Expiry regression undetected (medium likelihood, high impact): no test advances the clock to 15 minutes, so a change to the constant, the unit (60_000) or the `>=` comparison would not be caught. The card explicitly asks for an expiry test.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/cart.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Invalid quantity (0, negative, fractional) accepted silently (low/low); `addLine` in src/orders/cart.ts validates quanti",
+      "body": "3. Invalid quantity (0, negative, fractional) accepted silently (low/low); `addLine` in src/orders/cart.ts validates quantities, this module does not. Not a card criterion; noted only.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Expiry arithmetic: 15 * 60_000 ms, boundary `now >= expiresAt` ends the hold exactly at 15:00.",
+      "body": "- Expiry arithmetic: 15 * 60_000 ms, boundary `now >= expiresAt` ends the hold exactly at 15:00. Correct.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Clock injection via constructor (`now: () => number = Date.now`) — testable, consistent with the injected `now` style in",
+      "body": "- Clock injection via constructor (`now: () => number = Date.now`) — testable, consistent with the injected `now` style in users.ts/discounts.ts.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Expired holds are lazily deleted on read; unread expired holds stay in the map (minor memory growth, acceptable for in-m",
+      "body": "- Expired holds are lazily deleted on read; unread expired holds stay in the map (minor memory growth, acceptable for in-memory store).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Test file only exercises reserve + read at +1 minute and an unknown SKU.",
+      "body": "- Test file only exercises reserve + read at +1 minute and an unknown SKU.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build/test run: builder reports 39/39 passing; not re-run (by policy).",
+      "body": "- Build/test run: builder reports 39/39 passing; not re-run (by policy).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Accumulate holds per SKU (e.g.",
+      "body": "- Accumulate holds per SKU (e.g. list of {quantity, expiresAt} per SKU, sum the unexpired ones), or key holds by a reservation/cart id.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add tests: hold still reported at 14:59, gone at 15:00; two reservations on the same SKU sum; each expires on its own ti",
+      "body": "- Add tests: hold still reported at 14:59, gone at 15:00; two reservations on the same SKU sum; each expires on its own timer.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Contained new module with no existing callers, but the per-SKU overwrite is a real correctness bug in the core purpose (",
+      "body": "Contained new module with no existing callers, but the per-SKU overwrite is a real correctness bug in the core purpose (holding stock) and the expiry is untested.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 14,
+    "outputTokens": 3902,
+    "cacheReadTokens": 202683,
+    "cacheWriteTokens": 22257,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.2966886
+  }
+}

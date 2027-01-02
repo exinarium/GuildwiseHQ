@@ -1,0 +1,6 @@
+The change adds GBP to the `Currency` type and the symbol table. Nothing else in `money.ts` depends on the currency, and the new test covers the new case. I found no defects.
+
+I couldn't confirm that no other file in `src` branches on EUR or USD, because that search failed in the sandbox. Only `money.ts` and the test file changed, so that check matters only for code elsewhere that does a currency-specific switch.
+
+===REVIEW-JSON===
+{"summary":"Adds GBP to the Currency union and symbol map with a test; the change is small and consistent with the existing code.","findings":[]}

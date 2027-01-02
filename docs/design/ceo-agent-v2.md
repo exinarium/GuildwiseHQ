@@ -192,6 +192,8 @@ The evidence must cite a detector or HR recommendation id (`TesterBottleneck`, `
 
 **Undo**: `POST /api/ceo/actions/:id/undo` checks the preconditions (for example, the agent the CEO hired has no ended shift, or the card priority still equals what the CEO set). It runs the inverse as actor `user:<owner>`, appends `CeoActionUndone {actionId, by, note?}`, and records a **correction memory candidate** (§7). A failed precondition returns 409 with what changed.
 
+Document approvals (policy `document.approve` on decide): `unapprove-doc` puts the document back to awaiting approval, marks it owner-decides and queues a `vault.remove` of the document and its stub (a workstation without `vault-remove:1` refuses the undo); `unreject-doc` puts a rejected document back to awaiting approval. Both run in the undo transaction and refuse when the document was decided again since.
+
 Cooling-off (`delayMinutes > 0`): the action is stored `scheduled` with a desk notice ("CEO will … at 10:42 — Cancel / Do now"). A scheduler tick executes it.
 
 ---
@@ -255,7 +257,8 @@ The snapshot reuses `queries/desk.ts`, `hr/metrics.ts`, `reporter/digest.ts`, `q
 | Source | Hook | Urgency |
 | --- | --- | --- |
 | Desk item created or question routed to `desk` | the existing routing interceptor: when the CEO is active, held and urgent items go to the CEO instead of the BA's `desk_triage`/`urgent_note` | as today: urgent at once, others batched |
-| Signal raised or updated (`loop`, `blocked` > 4 h, `unclaimed`, `rework`, `finalize_failures`, `repeated_approval`, `budget`) | `BaSignalRaised`/`Updated` subscription | the signal's urgency |
+| Signal raised or updated (`loop`, `blocked` > 4 h, `rework`, `finalize_failures`, `repeated_approval`, `budget`) | `BaSignalRaised`/`Updated` subscription | the signal's urgency |
+| Unclaimed cards (one condition per organization: the set of cards and their stage and workability level) | the operator loop, every 5 min, only when the set grows, a card's state changes, or a deadline falls due; a known set is held back and listed under "Still open" in the next brief. A changed set wakes about the first new card; a wake the queue holds back (one already waiting on that card, or Ada acted on it in the last 30 min) is not remembered, so the next pass asks again | normal (urgent when `unclaimed` is in `urgentSignals`) |
 | Watchdog stopped a shift, or the shift ended `timeout`/`crashed` twice for an agent | `ShiftEnded` subscription | normal |
 | `claude_auth_expired`, `mcp_needs_sign_in`, workstation offline > 1 h with queued work | notice creation | urgent |
 | `TesterBottleneck`; HR recommendation generated | events | normal |
@@ -264,11 +267,15 @@ The snapshot reuses `queries/desk.ts`, `hr/metrics.ts`, `reporter/digest.ts`, `q
 | A CEO task's watched subject changed (card done, DevOps request done) | `CeoTask.watch` subjects | normal |
 | Daily review at `reportAt` | the reporter sweep (`floorReportDue` logic reused) | scheduled |
 
+**Every queue keeps moving** (GWP-602, `ceo/operator-queues.ts`): the operator pass also watches blocked cards that nothing holds (15 min, cause `blocked_card`), designs held for Ada (30 min), merge conflicts, the merge check (failed or broken items, or a `finalize` card idle 30 min), BA spec tasks queued 30 min, and a board that stands still (movable open cards, no shift, no progress for 30 min: the dispatcher is asked again and Ada gets an urgent wake with the workability diagnosis, once more at +15 min; `moved_at` records when it moved). A condition over a pass cap gets a `deferred` row. Owner-only items (`ownerOnlyOf`) are left for the owner. The **question clock** (`ceo/question-clock.ts`, every sweep, quiet hours never read) gives a question that stops a card a first action within 15 minutes: an urgent `operator_question_due` wake at 5 minutes, and at 12 minutes the system passes it on (an agent's question up the chain, one held for Ada to the owner's Desk with the reason). The time and kind of the first action are kept on the `question:<id>` row and posted on the card thread.
+
 **Queue**: an operational table `ceo_wakes(id, org_id, reason, urgency, subject, event_ids[], untrusted bool, created_at, batch_id, status)`.
 
 **Batching**: the normal window is 5 min (configurable 1–60). Urgent wakes start at once and absorb every pending wake. One CEO shift at a time per org.
 
 **Caps**: `maxWakesPerHour` (default 12). Beyond the cap, wakes wait for the next slot, and a stuck backlog over 1 h falls back (§5.4).
+
+**Counts**: every wake is counted per reason and hour in `ceo_wake_counts` (`woken` or `held`); `aom ceo snapshot --section wakes` shows the last 48 hours.
 
 **Dedup**: `(org, subject, reason)` coalesce while pending. A subject the CEO acted on in the last 30 min is not woken again for the same reason unless it escalates (loop guard).
 

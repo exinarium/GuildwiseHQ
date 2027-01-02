@@ -54,7 +54,7 @@ export function PrReplayPage() {
           )}
           <p className="text-muted">
             Runs 40 offline reviews (Sonnet and Opus on the 20 most recently merged pull requests) on your
-            workstation. Nothing is posted to the pull requests. This can take several hours.
+            computer. Nothing is posted to the pull requests. This can take several hours.
           </p>
           <button
             type="button"

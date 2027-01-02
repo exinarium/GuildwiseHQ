@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { designer } from './helpers/designer.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
+import { approvalStepBody } from './helpers/passkey-proof.ts';
 import { pipeline } from './helpers/pipeline.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
 
@@ -161,7 +162,12 @@ describe('a card runs through a variant of a business workflow', () => {
     await step('Checked');
     await w.t.app.ctx.services.scheduler.run();
     expect(await row()).toMatchObject({ stage: 'approve', status: 'waiting' });
-    await ok(w.t.req('POST', `/api/cards/${id}/approval/approve`, { cookie: w.owner.cookie, body: {} }));
+    await ok(
+      w.t.req('POST', `/api/cards/${id}/approval/approve`, {
+        cookie: w.owner.cookie,
+        body: await approvalStepBody(w, id, w.owner.cookie),
+      }),
+    );
     expect(await row()).toMatchObject({ stage: 'done', status: 'done' });
     const pinned = (
       await q('SELECT key, project_id FROM workflow_versions WHERE id=$1', [

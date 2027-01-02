@@ -1,7 +1,11 @@
 import { z } from 'zod';
 import { BacklogPriority, BacklogSort, BacklogStatus } from '../backlog/index.ts';
 import { TOPIC_AREAS, TOPIC_AUDIENCES } from '../blog/topic.ts';
+import { GapFinishSchema } from '../cards/requirement-checklist.ts';
+import { DOCUMENT_MAX_TAGS } from '../documents/index.ts';
+import { DELEGATION_ROUTES } from './delegation.ts';
 import { DIAGNOSTICS_DEFAULT_LINES, DIAGNOSTICS_MAX_LINES } from './diagnostics.ts';
+import type { OwnerWordChoice } from './owner-word.ts';
 
 /**
  * `aom ceo ...` over the runner IPC (docs/design/ceo-agent-v2.md section 4): one rpc method `ceo` with an `op`. The runner
@@ -37,6 +41,8 @@ export const CEO_ACTIONS = [
   /** `aom ceo act size-exception`: ask the owner, with a reason, to let an over-budget pull request stay as one. */
   'size-exception',
   'hire',
+  /** `aom ceo act hire-crew`: hire a whole preset crew (solo, product, full) in one step. */
+  'hire-crew',
   'bench',
   'retire',
   'scale',
@@ -49,6 +55,10 @@ export const CEO_ACTIONS = [
   'intake',
   'specify',
   'draft-cards',
+  /** `aom ceo act depend-add|depend-change|depend-remove`: set, change or remove the order between two cards (A waits for B). */
+  'depend-add',
+  'depend-change',
+  'depend-remove',
   /** The project backlog (`aom ceo backlog add|update|send`): wanted work outside development. */
   'backlog-add',
   'backlog-update',
@@ -57,6 +67,40 @@ export const CEO_ACTIONS = [
   'deploy',
   /** `aom ceo order invoke`: the wake's CEO asks the server for a full-power turn that enforces one authorized order. */
   'invoke-order',
+  /** `aom ceo act file-doc --file <path> ...`: file a document in a project's Documents (awaiting approval). */
+  'file-doc',
+  /** `aom ceo act approve-doc --doc <id> --verdict approve|reject --why "..."`: approve or reject (or, under recommend, recommend) a filed document. */
+  'approve-doc',
+  /** `aom ceo act approve-step --card <REF> --decision approve|send_back|escalate --note "..."`: decide an approval step the owner handed to Ada (escalate: a design, to the owner; refused at hands-off). */
+  'approve-step',
+  /** `aom ceo act approve-devops --item <id> --decision approve|reject --note "..."`: decide a non-destructive DevOps approval the owner handed to Ada. */
+  'approve-devops',
+  /** `aom ceo act approve-recipe --project <KEY> --hash <sha256> --decision approve|reject --note "..."`: decide a delivery recipe change the owner handed to Ada (never production, who may release, gates or secrets). */
+  'approve-recipe',
+  /** `aom ceo act release-test --item <id> --note "..."`: release a waiting deploy to a test environment the owner handed to Ada (never production). */
+  'release-test',
+  /** `aom ceo act approve-definition --item <id> --decision approve|reject --note "..."`: decide a new role the owner handed to Ada (never a workflow or a wide role). */
+  'approve-definition',
+  /** `aom ceo act finish-with-gap --item <id> --decision finish|keep_open --gaps '<json>' --note "..."`: decide a held requirement gap (only a real device or a check that runs elsewhere; a security or never-ran item needs a check run first). */
+  'finish-with-gap',
+  /** `aom ceo act ci-fix-card`: file the one fix card of a failing CI streak on the working branch. */
+  'ci-fix-card',
+  /** `aom ceo act pin-bump`: ask for a deploy repository's submodule pin to move to the latest merge. */
+  'pin-bump',
+  /** `aom ceo act devops-close --request <id> --outcome fixed|not_fixed|superseded|not_needed --note "..."`: close a DevOps request you filed, with its outcome on the card. */
+  'devops-close',
+  /** `aom ceo act repair --request <id> --action <name> [--params '<json>']`: run a repair yourself, only when DevOps is stuck, offline or the problem (the server measures it). */
+  'repair',
+  /** `aom ceo act consult --agent <name|id> [--agent ...] --question "<text>" [--quote "<outside text>"] [--project KEY] [--card REF] [--branch NAME] [--rounds N] [--minutes N] [--group]`: ask agents a read-only question without a card (advice only); `--group` makes it one shared conversation of 2 to 5 agents with one outcome. */
+  'consult',
+  /** `aom ceo act consult-reply --id <consultation id> (--text "<reply>" | --end "<why>")`: answer a colleague's clarifying question, or end the consultation. */
+  'consult-reply',
+  /** `aom ceo act consult-close --id <consultation id> --outcome answer|decision|no_answer --text "..."`: close a group consultation you opened with one outcome. */
+  'consult-close',
+  /** `aom ceo act consult-approve --id <consultation id>`: let a group an agent asked for start (it grants no right, budget or permission). */
+  'consult-approve',
+  /** `aom ceo act consult-refuse --id <consultation id> --reason "<why>"`: refuse a group an agent asked for; the asker gets the reason. */
+  'consult-refuse',
 ] as const;
 export const CeoActionName = z.enum(CEO_ACTIONS);
 export type CeoActionName = z.infer<typeof CeoActionName>;
@@ -81,7 +125,17 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('snapshot'), section: z.string().max(40).optional() }),
   z.object({
     op: z.literal('show'),
-    kind: z.enum(['card', 'agent', 'project', 'shift', 'desk-item', 'workstation']),
+    kind: z.enum([
+      'card',
+      'agent',
+      'project',
+      'shift',
+      'desk-item',
+      'workstation',
+      'document',
+      'decision',
+      'ci',
+    ]),
     ref: z.string().min(1).max(200),
   }),
   z.object({
@@ -162,8 +216,80 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
     note: z.string().max(4000).optional(),
     due: z.iso.datetime().optional(),
     watch: z
-      .array(z.object({ kind: z.enum(['card', 'devops', 'desk', 'agent']), id: z.string().min(1) }))
+      .array(
+        z.object({
+          kind: z.enum(['card', 'devops', 'desk', 'agent', 'consultation']),
+          id: z.string().min(1),
+        }),
+      )
       .optional(),
+  }),
+  /**
+   * `aom ceo delegate`: Ada picks who does an owner's request. The server opens (or continues) the task, runs the route's
+   * action through the policy, follows its target and posts the one-line route and result. Not `route`: that op is the
+   * organization graph's project routing.
+   */
+  z.object({
+    op: z.literal('delegate'),
+    /** An open task; absent: a new task (owner turn only), titled `title`, with the owner's words in `request`. */
+    task: z.uuid().optional(),
+    title: z.string().trim().min(1).max(300).optional(),
+    request: z.string().max(4000).optional(),
+    route: z.enum(DELEGATION_ROUTES),
+    who: z.string().trim().max(120).optional(),
+    /** The one line the owner reads: why this route. */
+    why: z.string().trim().min(3).max(200),
+    /**
+     * Route params: devops = the `devops` action's params; consult = the `consult` action's params (agent, question, ...);
+     * card = the `intake` action's params; repair {action, params}; owner {matter, key?, question}; self {result}.
+     */
+    params: z.record(z.string(), z.unknown()).default({}),
+    ...Reasoned,
+    dryRun: z.boolean().default(false),
+  }),
+  /**
+   * `aom ceo owner-word`: carry out a Desk decision on the owner's word. The server checks that `message` is the owner's
+   * own message this turn answers, that `words` are in the owner's own text, that the item was listed in this
+   * conversation and that the words say the choice; passkey-only items are refused.
+   */
+  z.object({
+    op: z.literal('owner_word'),
+    message: z.uuid().optional(),
+    item: z.uuid(),
+    choice: z
+      .string()
+      .regex(/^(approve|reject|dismiss|acknowledge|answer|option:.{1,100})$/)
+      .transform((s) => s as OwnerWordChoice),
+    words: z.string().max(500),
+    /** The answer to file for a question ('answer'); the owner's words are kept next to it. */
+    text: z.string().max(20000).optional(),
+    note: z.string().max(2000).optional(),
+  }),
+  /** `aom ceo desk present`: list Desk items for the owner in this conversation (numbered, with their choices). */
+  z.object({ op: z.literal('desk_present'), items: z.array(z.uuid()).min(1).max(20) }),
+  /**
+   * `aom ceo desk waiting|decide|clarify|leave`: the owner's Desk in their own chat turn. `waiting` lists what needs the
+   * owner (most urgent first); `decide` carries out the owner's answer for one item on the owner's word; `clarify` asks
+   * once; `leave` keeps an item waiting and says why.
+   */
+  z.object({
+    op: z.literal('desk_chat'),
+    sub: z.enum(['waiting', 'decide', 'clarify', 'leave']),
+    /** waiting: up to 20 items instead of 10 ("show more"). */
+    more: z.boolean().optional(),
+    /** decide|leave: one item ('#n' in the latest list, a card ref or an item id); clarify: 1-4 items. */
+    items: z.array(z.string().trim().min(1).max(60)).min(1).max(4).optional(),
+    /** decide: a choice id or label of the item, or 'yes' / 'no'. */
+    choice: z.string().trim().min(1).max(80).optional(),
+    /** decide: the owner's instruction kept with the choice (e.g. the send-back reason). */
+    note: z.string().trim().max(2000).optional(),
+    /** decide: the owner's own words for this item only, with its number or ref. */
+    words: z.string().trim().min(1).max(500).optional(),
+    /** clarify: the question and 2-4 concrete options. */
+    question: z.string().trim().min(3).max(500).optional(),
+    options: z.array(z.string().trim().min(1).max(200)).min(2).max(4).optional(),
+    /** leave: why it stays waiting. */
+    why: z.enum(['unclear', 'owner_waits', 'needs_passkey', 'desk_only']).optional(),
   }),
   /** The CEO's turn in the discussion after the owner corrected one of its decisions (`aom ceo review-reply`). */
   z.object({
@@ -190,11 +316,13 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   }),
   /**
    * `aom ceo correction record`: the owner said "you did X, I'd rather Y" in the chat (owner turns only; the server attaches the
-   * source message). Writes the active `correction` memory at once; `remedy: 'undo'` takes the action back.
+   * source message). Writes the active `correction` memory at once; `remedy: 'undo'` takes the action back. `decision` names a
+   * decision memory with no action (a triage park or next batch): its undo keeps the item open as the owner's.
    */
   z.object({
     op: z.literal('correction'),
     action: z.uuid().optional(),
+    decision: z.uuid().optional(),
     text: z.string().trim().min(3).max(4000),
     rule: z.string().trim().min(3).max(1000),
     remedy: z.enum(['none', 'undo']).default('none'),
@@ -269,6 +397,17 @@ export const CeoRpcSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('dir'), sub: z.enum(['add']), path: z.string().min(1).max(500) }),
   /** The runner reports that `aom runner restart` scheduled a restart (the server records and announces it). */
   z.object({ op: z.literal('restart'), reason: z.string().max(500).optional() }),
+  /** `aom ceo act file-doc`, step 1: an upload ticket for the file's bytes (the runner then PUTs them; the server stages them). */
+  z.object({
+    op: z.literal('file_doc_begin'),
+    name: z.string().min(1).max(500),
+    size: z.number().int().min(1),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+    title: z.string().trim().min(1).max(200),
+    tags: z.array(z.string().max(80)).max(DOCUMENT_MAX_TAGS).default([]),
+    card: z.string().trim().min(1).max(40).optional(),
+    project: z.string().trim().min(1).max(10).optional(),
+  }),
 ]);
 export type CeoRpc = z.infer<typeof CeoRpcSchema>;
 
@@ -303,5 +442,106 @@ export const CeoShiftSchema = z.object({
   /** Fully rendered prompt body for the session (snapshot, events, memories, policy in plain words). */
   brief: z.string(),
   localDate: z.string().optional(),
+  /**
+   * Run the shift in the runner's read box (project clones read-only, no network but the model route). The server sets
+   * it only from the CEO workstation's capability, never from wake text; a runner that cannot hold the box ignores it.
+   */
+  readBox: z.boolean().optional(),
 });
 export type CeoShift = z.infer<typeof CeoShiftSchema>;
+
+/** `file-doc` params: the staged upload (its bytes are on the server) plus what it is filed as. */
+export const FileDocParamsSchema = z
+  .object({
+    staged: z.uuid(),
+    title: z.string().trim().min(1).max(200),
+    tags: z.array(z.string().max(80)).max(DOCUMENT_MAX_TAGS).default([]),
+    card: z.string().trim().min(1).max(40).optional(),
+    project: z.string().trim().min(1).max(10).optional(),
+  })
+  .strict();
+export type FileDocParams = z.infer<typeof FileDocParamsSchema>;
+
+/** `approve-doc` params: the document, Ada's verdict and the one line the owner reads on the document. */
+export const ApproveDocParamsSchema = z
+  .object({
+    doc: z.uuid(),
+    verdict: z.enum(['approve', 'reject']).default('approve'),
+    why: z.string().trim().min(3).max(200),
+  })
+  .strict();
+export type ApproveDocParams = z.infer<typeof ApproveDocParamsSchema>;
+
+/** `approve-step` params: the card at an approval step, Ada's decision and the note the owner reads in the report. */
+export const ApproveStepParamsSchema = z
+  .object({
+    card: z.string().trim().min(1).max(60),
+    // 'escalate' hands a design approval to the owner (check-ins and hands-on only; refused at hands-off).
+    decision: z.enum(['approve', 'send_back', 'escalate']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveStepParams = z.infer<typeof ApproveStepParamsSchema>;
+
+/** `approve-devops` params: the DevOps approval item, Ada's decision and the note. */
+export const ApproveDevopsParamsSchema = z
+  .object({
+    item: z.uuid(),
+    decision: z.enum(['approve', 'reject']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveDevopsParams = z.infer<typeof ApproveDevopsParamsSchema>;
+
+/** `approve-recipe` params: the project key, the observed hash Ada judged, her decision and the note. */
+export const ApproveRecipeParamsSchema = z
+  .object({
+    project: z.string().trim().min(2).max(10),
+    hash: z.string().regex(/^[0-9a-f]{64}$/),
+    decision: z.enum(['approve', 'reject']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveRecipeParams = z.infer<typeof ApproveRecipeParamsSchema>;
+
+/** `release-test` params: the waiting `deploy_release` Desk item and the note. */
+export const ReleaseTestParamsSchema = z
+  .object({
+    item: z.uuid(),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ReleaseTestParams = z.infer<typeof ReleaseTestParamsSchema>;
+
+/** `approve-definition` params: the new-role approval item, Ada's decision and the note. */
+export const ApproveDefinitionParamsSchema = z
+  .object({
+    item: z.uuid(),
+    decision: z.enum(['approve', 'reject']).default('approve'),
+    note: z.string().trim().min(3).max(1000),
+  })
+  .strict();
+export type ApproveDefinitionParams = z.infer<typeof ApproveDefinitionParamsSchema>;
+
+/** `finish-with-gap` params: the held requirement-gap item, Ada's decision, one gap per missing item and the note. */
+export const FinishWithGapParamsSchema = z
+  .object({
+    item: z.uuid(),
+    decision: z.enum(['finish', 'keep_open']).default('finish'),
+    // `--gaps '<json>'` arrives as a string through the flat flag parsing.
+    gaps: z
+      .preprocess((v) => {
+        if (typeof v !== 'string') return v;
+        try {
+          return JSON.parse(v);
+        } catch {
+          return v;
+        }
+      }, z.array(GapFinishSchema).max(60))
+      .default([]),
+    note: z.string().trim().min(3).max(2000),
+    /** The `gap_list` of the item as read (`aom ceo show desk-item`): the call is refused when the list changed since. */
+    listKey: z.string().trim().min(8).max(80).optional(),
+  })
+  .strict();
+export type FinishWithGapParams = z.infer<typeof FinishWithGapParamsSchema>;

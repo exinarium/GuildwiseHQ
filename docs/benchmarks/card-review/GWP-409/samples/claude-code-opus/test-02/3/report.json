@@ -1,0 +1,60 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "The implementation in src/accounts/users.ts:15-20 is correct by reading (counter increments, 5th failure sets lockedUntil = now + 15 min, 4 do not). The tests don't cover the locking itself: the only new test (test/accounts.test.ts:30-35) asserts failedSignIns === 5. If you delete users.ts:17-19, change the threshold or change the duration, every test still passes. Please add to test/accounts.test.ts: (1) after 4 recordFailedSignIn calls the account is not locked (isLocked(u, now) false / lockedUntil undefined); (2) after the 5th call the account is locked for exactly 15 minutes, e.g. isLocked true at now+14:59 and false at now+15:00, or lockedUntil equals now+15min. Note for the owner, not blocking: the counter is not reset when a lock expires, so one more failure after expiry re-locks at once, and failures during a lock extend it.",
+    "data": {
+      "score": 3,
+      "reasons": [
+        "weak_tests"
+      ],
+      "criteriaMissed": [
+        "Tests cover the new behaviour"
+      ],
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-859 (lock an account after 5 failed sign-ins)\n\nCommit reviewed: 6a2c133. Diff: `src/accounts/users.ts` (+10), `test/accounts.test.ts` (+8/-1).\n\n## Blast radius\n- New exported function `recordFailedSignIn` and constants `MAX_FAILED_SIGN_INS`, `LOCK_MINUTES` in `src/accounts/users.ts`.\n- Grep of `src/` and `test/`: nothing in `src/` calls `recordFailedSignIn` (nor `isLocked`); no sign-in flow is wired yet, so no existing runtime path changes. `User` interface unchanged; `test/handlers.test.ts` builds a `User` literal and is unaffected.\n- No persistence, migrations, routes or config touched. Authentication-adjacent (account lockout), so the path may be flagged as auth by the server.\n\n## Failure scenarios\n1. Lockout logic silently regresses (threshold, duration or the lock assignment removed/changed) and no test catches it. Likelihood: medium over time; impact: medium (brute-force protection lost unnoticed). This is the reason for requesting changes: the new test only asserts the counter.\n2. After a lock expires the counter stays at >= 5, so the very next failure re-locks for 15 minutes; failures during a lock extend it (sliding window). Likelihood: certain once wired; impact: low. Consistent with \"fifth failure in a row\" (no reset other than success), so not a defect against the card; noted for the owner.\n3. Callers might call `recordFailedSignIn` without checking `isLocked` first, or not persist the mutated user. Out of scope here (no caller exists yet).\n\n## Verified (by reading)\n- `failedSignIns += 1` then `>= 5` locks: 4 failures leave `lockedUntil` undefined (starts undefined in tests and in the `User` type); 5th sets it.\n- Duration: `15 * 60_000` ms = 15 minutes added to `now`; `isLocked` uses strict `now < lockedUntil`, consistent with existing test.\n- `recordSuccessfulSignIn` still resets both fields.\n- Conventions: matches existing style (mutating functions taking `now: Date`, named exports, node:test + assert/strict).\n\n## Unverified\n- Build/test evidence is the builder's note (39/39 pass); not re-run per role.\n- Behaviour of the lock under the real sign-in flow (none exists yet).\n\n## Mitigations\n- Add tests: 4 failures -> `isLocked(u, now) === false` / `lockedUntil` undefined; 5 failures -> `isLocked` true just before now+15min and false at now+15min (or `lockedUntil` equals now+15min).\n- Owner may decide later whether expiry should reset the counter.\n\nOverall risk: low (small, contained, no callers), but test coverage of the core behaviour is missing.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "To slow down password guessing, an account is locked for 15 minutes after the fifth failed sign-in in a row.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/accounts/users.ts:15-20 increments failedSignIns and sets lockedUntil = now + 15 min once the count reaches 5."
+          },
+          {
+            "kind": "requirement",
+            "text": "A successful sign-in already resets the counter.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Unchanged recordSuccessfulSignIn (users.ts:26-29) still clears failedSignIns and lockedUntil."
+          },
+          {
+            "kind": "acceptance",
+            "text": "recordFailedSignIn counts the failure",
+            "class": "required",
+            "verdict": "met",
+            "reason": "users.ts:16 increments user.failedSignIns; test 'counts failed sign-ins' asserts 5 after 5 calls."
+          },
+          {
+            "kind": "acceptance",
+            "text": "The fifth failure in a row locks the account for 15 minutes; four failures do not",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Code: threshold >= 5 and LOCK_MINUTES * 60_000 is correct by reading; verified only by reading, no test exercises it."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Tests cover the new behaviour",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "The only new test asserts the counter value; nothing asserts lockedUntil/isLocked after 5 failures, no lock after 4, or the 15-minute duration. Deleting users.ts:17-19 still passes all tests."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

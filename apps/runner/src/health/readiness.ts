@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import type { EnvironmentReport, RepoCloneResult } from '@aom/shared';
+import { cliHint } from '../policy/local-command.ts';
 import { writeFileAtomic } from '../policy/store.ts';
 
 /**
@@ -204,7 +205,7 @@ export function readinessLines(connected: boolean, r: Readiness, approvalsUrl?: 
   if (!connected)
     out.push({
       tag: 'FAIL',
-      text: 'runner: not connected to the server. Fix: check the network, then run guildwise-runner doctor',
+      text: `Guildwise app: not connected to the server. Fix: check the network, then run ${cliHint('doctor')}`,
     });
   for (const c of Object.values(r.clones)) {
     if (c.state === 'failed')
@@ -234,7 +235,7 @@ export function readinessLines(connected: boolean, r: Readiness, approvalsUrl?: 
   if (connected && Object.keys(r.projects).length === 0 && !out.some((l) => l.tag !== 'ok'))
     out.push({
       tag: 'ok',
-      text: 'projects: none for this workstation yet (add a repository to a project; this computer prepares it by itself)',
+      text: 'projects: none for this computer yet (add a repository to a project; this computer prepares it by itself)',
     });
   return out;
 }

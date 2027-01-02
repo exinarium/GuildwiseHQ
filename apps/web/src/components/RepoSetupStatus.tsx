@@ -1,6 +1,9 @@
-import type { ProjectDetailResponse, ProjectRepoDto } from '@aom/shared';
+import { detectForgeKind, type ProjectDetailResponse, type ProjectRepoDto } from '@aom/shared';
 import { useCheckEnvironment, useRetryRepoSetup } from '../api/queries/projects.ts';
+import { useWorkstations } from '../api/queries/workstations.ts';
+import { githubAccessLink, githubAccessUnconfirmed, githubConnectionOf } from '../lib/integrations.ts';
 import { FixWithDevOps } from './devops/FixWithDevOps.tsx';
+import { GitHubConfirmLine } from './github/GitHubConfirmLine.tsx';
 import { Badge, Button, ErrorBox, Panel } from './ui.tsx';
 
 type Tone = 'neutral' | 'blue' | 'amber' | 'green' | 'red';
@@ -12,6 +15,28 @@ const CLONE: Record<NonNullable<ProjectRepoDto['setup']>[number]['state'], { ton
   failed: { tone: 'red', label: 'Failed' },
   needs_manager: { tone: 'amber', label: 'Needs you' },
 };
+
+/**
+ * A GitHub repository whose computer's GitHub sign-in was never confirmed: a link to the two questions in Settings >
+ * Code hosting. The computers are those the repository is set up on, else the one the provider control uses.
+ */
+function GitHubSetupLink({ repo }: { repo: ProjectRepoDto }) {
+  const github = (repo.forge ?? detectForgeKind(repo.remoteUrl)) === 'github';
+  const workstations = useWorkstations({ enabled: github });
+  if (!github) return null;
+  const list = workstations.data ?? [];
+  const ids = (repo.setup ?? []).map((r) => r.workstationId);
+  const candidates = ids.length
+    ? list.filter((w) => ids.includes(w.id))
+    : [list.find((w) => w.connected) ?? list[0]].filter((w) => !!w);
+  const w = candidates.find((x) => githubAccessUnconfirmed(githubConnectionOf(x)));
+  if (!w) return null;
+  return (
+    <div className="mt-2">
+      <GitHubConfirmLine hint to={githubAccessLink(w.id)} testId={`repo-setup-github-confirm-${repo.name}`} />
+    </div>
+  );
+}
 
 /**
  * Where the DevOps engineers put a repository: one line per workstation of the project ("Cloning", "Cloned on Desk",
@@ -28,54 +53,59 @@ export function RepoSetupStatus({
 }) {
   const retry = useRetryRepoSetup(projectId);
   const rows = repo.setup ?? [];
-  if (rows.length === 0) return null;
+  if (rows.length === 0) return <GitHubSetupLink repo={repo} />;
   const broken = rows.some((r) => r.state === 'failed' || r.state === 'needs_manager');
   return (
-    <ul className="mt-2 flex flex-col gap-1" data-testid={`repo-setup-${repo.name}`}>
-      {rows.map((r) => {
-        const c = CLONE[r.state];
-        return (
-          <li
-            key={r.workstationId}
-            className="flex flex-wrap items-baseline gap-2 text-xs"
-            data-state={r.state}
-          >
-            <Badge tone={c.tone}>{c.label}</Badge>
-            <span className="text-muted">
-              {r.state === 'cloned' || r.state === 'created' ? `on ${r.workstationName}` : r.workstationName}
-            </span>
-            {r.detail && r.state !== 'cloning' && (
-              <span
-                className={
-                  r.state === 'failed' || r.state === 'needs_manager' ? 'text-danger' : 'text-subtle'
-                }
-              >
-                {r.state === 'failed' ? `Failed: ${r.detail}` : r.detail}
+    <>
+      <GitHubSetupLink repo={repo} />
+      <ul className="mt-2 flex flex-col gap-1" data-testid={`repo-setup-${repo.name}`}>
+        {rows.map((r) => {
+          const c = CLONE[r.state];
+          return (
+            <li
+              key={r.workstationId}
+              className="flex flex-wrap items-baseline gap-2 text-xs"
+              data-state={r.state}
+            >
+              <Badge tone={c.tone}>{c.label}</Badge>
+              <span className="text-muted">
+                {r.state === 'cloned' || r.state === 'created'
+                  ? `on ${r.workstationName}`
+                  : r.workstationName}
               </span>
-            )}
-            {(r.state === 'failed' || r.state === 'needs_manager') && canRetry && (
-              <FixWithDevOps
-                workstationId={r.workstationId}
-                projectId={projectId}
-                repoId={repo.id}
-                problem={`the repository ${repo.name} (${repo.remoteUrl}) could not be ${r.state === 'failed' ? 'cloned' : 'set up'} on ${r.workstationName}`}
-                errorText={r.detail ?? undefined}
-                onDone={() => retry.mutate(repo.id)}
-                doneLabel="Try again"
-              />
-            )}
+              {r.detail && r.state !== 'cloning' && (
+                <span
+                  className={
+                    r.state === 'failed' || r.state === 'needs_manager' ? 'text-danger' : 'text-subtle'
+                  }
+                >
+                  {r.state === 'failed' ? `Failed: ${r.detail}` : r.detail}
+                </span>
+              )}
+              {(r.state === 'failed' || r.state === 'needs_manager') && canRetry && (
+                <FixWithDevOps
+                  workstationId={r.workstationId}
+                  projectId={projectId}
+                  repoId={repo.id}
+                  problem={`the repository ${repo.name} (${repo.remoteUrl}) could not be ${r.state === 'failed' ? 'cloned' : 'set up'} on ${r.workstationName}`}
+                  errorText={r.detail ?? undefined}
+                  onDone={() => retry.mutate(repo.id)}
+                  doneLabel="Try again"
+                />
+              )}
+            </li>
+          );
+        })}
+        {broken && canRetry && (
+          <li>
+            <Button size="sm" loading={retry.isPending} onClick={() => retry.mutate(repo.id)}>
+              Try again
+            </Button>
           </li>
-        );
-      })}
-      {broken && canRetry && (
-        <li>
-          <Button size="sm" loading={retry.isPending} onClick={() => retry.mutate(repo.id)}>
-            Try again
-          </Button>
-        </li>
-      )}
-      <ErrorBox error={retry.error} />
-    </ul>
+        )}
+        <ErrorBox error={retry.error} />
+      </ul>
+    </>
   );
 }
 
@@ -119,8 +149,8 @@ export function EnvironmentPanel({
   return (
     <Panel title="Development environment">
       <p className="mb-3 text-sm text-muted">
-        Before agents build here, the DevOps engineer of each workstation makes sure the tools the
-        repositories need are installed. Build and test cards wait on a workstation until it is ready.
+        Before agents build here, the DevOps engineer of each computer makes sure the tools the repositories
+        need are installed. Build and test cards wait on a computer until it is ready.
       </p>
       <ul className="flex flex-col divide-y divide-line" data-testid="environments">
         {environments.map((e) => {
@@ -163,7 +193,7 @@ export function EnvironmentPanel({
                   <pre
                     // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
                     tabIndex={0}
-                    className="mt-1 max-h-60 overflow-auto rounded bg-side p-2 text-xs text-side-strong"
+                    className="mt-1 max-h-60 overflow-auto rounded bg-ink p-2 text-xs text-ink-strong"
                   >
                     {e.report.logTail.join('\n')}
                   </pre>

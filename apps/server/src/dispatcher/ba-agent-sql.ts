@@ -12,8 +12,17 @@ import { wsServesOrgSql } from '../simulation/fit.ts';
 export const BA_TASK_AGENT_FROM = `agents a JOIN workstations ws ON ws.id = a.workstation_id AND ws.status = 'active'
                        JOIN users wu ON wu.id = ws.user_id AND wu.status = 'active'`;
 
-export function baTaskAgentEligibleSql(args: { org: string; project: string; orgLevel: string }): string {
-  return `a.org_id = ${args.org} AND a.status = 'active' AND a.paused_at IS NULL AND NOT a.is_devops
+export function baTaskAgentEligibleSql(args: {
+  org: string;
+  project: string;
+  orgLevel: string;
+  /**
+   * Paused agents too. The BA task dispatcher needs them: a paused BA is hired, it only cannot work now, and the wait
+   * before the fallback runs from when it was paused. Default: paused agents are left out (scoping plan, other callers).
+   */
+  includePaused?: boolean;
+}): string {
+  return `a.org_id = ${args.org} AND a.status = 'active'${args.includePaused ? '' : ' AND a.paused_at IS NULL'} AND NOT a.is_devops
           AND ${wsServesOrgSql('ws', 'a.org_id')}
           AND (${args.orgLevel}::boolean OR ((a.allowed_project_ids IS NULL OR ${args.project}::uuid = ANY (a.allowed_project_ids))
                AND EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = ${args.project}::uuid AND pm.user_id = ws.user_id

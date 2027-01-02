@@ -107,16 +107,16 @@ export function providerAccountLoginText(
         ? 'organization key'
         : `account ${account}`;
   const effect = projects.length > 0 ? ` ${effectOf(projects)}` : '';
-  const where = `Integrations page of ${workstation}, AI runtime`;
+  const where = `Settings, AI accounts page (${workstation})`;
   if (problem === 'old_runner')
     return {
-      title: `Update the runner on ${workstation} to use ${label} ${who}`,
-      body: `Projects name the ${label} ${who}, but the runner on ${workstation} is too old to have accounts for it: update the runner to 0.1.58 or later.${effect}`,
+      title: `Update the Guildwise app on ${workstation} to use ${label} ${who}`,
+      body: `Projects name the ${label} ${who}, but the Guildwise app on ${workstation} is too old to have accounts for it: update it to 0.1.58 or later.${effect}`,
     };
   if (problem === 'missing' && isLoginScope(scope))
     return {
       title: `${label} ${who} is not set up on ${workstation}`,
-      body: `Projects name the ${label} ${who}, but ${workstation} has no such account yet. Open the ${where}, add the account and sign in: that creates its folder on the workstation.${effect}`,
+      body: `Projects name the ${label} ${who}, but ${workstation} has no such account yet. Open the ${where}, add the account and sign in: that creates its folder on the computer.${effect}`,
     };
   if (problem === 'no_key' || problem === 'missing') {
     const org = account === ORG_ACCOUNT;

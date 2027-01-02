@@ -15,7 +15,7 @@ const SOURCE: Record<SecuritySettingState['source'], string> = {
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
- * The "Security settings" tab of Platform > Security (R27, R28): "Only signed runners" and "Require two-factor login",
+ * The "Security settings" tab of Platform > Security (R27, R28): "Only a signed Guildwise app" and "Require two-factor login",
  * both off by default on a self-hosted install. A hosted build locks them on: the switches are then disabled with a lock
  * and say so. Turning signed runners on first says how many workstations it unlinks and asks to confirm.
  */
@@ -40,19 +40,19 @@ export function SecuritySettingsPanel() {
     <div className="flex max-w-3xl flex-col gap-4" data-testid="security-settings">
       <SettingRow
         id="requireSignedRunners"
-        title="Only signed runners"
+        title="Only a signed Guildwise app"
         state={s.requireSignedRunners}
         pending={save.isPending}
         onChange={change}
         detail={
           s.requireSignedRunners.value
-            ? 'Workstations must run a signed runner release from 1.10.0 on. Older and unsigned runners are refused, and the old update paths are closed.'
-            : 'When on, workstations must run a signed runner release from 1.10.0 on. Unsigned and older runners are unpaired and must be reinstalled from this server’s installer. Sign your own runner builds, or use the official image, before you turn this on.'
+            ? 'Computers must run a signed Guildwise app release from 1.10.0 on. Older and unsigned releases are refused, and the old update paths are closed.'
+            : 'When on, computers must run a signed Guildwise app release from 1.10.0 on. Computers with an unsigned or older one are unpaired and must install it again from this server. Sign your own Guildwise app builds, or use the official image, before you turn this on.'
         }
         count={
           s.unsignedWorkstations > 0
-            ? `${plural(s.unsignedWorkstations, 'workstation runs', 'workstations run')} an unsigned or outdated runner.`
-            : 'Every workstation runs a signed runner.'
+            ? `${plural(s.unsignedWorkstations, 'computer runs', 'computers run')} an unsigned or outdated Guildwise app.`
+            : 'Every computer runs a signed Guildwise app.'
         }
       />
       <SettingRow
@@ -87,8 +87,8 @@ export function SecuritySettingsPanel() {
       <ConfirmDialog
         open={confirmUnlink}
         onOpenChange={setConfirmUnlink}
-        title="Unpair unsigned workstations?"
-        description={`${plural(s.unsignedWorkstations, 'workstation runs', 'workstations run')} an unsigned or outdated runner. Turning this on unpairs them now: their claims are released, their shifts stop, and their owners get a mail to reinstall the runner.`}
+        title="Unpair unsigned computers?"
+        description={`${plural(s.unsignedWorkstations, 'computer runs', 'computers run')} an unsigned or outdated Guildwise app. Turning this on unpairs them now: their claims are released, their shifts stop, and their owners get a mail to install the Guildwise app again.`}
         confirmLabel="Turn on and unpair"
         pending={save.isPending}
         onConfirm={() =>

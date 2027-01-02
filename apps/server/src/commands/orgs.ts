@@ -23,8 +23,10 @@ import {
   PENDING_INVITATIONS_CAP,
   streamId,
 } from '@aom/shared';
+import { assertNotOperatorId } from '../auth/operator.ts';
 import { type OrgAccess, orgRoleOf } from '../auth/org-context.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import { hasOtherAccess } from '../authz/other-access.ts';
 import { ceoOwnerChangeEvents } from '../ceo/provision.ts';
 import { withdrawTopicsOfOrgs } from '../ceo/topics-handoff.ts';
@@ -203,7 +205,7 @@ export async function listMembers(ctx: Ctx, orgId: string): Promise<OrgMemberDto
     `SELECT om.user_id, om.role, om.joined_at, u.display_name, u.email, u.two_factor_enabled,
             u.avatar_kind, u.avatar_seed, u.avatar_style, u.avatar_image_id
        FROM org_members om JOIN users u ON u.id = om.user_id
-      WHERE om.org_id=$1 AND om.status='active'
+      WHERE om.org_id=$1 AND om.status='active' AND u.kind <> 'operator'
       ORDER BY (om.role='owner') DESC, (om.role='admin') DESC, lower(u.display_name)`,
     [orgId],
   );
@@ -274,6 +276,7 @@ export async function changeMemberRole(
 ): Promise<void> {
   if (!canChangeOrgRole({ orgRole: a.role })) throw forbidden('only the Owner can promote and demote Admins');
   await withAppendTx(ctx.pool, async (tx) => {
+    await assertNotOperatorId(tx, userId);
     const m = await activeMember(tx, a.orgId, userId);
     if (m.role === 'owner')
       throw conflict('owner_role_via_transfer', 'the Owner role moves by transferring ownership');
@@ -553,6 +556,7 @@ export async function transferOwnership(
     throw badRequest('wrong_password', 'the password is incorrect');
   if (toUserId === a.session.user.id) throw badRequest('same_user', 'choose another member');
   await withAppendTx(ctx.pool, async (tx) => {
+    await assertNotOperatorId(tx, toUserId);
     const target = await activeMember(tx, a.orgId, toUserId);
     const owner = await one(
       tx,
@@ -698,6 +702,7 @@ export async function resetMemberPassword(
     );
     await tx.query('DELETE FROM login_challenges WHERE user_id=$1', [userId]);
     await tx.query('DELETE FROM auth_sessions WHERE user_id=$1', [userId]);
+    await revokeUserPasskeys(tx, userId);
     return target;
   });
   ctx.services.browser.closeUser(userId);

@@ -17,6 +17,7 @@ import { suggestNames } from '../commands/agents.ts';
 import { isNearDuplicate } from '../commands/ledger-checks.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
+import { growthRecommendations } from './growth.ts';
 import { computeTrack, type StatsAgent, windowStart } from './track-record.ts';
 
 /** A recommendation before per-user filtering: `ownerOnly` ones (standing orders) need the organization owner. */
@@ -418,6 +419,9 @@ export async function computeRecommendations(
       }
     }
   }
+
+  // ----------------------------------------------------------------------------------- grow: add to a role
+  recs.push(...(await growthRecommendations(ctx, orgId, now, agentRows, track)));
 
   // Applied recommendations stay out while their evidence window still holds the cause.
   const applied = new Set(

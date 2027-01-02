@@ -1,0 +1,14 @@
+diff --git a/src/money/money.ts b/src/money/money.ts
+index 1ec6cf0..48542c3 100644
+--- a/src/money/money.ts
++++ b/src/money/money.ts
+@@ -29,7 +29,8 @@ export function sum(items: readonly Money[], currency: Currency): Money {
+ export function splitEvenly(total: Money, ways: number): Money[] {
+   if (!Number.isInteger(ways) || ways < 1) throw new RangeError('ways must be a whole number of at least 1');
+   const share = Math.floor(total.cents / ways);
+-  return Array.from({ length: ways }, () => money(share, total.currency));
++  const rest = total.cents - share * ways;
++  return Array.from({ length: ways }, (_, i) => money(share + (i < rest ? 1 : 0), total.currency));
+ }
+ 
+ export function formatMoney(m: Money): string {

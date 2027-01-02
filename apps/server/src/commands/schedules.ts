@@ -13,6 +13,7 @@ import {
   HR_DESK_SUBKIND,
   isEmailAction,
   isEmailAddress,
+  isHookToken,
   isMailTrigger,
   isOrgLevelAction,
   isOrgManager,
@@ -20,6 +21,7 @@ import {
   isPollAction,
   isTriggerImplemented,
   isWebhookAction,
+  mappingTokens,
   normaliseAllowEntry,
   type OrgRole,
   type OutputDestination,
@@ -227,7 +229,7 @@ export async function listSystemSchedules(ctx: Ctx, userId: string): Promise<Sys
       when: `Every ${w.hygiene_interval_hours} hour${w.hygiene_interval_hours === 1 ? '' : 's'}`,
       lastRunAt: iso(last),
       nextRunAt: new Date(base.getTime() + w.hygiene_interval_hours * 3_600_000).toISOString(),
-      configureAt: '/workstations',
+      configureAt: '/settings/computers',
     });
   }
   const orgs = await rows(
@@ -356,7 +358,7 @@ async function authorize(
   if (ws) {
     const w = await one(tx, `SELECT user_id FROM workstations WHERE id=$1 AND status='active'`, [ws]);
     if (!w || w.user_id !== user.id)
-      throw forbidden('the workstation is not yours: an action on a workstation runs as its user');
+      throw forbidden('the computer is not yours: an action on a computer runs as its user');
   }
   if (n.trigger.kind === 'event') {
     if (n.trigger.projectId) await loadVisibleProject(tx, user.id, n.trigger.projectId);
@@ -441,6 +443,12 @@ async function validate(
     throw forbidden('only the Owner can let cards from an incoming webhook start queued');
   if (n.action.kind === 'create_card' && usesHookTokens(n.action.template.mapping) && t.kind !== 'webhook_in')
     throw badRequest('invalid_mapping', 'the {hook.*} fields only exist for an incoming webhook trigger');
+  if (
+    n.action.kind === 'ba_task' &&
+    mappingTokens(n.action.prompt).some(isHookToken) &&
+    t.kind !== 'webhook_in'
+  )
+    throw badRequest('invalid_prompt', 'the {hook.*} fields only exist for an incoming webhook trigger');
   if (t.kind === 'cron' || t.kind === 'issue_labelled') assertCronAndZone(t.cron, t.timezone);
   if (t.kind === 'issue_labelled') {
     if (t.provider === 'github' && !GITHUB_REPO.test(t.query.trim()))
@@ -499,7 +507,7 @@ async function validate(
         );
       const { devopsAgentOn } = await import('./devops.ts');
       if (!(await devopsAgentOn(tx, a.workstationId, orgId)))
-        throw conflict('no_devops_agent', 'this workstation has no DevOps engineer');
+        throw conflict('no_devops_agent', 'this computer has no DevOps engineer');
       break;
     }
     case 'ba_task':
@@ -618,7 +626,7 @@ async function validateDeliverOutput(
       if (!ws)
         throw badRequest(
           'invalid_workstation',
-          "choose one of the automation owner's workstations for this destination",
+          "choose one of the automation owner's computers for this destination",
         );
       const kind = INTEGRATION_KIND_OF[d.kind];
       const st = await one(

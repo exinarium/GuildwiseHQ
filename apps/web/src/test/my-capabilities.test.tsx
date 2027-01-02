@@ -280,7 +280,7 @@ describe('My capabilities', () => {
     });
     wrap(<MyCapabilitiesTab />);
     const card = await screen.findByTestId('my-pack-mine');
-    expect(within(card).getByTestId('pack-state')).toHaveTextContent('private to my workstation');
+    expect(within(card).getByTestId('pack-state')).toHaveTextContent('private to my computer');
     expect(card).toHaveTextContent('Stored on Desk');
     await user.click(screen.getByTestId('new-pack'));
     await user.type(screen.getByLabelText('Name'), 'fresh');
@@ -363,7 +363,7 @@ describe('My capabilities', () => {
     expect(await screen.findByTestId('pack-editor')).toBeInTheDocument();
     expect(screen.getByTestId('editor-cap-persona-critic')).toBeInTheDocument();
     // the private pack offers the grant of agents of its workstation
-    expect(screen.getByTestId('grant-agents')).toHaveTextContent('No agent runs on this workstation');
+    expect(screen.getByTestId('grant-agents')).toHaveTextContent('No agent runs on this computer');
   });
 
   it('shows a refusal of the workstation, and offline editing as a message instead of a spinner', async () => {
@@ -412,7 +412,7 @@ describe('member opt-in', () => {
     const card = await screen.findByTestId('assignment-acme');
     expect(card).toHaveTextContent('Allow the pack "acme" on Desk?');
     expect(card).toHaveTextContent('Nothing is downloaded until you accept');
-    expect(card).toHaveTextContent('deploy key or token was sealed for this workstation');
+    expect(card).toHaveTextContent('deploy key or token was sealed for this computer');
     await user.click(within(card).getByRole('button', { name: 'Decline' }));
     await waitFor(() =>
       expect(calls.find((c) => c.method === 'POST')?.url).toBe(`/api/pack-assignments/${PACK}/decide`),

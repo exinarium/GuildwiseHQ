@@ -54,7 +54,7 @@ describe('CI checks: variables and step folders', () => {
       });
     expect(v({ env: { PATH: '/x' } })).toMatchObject({
       ok: false,
-      error: expect.stringContaining('managed by the runner'),
+      error: expect.stringContaining('managed by the Guildwise app'),
     });
     expect(v({ secrets: ['NPM_TOKEN'], env: { NPM_TOKEN: 'x' } })).toMatchObject({ ok: false });
     expect(
@@ -107,11 +107,11 @@ describe('CI checks: variables and step folders', () => {
     ]) {
       expect(v({ env: { [name]: './x.so' } })).toMatchObject({
         ok: false,
-        error: expect.stringContaining(`job "j": the variable ${name} is managed by the runner`),
+        error: expect.stringContaining(`job "j": the variable ${name} is managed by the Guildwise app`),
       });
       expect(v({ steps: [{ name: 's', env: { [name]: './x.so' }, run: 'x' }] })).toMatchObject({
         ok: false,
-        error: expect.stringContaining(`step 1 ("s"): the variable ${name} is managed by the runner`),
+        error: expect.stringContaining(`step 1 ("s"): the variable ${name} is managed by the Guildwise app`),
       });
     }
     // ordinary names, and names that only start like a reserved one, stay allowed

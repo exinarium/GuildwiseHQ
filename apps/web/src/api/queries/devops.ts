@@ -10,6 +10,7 @@ import {
   type RunHygieneResponse,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
 import { encryptForRunner } from '../../lib/runner-seal.ts';
 import { get, patch, post, put, qs } from '../client.ts';
 
@@ -64,6 +65,19 @@ export function useDevOpsRequest(id: string | null) {
     enabled: !!id,
     queryFn: () => get<DevOpsRequestDetail>(`/devops/requests/${id}`, DevOpsRequestDetailSchema),
     refetchInterval: 5000,
+  });
+}
+
+const RequestWorkstationSchema = z.object({ request: z.object({ workstationId: z.string() }) });
+
+/** The workstation a DevOps request runs on, read once: a `?devopsRequest=<id>` link opens that workstation's row. */
+export function useDevOpsRequestWorkstation(id: string | null) {
+  return useQuery({
+    queryKey: ['devops', 'request-workstation', id],
+    enabled: !!id,
+    queryFn: () => get(`/devops/requests/${id}`, RequestWorkstationSchema),
+    select: (d) => d.request.workstationId,
+    staleTime: Number.POSITIVE_INFINITY,
   });
 }
 

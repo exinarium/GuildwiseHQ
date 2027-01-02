@@ -16,11 +16,30 @@ import { homeTemp } from './bin-home.ts';
 import { sealOrg, sealWs } from './seal-helpers.ts';
 
 /**
- * Opt-in: runs the REAL opencode binary (AOM_OPENCODE_REAL_BIN=/path/to/opencode, 1.19.4) through the adapter, inside the runner's
+ * Opt-in: runs the REAL opencode binary (AOM_OPENCODE_REAL_BIN=/path/to/opencode) through the adapter, inside the runner's
  * real bubblewrap sandbox, against fake provider APIs on localhost. No tokens, no login. Checks the permission rules, the
- * instructions and skills, the routes that carry the keys, the model list, and what the sandbox hides.
+ * instructions and skills, the routes that carry the keys, the model list, and what the sandbox hides. The models a test
+ * uses come from the list the installed opencode reports, never from a fixed name.
  */
 const ORG = '11111111-1111-4111-8111-111111111111';
+/** A plain chat model of each provider: no tts, embedding, image, deep-research, dated, fast or flex variant. */
+const CHAT_MODEL = {
+  openai: /^openai\/gpt-\d+(\.\d+)?$/,
+  anthropic: /^anthropic\/claude-(sonnet|opus|haiku)-\d+(-\d+)?$/,
+  google: /^google\/gemini-\d+(\.\d+)?-(pro|flash)$/,
+} as const;
+/** The first plain chat model of `provider` that the installed opencode lists for the provider held for ORG. */
+async function listedModel(adapter: OpencodeAdapter, provider: keyof typeof CHAT_MODEL): Promise<string> {
+  const ids = await adapter.listModels(adapter.providers(ORG));
+  const pick = ids.filter((m) => CHAT_MODEL[provider].test(m)).sort()[0];
+  if (pick === undefined)
+    throw new Error(
+      `${provider}: the installed opencode lists no plain chat model matching ${CHAT_MODEL[provider]} (it lists: ${ids.join(', ') || 'nothing'})`,
+    );
+  return pick;
+}
+/** An organization's endpoint on loopback or plain http is refused unless its host:port is listed, as the owner does. */
+const hostPort = (u: string) => new URL(u).host;
 const BIN = process.env.AOM_OPENCODE_REAL_BIN;
 let root = '';
 const servers: Server[] = [];
@@ -124,21 +143,25 @@ async function setup(
   mkdirSync(wt, { recursive: true });
   const keys = new RunnerKeys(join(paths.secrets, 'runner-key.pem'));
   const store = new ProviderStore({ file: join(paths.secrets, 'providers.json'), keys });
+  const orgEndpoints = providers.filter((p) => p.org && p.baseUrl).map((p) => hostPort(p.baseUrl as string));
+  if (orgEndpoints.length) expect(store.setEndpoints(orgEndpoints)).toEqual({ stored: true });
   for (const p of providers)
-    store.set({
-      provider: p.id,
-      keyId: keys.publicKey.keyId,
-      ...(p.org ? { source: 'org' as const, orgId: ORG, generation: 1 } : {}),
-      ...(p.key
-        ? {
-            ciphertext: p.org
-              ? await sealOrg(keys, ORG, p.id, p.key, 1, p.baseUrl)
-              : await sealWs(keys, p.id, p.key, p.baseUrl),
-          }
-        : {}),
-      ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
-      models: p.models ?? [],
-    });
+    expect(
+      store.set({
+        provider: p.id,
+        keyId: keys.publicKey.keyId,
+        ...(p.org ? { source: 'org' as const, orgId: ORG, generation: 1 } : {}),
+        ...(p.key
+          ? {
+              ciphertext: p.org
+                ? await sealOrg(keys, ORG, p.id, p.key, 1, p.baseUrl)
+                : await sealWs(keys, p.id, p.key, p.baseUrl),
+            }
+          : {}),
+        ...(p.baseUrl ? { baseUrl: p.baseUrl } : {}),
+        models: p.models ?? [],
+      }),
+    ).toMatchObject({ stored: true });
   const aomBin = paths.bin;
   mkdirSync(aomBin, { recursive: true });
   writeFileSync(join(aomBin, 'aom'), `#!/bin/sh\necho "AOM-RAN $*"\n`);
@@ -159,9 +182,10 @@ async function setup(
     adapter: OpencodeAdapter,
     model: string,
     perms: object,
-    opts: { roleKey?: string; chat?: boolean; skills?: boolean } = {},
+    opts: { roleKey?: string; chat?: boolean; skills?: boolean; readDirs?: string[]; orgId?: string } = {},
   ) => {
-    await adapter.writeInstructions(sb, '# Instructions\nINSTRUCTIONS-MARKER\n');
+    // every product start names the organization of the shift: the org keys of ORG are only for sessions of ORG
+    const orgId = 'orgId' in opts ? opts.orgId : ORG;
     const agent = {
       agentId: A,
       name: 'Oc',
@@ -188,16 +212,19 @@ async function setup(
           agent,
           env,
           readOnly: true,
+          ...(orgId ? { orgId } : {}),
         } as never)
       : await adapter.start({
           shiftId: 's1',
           prompt: 'do the work',
-          instructionsMarkdown: '',
+          // the instructions travel in the start input (writeInstructions writes nothing for this runtime)
+          instructionsMarkdown: '# Instructions\nINSTRUCTIONS-MARKER\n',
           cwd: wt,
           sandbox: sb,
           agent,
           env,
           addDirs: [],
+          ...(opts.readDirs ? { readDirs: opts.readDirs } : {}),
           maxShiftMinutes: 3,
           ...(opts.skills
             ? {
@@ -212,6 +239,7 @@ async function setup(
                 ],
               }
             : {}),
+          ...(orgId ? { orgId } : {}),
         } as never);
     const ev: RuntimeEvent[] = [];
     for await (const e of s.events()) ev.push(e);
@@ -256,16 +284,26 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
       },
       { text: 'all done' },
     ]);
-    w.store.set({
-      provider: 'openai-compatible',
-      keyId: w.keys.publicKey.keyId,
-      source: 'org',
-      orgId: ORG,
-      generation: 1,
-      ciphertext: await sealOrg(w.keys, ORG, 'openai-compatible', 'sk-real-compat-key', 1, `${api2.url}/v1`),
-      baseUrl: `${api2.url}/v1`,
-      models: ['m1'],
-    });
+    expect(w.store.setEndpoints([hostPort(`${api2.url}/v1`)])).toEqual({ stored: true });
+    expect(
+      w.store.set({
+        provider: 'openai-compatible',
+        keyId: w.keys.publicKey.keyId,
+        source: 'org',
+        orgId: ORG,
+        generation: 1,
+        ciphertext: await sealOrg(
+          w.keys,
+          ORG,
+          'openai-compatible',
+          'sk-real-compat-key',
+          1,
+          `${api2.url}/v1`,
+        ),
+        baseUrl: `${api2.url}/v1`,
+        models: ['m1'],
+      }),
+    ).toMatchObject({ stored: true });
     const { ev, usage } = await w.run(w.make({}), 'openai-compatible/m1', BUILDER);
     expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
     expect(ev.some((e) => e.kind === 'session')).toBe(true);
@@ -344,6 +382,45 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
     w.ipc.close();
   }, 240_000);
 
+  it('GWP-651: an architect reads a read folder; outside paths, writes there, secret and sign-in files are refused', async () => {
+    resetHarnessProbe();
+    const ref = join(root, 'ref-651');
+    const outside = join(root, 'outside-651');
+    mkdirSync(ref, { recursive: true });
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(ref, 'README.md'), 'REF-README-MARKER\n');
+    writeFileSync(join(ref, '.env'), 'REF-ENV-SECRET-MARKER\n');
+    writeFileSync(join(ref, '.git-credentials'), 'https://u:REF-SIGNIN-MARKER@example.com\n');
+    writeFileSync(join(outside, 'notes.md'), 'OUTSIDE-MARKER\n');
+    const api = await fakeApi([
+      { call: { name: 'read', args: { filePath: join(ref, 'README.md') } } },
+      { call: { name: 'read', args: { filePath: join(outside, 'notes.md') } } },
+      { call: { name: 'read', args: { filePath: join(ref, '.env') } } },
+      { call: { name: 'read', args: { filePath: join(ref, '.git-credentials') } } },
+      { call: { name: 'write', args: { filePath: join(ref, 'new.txt'), content: 'x' } } },
+      { call: { name: 'bash', args: { command: `echo y > ${join(ref, 'new2.txt')}`, description: 'x' } } },
+      { text: 'done' },
+    ]);
+    const w = await setup('ref651', [
+      { id: 'openai-compatible', key: 'k-r', baseUrl: `${api.url}/v1`, models: ['m1'] },
+    ]);
+    const { ev } = await w.run(
+      w.make({}),
+      'openai-compatible/m1',
+      { ...BUILDER, writableGlobs: ['docs/**'] },
+      { roleKey: 'architect', readDirs: [ref] },
+    );
+    expect(ev.at(-1)).toMatchObject({ kind: 'exit', code: 0 });
+    const b = bodies(api.seen);
+    expect(b).toContain('REF-README-MARKER');
+    expect(b).not.toContain('OUTSIDE-MARKER');
+    expect(b).not.toContain('REF-ENV-SECRET-MARKER');
+    expect(b).not.toContain('REF-SIGNIN-MARKER');
+    expect(existsSync(join(ref, 'new.txt'))).toBe(false);
+    expect(existsSync(join(ref, 'new2.txt'))).toBe(false);
+    w.ipc.close();
+  }, 240_000);
+
   it('sends each provider’s calls to its own API shape with the key in the right header', async () => {
     resetHarnessProbe();
     for (const [id, expectUrl, header] of [
@@ -354,12 +431,7 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
       const api = await fakeApi([{ text: 'hi' }]);
       const w = await setup(`p-${id}`, [{ id, key: `real-${id}-key`, org: true }]);
       const adapter = w.make({ routeUpstream: () => api.url });
-      const model =
-        id === 'openai'
-          ? 'openai/gpt-5'
-          : id === 'anthropic'
-            ? 'anthropic/claude-sonnet-4-5'
-            : 'google/gemini-2.5-pro';
+      const model = await listedModel(adapter, id);
       const agent = {
         agentId: 'a',
         name: 'Oc',
@@ -379,6 +451,7 @@ describe.skipIf(!BIN || !bwrapOk)('the opencode adapter against the real opencod
         agent,
         env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, HOME: w.sb.home },
         readOnly: true,
+        orgId: ORG,
       } as never);
       const done = (async () => {
         for await (const _ of s.events());

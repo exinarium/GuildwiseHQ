@@ -91,6 +91,7 @@ describe('passkey approvals, verified by the runner (R22)', () => {
       'recipe.write',
       'test.recipe_egress',
       'ci.secret_release',
+      'tool.approve',
     ]);
     expect(passkeyMayApprove('ci.secret_release')).toBe(true);
     for (const k of [

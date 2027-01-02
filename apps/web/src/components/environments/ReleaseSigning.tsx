@@ -7,6 +7,13 @@ import {
   useUploadSignature,
 } from '../../api/queries/release-signing.ts';
 import { Button, ErrorBox, Spinner } from '../ui.tsx';
+import {
+  type RunnerCliSource,
+  RunnerCommand,
+  runnerCommandHelp,
+  runnerCommandString,
+  useSoleWorkstationCli,
+} from '../workstations/RunnerCommand.tsx';
 
 /** A target that takes only a signed runner and has no signature for this release yet (the Release button waits for it). */
 export const waitsForSignature = (t: ReleaseSigningTarget) => !!t.signing?.required && t.state !== 'signed';
@@ -14,26 +21,26 @@ export const waitsForSignature = (t: ReleaseSigningTarget) => !!t.signing?.requi
 const short = (sha: string | null) => (sha ? `${sha.slice(0, 12)}…` : '');
 
 /** The one-line state of a target's runner, in the words of R30. */
-export function runnerLine(t: ReleaseSigningTarget): string {
+export function runnerLine(t: ReleaseSigningTarget, w: RunnerCliSource = null): string {
   switch (t.state) {
     case 'not_required':
-      return 'Runner: not required';
+      return 'Guildwise app: not required';
     case 'signed':
-      return `Runner: signed by ${t.signature?.keyId ?? t.signing?.keyId}`;
+      return `Guildwise app: signed by ${t.signature?.keyId ?? t.signing?.keyId}`;
     case 'no_release':
-      return 'Runner: waiting for signature. Only a shipped release can be signed: ship a release of this commit first.';
+      return 'Guildwise app: waiting for signature. Only a shipped release can be signed: ship a release of this commit first.';
     case 'not_prepared':
-      return 'Runner: waiting for signature. Package the runner for this place first.';
+      return 'Guildwise app: waiting for signature. Package the Guildwise app for this place first.';
     case 'preparing':
-      return 'Runner: waiting for signature. Packaging the runner on the workstation…';
+      return 'Guildwise app: waiting for signature. Packaging the Guildwise app on the computer…';
     case 'prepare_failed':
-      return `Runner: waiting for signature. Packaging failed${t.error ? `: ${t.error}` : ''}.`;
+      return `Guildwise app: waiting for signature. Packaging failed${t.error ? `: ${t.error}` : ''}.`;
     case 'signing':
-      return 'Runner: waiting for signature. Approve it on the workstation that holds the key: guildwise-runner approve.';
+      return `Guildwise app: waiting for signature. Approve it on the computer that holds the key: ${runnerCommandString(w, 'approve')}.${runnerCommandHelp(w)}`;
     case 'sign_failed':
-      return `Runner: waiting for signature. Not signed on the workstation${t.error ? `: ${t.error}` : ''}.`;
+      return `Guildwise app: waiting for signature. Not signed on the computer${t.error ? `: ${t.error}` : ''}.`;
     default:
-      return `Runner: waiting for signature by key ${t.signing?.keyId}.`;
+      return `Guildwise app: waiting for signature by key ${t.signing?.keyId}.`;
   }
 }
 
@@ -57,8 +64,12 @@ export function ReleaseSigning({
   const targets = status.targets.filter((t) => !only || only.includes(t.targetName));
   if (targets.length === 0 || targets.every((t) => !t.signing?.required)) return null;
   return (
-    <section aria-label="Runner signature" className="flex flex-col gap-3" data-testid="release-signing">
-      <h3 className="font-semibold text-fg">Runner signature</h3>
+    <section
+      aria-label="Guildwise app signature"
+      className="flex flex-col gap-3"
+      data-testid="release-signing"
+    >
+      <h3 className="font-semibold text-fg">Guildwise app signature</h3>
       {targets.map((t) => (
         <TargetSigning
           key={t.targetId}
@@ -91,6 +102,7 @@ function TargetSigning({
   const upload = useUploadSignature(projectId);
   const fileId = useId();
   const tid = `release-signing-${t.targetName}`;
+  const w = useSoleWorkstationCli();
   const canPrepare = !!commit && ['not_prepared', 'prepare_failed'].includes(t.state);
   const canSign = !!releaseId && ['waiting_signature', 'sign_failed'].includes(t.state);
   const tone =
@@ -106,7 +118,7 @@ function TargetSigning({
         {version ? <span className="text-muted"> · {version}</span> : null}
       </p>
       <p className={`text-sm ${tone}`} data-testid={`${tid}-state`}>
-        {(t.state === 'preparing' || t.state === 'signing') && <Spinner inline label="" />} {runnerLine(t)}
+        {(t.state === 'preparing' || t.state === 'signing') && <Spinner inline label="" />} {runnerLine(t, w)}
       </p>
       {canPrepare && (
         <div>
@@ -117,15 +129,15 @@ function TargetSigning({
             onClick={() => commit && prepare.mutate({ targetId: t.targetId, commit })}
             data-testid={`${tid}-prepare`}
           >
-            Package the runner for {t.targetName}
+            Package the Guildwise app for {t.targetName}
           </Button>
         </div>
       )}
       {t.state === 'signed' && commit && (
         <div className="flex flex-col gap-1">
           <p className="text-xs text-muted">
-            This signed runner is kept for a rollback of {t.targetName}. Package it again only if the
-            workstation that deploys {t.targetName} lost its files: it then needs a new signature before it
+            This signed Guildwise app is kept for a rollback of {t.targetName}. Package it again only if the
+            computer that deploys {t.targetName} lost its files: it then needs a new signature before it
             deploys.
           </p>
           <div>
@@ -135,7 +147,7 @@ function TargetSigning({
               loading={prepare.isPending}
               onClick={() =>
                 window.confirm(
-                  `Package the runner of ${version ?? 'this release'} for ${t.targetName} again? Its signature no longer counts, and it waits for a new one.`,
+                  `Package the Guildwise app of ${version ?? 'this release'} for ${t.targetName} again? Its signature no longer counts, and it waits for a new one.`,
                 ) && prepare.mutate({ targetId: t.targetId, commit, repackage: true })
               }
               data-testid={`${tid}-repackage`}
@@ -158,10 +170,10 @@ function TargetSigning({
               onClick={() => sign.mutate({ releaseId, targetId: t.targetId })}
               data-testid={`${tid}-sign`}
             >
-              Sign on the workstation
+              Sign on the computer
             </Button>
             <span className="ml-2 text-xs text-muted">
-              then approve it there with guildwise-runner approve
+              then approve it there with <RunnerCommand w={w} sub="approve" />
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">

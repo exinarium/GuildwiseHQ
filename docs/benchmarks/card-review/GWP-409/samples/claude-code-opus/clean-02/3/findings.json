@@ -1,0 +1,107 @@
+[
+  {
+    "path": "src/catalog/search.ts",
+    "line": 19,
+    "severity": "low",
+    "title": "searchProducts (src/catalog/search.ts:19) now matches name-contains OR SKU-starts-with on the trimmed, lowercased query;",
+    "body": "searchProducts (src/catalog/search.ts:19) now matches name-contains OR SKU-starts-with on the trimmed, lowercased query; empty-query and active filtering unchanged. New test 'searches SKUs by prefix' checks case-insensitivity, trimming, sort order and rejects non-prefix SKU matches ('-01'), so it would fail on a substring or case-sensitive implementation. No callers outside tests; no existing tests edited. Builder evidence: 39/39 tests pass."
+  },
+  {
+    "path": "src/catalog/search.ts",
+    "line": null,
+    "severity": "low",
+    "title": "One line of logic in `src/catalog/search.ts` (`searchProducts` filter) plus its doc comment.",
+    "body": "- One line of logic in `src/catalog/search.ts` (`searchProducts` filter) plus its doc comment."
+  },
+  {
+    "path": "src/api/handlers.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`searchProducts` has no callers in `src/` (grep: only `test/catalog.test.ts`); `src/api/handlers.ts` uses `Catalog.findB",
+    "body": "- `searchProducts` has no callers in `src/` (grep: only `test/catalog.test.ts`); `src/api/handlers.ts` uses `Catalog.findBySku`, which is untouched."
+  },
+  {
+    "path": "test/catalog.test.ts",
+    "line": null,
+    "severity": "low",
+    "title": "`searchProducts` has no callers in `src/` (grep: only `test/catalog.test.ts`); `src/api/handlers.ts` uses `Catalog.findB",
+    "body": "- `searchProducts` has no callers in `src/` (grep: only `test/catalog.test.ts`); `src/api/handlers.ts` uses `Catalog.findBySku`, which is untouched."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No persisted data, no API shape change, no config.",
+    "body": "- No persisted data, no API shape change, no config. Result type and sort order unchanged."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Search returns more results than before (name match OR SKU prefix).",
+    "body": "- Search returns more results than before (name match OR SKU prefix). Intended by the card; likelihood certain, impact none/positive."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "A product with a missing/undefined `sku` would throw on `.toLowerCase()`.",
+    "body": "- A product with a missing/undefined `sku` would throw on `.toLowerCase()`. `Product.sku` is a required `string` in the type, so only malformed untyped data could hit this; likelihood very low, impact a search error. Name has the same exposure already."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Query with inner whitespace or a SKU with different separators (e.g.",
+    "body": "- Query with inner whitespace or a SKU with different separators (e.g. \"TEA 01\" vs \"TEA-01\") does not match. Not asked by the card; low impact."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Diff `2eca5d2..0d16bde`: two files, 17+/2-.",
+    "body": "- Diff `2eca5d2..0d16bde`: two files, 17+/2-."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Query is trimmed and lowercased once; SKU compared with `startsWith` (prefix, not substring) case-insensitively; name st",
+    "body": "- Query is trimmed and lowercased once; SKU compared with `startsWith` (prefix, not substring) case-insensitively; name still `includes`."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Active filter precedes the query filter, so the empty-query behaviour and `includeInactive` are unchanged.",
+    "body": "- Active filter precedes the query filter, so the empty-query behaviour and `includeInactive` are unchanged."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "New test assertions computed by hand against the fixture: 'tea-01' -> [Green tea]; ' TEA-' -> TEA-02, TEA-01 (sorted by ",
+    "body": "- New test assertions computed by hand against the fixture: 'tea-01' -> [Green tea]; ' TEA-' -> TEA-02, TEA-01 (sorted by name Black tea, Green tea); '-01' -> [] (would fail if `includes` were used on SKU). Tests would fail if the change were reverted."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "No existing tests were edited; addition is within card scope.",
+    "body": "- No existing tests were edited; addition is within card scope."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "Test run itself: relied on the builder's evidence (`node --test test/*.test.ts`, 39/39 pass).",
+    "body": "- Test run itself: relied on the builder's evidence (`node --test test/*.test.ts`, 39/39 pass)."
+  },
+  {
+    "path": "",
+    "line": null,
+    "severity": "low",
+    "title": "None needed beyond the unit test.",
+    "body": "- None needed beyond the unit test. Manual QA: type a shelf-label SKU prefix in lower and upper case."
+  }
+]

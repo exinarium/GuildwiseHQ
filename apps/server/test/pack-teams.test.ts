@@ -451,6 +451,57 @@ describe('the whole pack at once', () => {
   });
 });
 
+describe('a computer whose write limit is not working', () => {
+  const REASON =
+    'path-limited edit cannot be enforced on this workstation: the Seatbelt profile was rejected';
+  const setRuntimes = (writeLimit: string | null) =>
+    q(`UPDATE workstations SET runtimes=$2::jsonb WHERE id=$1`, [
+      w.workstationId,
+      JSON.stringify([
+        {
+          id: 'claude-code',
+          version: '1',
+          available: true,
+          capabilities: ['shell', 'edit', 'web'],
+          ...(writeLimit ? { writeLimit, writeLimitReason: REASON } : {}),
+        },
+      ]),
+    ]);
+  const seatBody = (seat: string, key: string) =>
+    hireBody([{ key, seat }], { runtime: 'claude-code', model: 'sonnet' });
+
+  it.each([
+    ['agents', 'architect'],
+    ['team', 'architect'],
+  ])('refuses a pack hire (%s) of an architect with write_limit_not_working', async (path, seat) => {
+    await setRuntimes('not_working');
+    try {
+      const before = (await agents()).length;
+      const res = await owner(
+        'POST',
+        `/api/packs/${packId}/${path}/hire`,
+        seatBody(seat, 'crew-agent-analyst'),
+        409,
+      );
+      expect(res.error.code).toBe('write_limit_not_working');
+      expect(res.error.message).toContain(REASON);
+      expect((await agents()).length).toBe(before);
+    } finally {
+      await setRuntimes(null);
+    }
+  });
+
+  it('a builder seat on the same computer is placed, and an older runner report (no field) never blocks', async () => {
+    await setRuntimes('not_working');
+    try {
+      await owner('POST', `/api/packs/${packId}/agents/hire`, seatBody('builder', 'crew-agent-dev'), 201);
+    } finally {
+      await setRuntimes(null);
+    }
+    await owner('POST', `/api/packs/${packId}/agents/hire`, seatBody('architect', 'crew-agent-analyst'), 201);
+  });
+});
+
 describe('review fixes: runner version, scope, permissions, names, roles', () => {
   it('refuses a seat hire onto a workstation whose runner is older than 0.1.62', async () => {
     await q(`UPDATE workstations SET runner_version='0.1.61' WHERE id=$1`, [w.workstationId]);

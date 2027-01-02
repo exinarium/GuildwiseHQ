@@ -288,3 +288,65 @@ describe('GWP-95: the effective shift limit, its source and the running count', 
     await hangUp(r);
   });
 });
+
+// GWP-557: a shift the server ended still holds a slot while the runner cleans it up; offering one then is refused busy.
+describe('GWP-557: the dispatcher does not offer a shift to a full workstation', () => {
+  const starts = (r: FakeRunner) => r.received.filter((f) => f.type === 'shift.start');
+  const beat = (r: FakeRunner, active: string[]) =>
+    r.send('heartbeat', {
+      activeShifts: active,
+      load: { runningShifts: active.length, maxShifts: 1, limitSource: 'workstation_setting' },
+    });
+  const conn = () => w.t.app.ctx.services.runners.get(w.workstationId)!;
+
+  it('counts an ended shift the heartbeat still lists, and offers the next one once it is gone', async () => {
+    await q(
+      'TRUNCATE cards, card_dependencies, card_handoffs, card_transitions, shifts, threads, thread_messages, agents CASCADE',
+    );
+    await q('UPDATE projects SET next_card_number = 1');
+    for (const n of ['Ida', 'Jon']) await w.hire(n, 'builder', 'junior');
+    for (let i = 0; i < 2; i++) await w.card();
+    await put(1);
+    const { r } = await connect({ capabilities: ['shift-limit:1', 'shift-limit:2'] });
+    beat(r, []);
+    await until(async () => conn().enforcedMaxShifts === 1, 3000, 'reported');
+    await w.t.app.ctx.services.dispatcher.run();
+    await until(async () => starts(r).length >= 1, 3000, 'first shift');
+    const first = starts(r)[0]!.shiftId as string;
+
+    // the server has ended the first shift, but the runner still lists it (end-of-shift cleanup)
+    await q(`UPDATE shifts SET status='ended', outcome='completed', ended_at=now() WHERE id=$1`, [first]);
+    beat(r, [first]);
+    await until(async () => conn().reportedShifts?.includes(first) === true, 3000, 'listed');
+    w.t.app.ctx.services.dispatcher.cooldown.clear();
+    await w.t.app.ctx.services.dispatcher.run();
+    await new Promise((res) => setTimeout(res, 200));
+    expect(starts(r)).toHaveLength(1);
+
+    // the next heartbeat no longer lists it: the slot is free and the queued card is offered
+    beat(r, []);
+    await until(async () => conn().reportedShifts?.length === 0, 3000, 'cleaned up');
+    await w.t.app.ctx.services.dispatcher.run();
+    await until(async () => starts(r).length >= 2, 3000, 'second shift');
+    await hangUp(r);
+  });
+
+  it('a busy refusal holds the workstation until the hold runs out', async () => {
+    await q(
+      'TRUNCATE cards, card_dependencies, card_handoffs, card_transitions, shifts, threads, thread_messages, agents CASCADE',
+    );
+    await q('UPDATE projects SET next_card_number = 1');
+    for (const n of ['Kim', 'Lou']) await w.hire(n, 'builder', 'junior');
+    for (let i = 0; i < 2; i++) await w.card();
+    await put(5);
+    const { r } = await connect({ capabilities: ['shift-limit:1', 'shift-limit:2'] });
+    conn().busyUntil = w.t.clock.now().getTime() + 30_000;
+    await w.t.app.ctx.services.dispatcher.run();
+    await new Promise((res) => setTimeout(res, 200));
+    expect(starts(r)).toHaveLength(0);
+    conn().busyUntil = w.t.clock.now().getTime() - 1; // the hold ran out
+    await w.t.app.ctx.services.dispatcher.run();
+    await until(async () => starts(r).length >= 1, 3000, 'offered after the hold');
+    await hangUp(r);
+  });
+});

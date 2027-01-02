@@ -46,12 +46,12 @@ export function rebaseErrorText(stage: string, baseBranch: string, f: RebaseFail
   ];
   if (f.fileLessConflict)
     lines.push(
-      'The runner reported a conflict but git listed no conflicting files, so this is not a code conflict.',
+      'The Guildwise app reported a conflict but git listed no conflicting files, so this is not a code conflict.',
     );
   const said = e?.stderr?.trim() || usefulDetail(f.detail);
   lines.push(said ? `Git said: ${said}` : 'Git gave no message.');
   lines.push(
-    "This is a problem on the workstation, not in the card's code: the card was not sent back to Rework.",
+    "This is a problem on the computer, not in the card's code: the card was not sent back to Rework.",
   );
   return lines.join('\n');
 }
@@ -92,7 +92,8 @@ export function rebaseConflictEvents(
       streamId: streamId.card(card.id),
       event: {
         type: 'RebaseConflict',
-        payload: { cardId: card.id, stage, baseBranch, conflictedFiles: [...files] },
+        // realConflict marks the cause: a build pass caused only by this conflict is not counted (stop-loss cardUsage).
+        payload: { cardId: card.id, stage, baseBranch, conflictedFiles: [...files], realConflict: true },
       },
       actor: runnerActor(workstationId),
       scope: projectScope(card.org_id, card.project_id),

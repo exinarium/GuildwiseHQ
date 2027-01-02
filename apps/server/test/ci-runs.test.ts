@@ -252,7 +252,7 @@ describe('CI runs', () => {
     await applyCiRunResult(ctx(), d.w.workstationId, cmd.id, cmd.payload, true, { nonsense: true });
     const state = await latestCiResult(ctx().pool, d.w.projectId, coreId, SHA_A);
     expect(state.state).toBe('error');
-    expect((state as { run: any }).run.error).toBe("the workstation's answer could not be read");
+    expect((state as { run: any }).run.error).toBe("the computer's answer could not be read");
   });
 
   it('a new approved hash gives a new run and the old result no longer counts', async () => {

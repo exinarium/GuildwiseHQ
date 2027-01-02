@@ -235,7 +235,7 @@ describe('creating a session', () => {
 });
 
 describe('durable turns', () => {
-  it('waits while the workstation is offline, is sent when it connects, and stores the reply as the persona', async () => {
+  it('waits while the computer is offline, is sent when it connects, and stores the reply as the persona', async () => {
     const s = await newSession();
     const q1 = await owner(
       'POST',

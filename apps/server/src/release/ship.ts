@@ -91,11 +91,11 @@ async function shipWorkstation(
   throw clone
     ? conflict(
         'runner_too_old',
-        'The workstation that has this repository is offline or needs a newer runner. Start or update the runner and approve again.',
+        'The computer that has this repository is offline or needs a newer Guildwise app. Start or update the Guildwise app and approve again.',
       )
     : conflict(
         'no_clone',
-        'No workstation has this repository yet. Wait for the clone to finish, then approve again.',
+        'No computer has this repository yet. Wait for the clone to finish, then approve again.',
       );
 }
 
@@ -265,7 +265,7 @@ async function enqueueReleasePublishFor(ctx: Ctx, tx: Tx, user: { id: string }, 
   if (!ws)
     throw conflict(
       'runner_too_old',
-      'The workstation that has this repository is offline or needs a newer runner. Start or update the runner and retry.',
+      'The computer that has this repository is offline or needs a newer Guildwise app. Start or update the Guildwise app and retry.',
     );
   await ctx.store.append(
     [
@@ -354,7 +354,7 @@ async function queueKeptRefCleanup(ctx: Ctx, tx: Tx, ship: Row): Promise<string[
   if (!targets.length)
     ctx.log.debug(
       { shipId: ship.id },
-      'no workstation supports release.ref_cleanup; a kept release ref may stay behind',
+      'no computer supports release.ref_cleanup; a kept release ref may stay behind',
     );
   for (const t of targets)
     await enqueueRunnerCommand(tx, t.id, 'release.ref_cleanup', {
@@ -466,10 +466,7 @@ export async function applyReleaseShipResult(
       return;
     }
     const step = r?.step ?? 'prepare';
-    const failure = (r?.error ?? error ?? 'the workstation could not prepare the release commit').slice(
-      0,
-      4000,
-    );
+    const failure = (r?.error ?? error ?? 'the computer could not prepare the release commit').slice(0, 4000);
     await appendReleaseFailure(ctx, tx, ship, step, failure, false);
   });
   if (deliver.to)

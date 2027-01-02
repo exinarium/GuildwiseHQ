@@ -119,6 +119,9 @@ export const useRetryRun = () =>
   );
 /** "Dismiss": the failed environment leaves the board, the card and the Workstations page. */
 export const useDismissRun = () => useRunAction((id: string) => post(`/runs/${id}/dismiss`, {}));
+/** "Dismiss" on a group of tries: every ended try of the group leaves the lists at once (never a live one). */
+export const useDismissRuns = () =>
+  useRunAction((ids: string[]) => post<{ ids: string[] }>('/runs/dismiss', { ids }));
 
 export function useRunSettings(projectId: string | undefined) {
   return useQuery({

@@ -92,7 +92,7 @@ export function describeBundle(
       `  script         ${env.script} ${env.args.join(' ')}`.trimEnd(),
       `  secrets (names) ${env.secrets.join(', ') || '-'}`,
       `  env file       ${env.envFile ?? '-'}`,
-      `  docker         ${env.docker ? 'yes (outside the sandbox)' : 'no'}`,
+      `  docker         ${env.docker ? 'yes (outside the private space)' : 'no'}`,
       `  smoke          ${env.smoke ?? '-'}`,
       '  env (always set) AOM_DEPLOY_COMMIT, AOM_DEPLOY_CHECKOUT, AOM_DEPLOY_ENV, AOM_DEPLOY_PROJECT_ID, AOM_DEPLOY_TARGET, AOM_DEPLOY_HOST, AOM_DEPLOY_APP_URL, AOM_DEPLOY_DRY_RUN',
     );
@@ -125,8 +125,7 @@ export function describeBundle(
       changed.length ? 'changes since the last approved deploy:' : 'no change since the last approved deploy',
       ...changed,
     );
-  } else
-    out.push('', 'no earlier approved deploy of this environment on this workstation: every file is new');
+  } else out.push('', 'no earlier approved deploy of this environment on this computer: every file is new');
   out.push('', 'recipe files:');
   for (const f of bundle.files)
     out.push(

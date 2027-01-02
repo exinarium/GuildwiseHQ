@@ -11,6 +11,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { alwaysPathRefusal, pathGrantRefusal, realBase } from '../devops/guard.ts';
+import { underRoot } from '../fs-safe.ts';
 import { clonesUnder } from '../git/harden.ts';
 import { codeFolderRefusal } from './grant-record.ts';
 
@@ -52,11 +53,7 @@ const real = (p: string): string | null => {
   }
 };
 
-/** `child` is `root` or inside it, both already real, separator-aware. */
-export function underRoot(child: string, root: string): boolean {
-  const r = root.endsWith(sep) && root !== sep ? root.slice(0, -1) : root;
-  return child === r || child.startsWith(r === sep ? sep : r + sep);
-}
+export { underRoot };
 
 /** Why a folder may never be a ceiling root (the local page refuses it), or null. */
 export function ceilingRootRefusal(dir: string, nl: NeverListContext): string | null {

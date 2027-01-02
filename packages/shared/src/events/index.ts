@@ -1,11 +1,13 @@
 import { z } from 'zod';
 import { agentEvents } from './agent.ts';
 import { agentUxEvents } from './agent-ux.ts';
+import { apiKeyEvents } from './api-keys.ts';
 import { approvalEvents } from './approval.ts';
 import { appIntegrationEvents } from './apps.ts';
 import { backlogEvents } from './backlog.ts';
 import { blogEvents } from './blog.ts';
 import { boardEvents } from './board.ts';
+import { bootstrapEvents } from './bootstrap.ts';
 import { capabilityEvents } from './capability.ts';
 import { cardEvents } from './card.ts';
 import { catalogueEvents } from './catalogue.ts';
@@ -13,11 +15,13 @@ import { ceoEvents } from './ceo.ts';
 import { ceoTopicEvents } from './ceo-topics.ts';
 import { chatEvents } from './chat.ts';
 import { codeV6Events } from './code-v6.ts';
+import { consultationEvents } from './consultation.ts';
 import { costEvents } from './cost.ts';
 import { deliveryEvents } from './delivery.ts';
 
 export { type CiHoldRepo, CiHoldRepoSchema } from './delivery.ts';
 
+import { designApprovalEvents } from './design-approval.ts';
 import { designGateEvents } from './design-gate.ts';
 import { deskEvents } from './desk.ts';
 import { devopsEvents } from './devops.ts';
@@ -38,6 +42,7 @@ import { journeyEvents } from './journey.ts';
 import { journeyWaitEvents } from './journey-waits.ts';
 import { ledgerEvents } from './ledger.ts';
 import { mailEvents } from './mail.ts';
+import { mergeCheckEvents } from './merge-check.ts';
 import { orgEvents } from './org.ts';
 import { outboundEvents } from './outbound.ts';
 import { ownerPendingEvents } from './owner-pending.ts';
@@ -115,8 +120,10 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...costEvents,
   ...providerKeyEvents,
   ...blogEvents,
+  ...apiKeyEvents,
   ...videoEvents,
   ...runEvents,
+  ...mergeCheckEvents,
   ...qaEvents,
   ...approvalEvents,
   ...releaseEvents,
@@ -125,9 +132,11 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...platformEvents,
   ...codeV6Events,
   ...designGateEvents,
+  ...designApprovalEvents,
   ...sessionEvents,
   ...discoveryEvents,
   ...boardEvents,
+  ...bootstrapEvents,
   ...documentEvents,
   ...capabilityEvents,
   ...packEvents,
@@ -142,6 +151,7 @@ export const DomainEventSchema = z.discriminatedUnion('type', [
   ...journeyWaitEvents,
   ...ownerPendingEvents,
   ...sizeExceptionEvents,
+  ...consultationEvents,
 ]);
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 export type EventType = DomainEvent['type'];
@@ -155,14 +165,17 @@ export * from './apps.ts';
 export * from './backlog.ts';
 export * from './blog.ts';
 export * from './board.ts';
+export * from './bootstrap.ts';
 export * from './capability.ts';
 export * from './card.ts';
 export * from './catalogue.ts';
 export * from './ceo.ts';
 export * from './chat.ts';
 export * from './code-v6.ts';
+export * from './consultation.ts';
 export * from './cost.ts';
 export { defineEvent, IsoDate, Usage, UserRole } from './define.ts';
+export * from './design-approval.ts';
 export * from './design-gate.ts';
 export * from './desk.ts';
 export * from './devops.ts';

@@ -56,7 +56,7 @@ export function YourAppCard({ projectId, canEdit }: { projectId: string; canEdit
             <code>API_PROXY_REWRITE_ORIGIN=true</code>.
           </p>
           <p>
-            Why: names starting with <code>AOM_</code> are kept for the workstation and cannot be set in a
+            Why: names starting with <code>AOM_</code> are kept for the computer and cannot be set in a
             step&apos;s settings, and an env file cannot hold the port of each copy. The website then sends
             the app&apos;s requests to that copy&apos;s server as if they came from the server&apos;s own
             address, which the server accepts only while it runs in development mode (the usual &quot;start
@@ -71,6 +71,7 @@ export function YourAppCard({ projectId, canEdit }: { projectId: string; canEdit
       <Disclosure
         summary="Notes for DevOps (technical details)"
         className="border-t border-line pt-3"
+        id="run-technical"
         data-testid="run-technical"
       >
         <RunSettingsTechnical projectId={projectId} canEdit={canEdit} />

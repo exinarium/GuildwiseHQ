@@ -182,6 +182,7 @@ export function CompletionControl({ card }: { card: CardDto }) {
   const patch = usePatchCard(card.id);
   const project = useProject(card.projectId);
   const projectDefault = project.data?.project.defaultCompletion;
+  const isLocal = !!project.data?.repos?.some((r) => !r.removedAt && r.local);
   return (
     <div>
       <dt className="text-xs font-medium text-subtle">
@@ -205,11 +206,13 @@ export function CompletionControl({ card }: { card: CardDto }) {
               ? `Project default (${COMPLETION_ACTION_LABELS[projectDefault].label})`
               : 'Project default'}
           </option>
-          {CompletionAction.options.map((a) => (
-            <option key={a} value={a}>
-              {COMPLETION_ACTION_LABELS[a].label}
-            </option>
-          ))}
+          {CompletionAction.options
+            .filter((a) => !(isLocal && a === 'pr'))
+            .map((a) => (
+              <option key={a} value={a}>
+                {COMPLETION_ACTION_LABELS[a].label}
+              </option>
+            ))}
         </select>
         <span className="mt-1 block text-xs text-subtle" data-testid="completion-hint">
           Applies to the next finalise.

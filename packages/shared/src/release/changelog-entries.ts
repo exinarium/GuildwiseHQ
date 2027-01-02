@@ -104,6 +104,7 @@ export function scrubChangelogEntry(
 export const ORDINARY_WORD_HANDLES: ReadonlySet<string> = new Set([
   // the built-in name pool (apps/server/src/commands/agents.ts)
   'grace',
+  'hopper',
   'rob',
   'swift',
   'crane',

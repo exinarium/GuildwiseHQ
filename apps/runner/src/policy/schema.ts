@@ -136,6 +136,12 @@ const PolicyObjectSchema = z
             }),
           )
           .optional(),
+        /**
+         * The maintenance permission per organization on this computer. Present = on, since `at`. Written only on this
+         * computer (setup at the keyboard, the approvals page with the approval passkey, the CLI); never by a preset,
+         * never from the server. Absent (every existing policy, every upgrade): off for every organization.
+         */
+        maintenance: z.record(Uuid, z.object({ at: z.iso.datetime() }).strict()).optional(),
       })
       .default({ agents: {} }),
     /** Deploys wait for `guildwise-runner approve` (`ask`) or are refused (`off`). */

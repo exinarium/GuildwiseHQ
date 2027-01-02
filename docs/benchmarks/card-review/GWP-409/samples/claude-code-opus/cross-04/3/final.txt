@@ -1,0 +1,18 @@
+I sent SHOP-705 back for changes (score 2/5, high risk). The new rounding picks the right parts for the leftover cents, but it returns the amounts in the wrong order.
+
+**The bug:** at `src/money/money.ts:49`, `shares.sort(...)` reorders the parts in place. The function then returns them in that sorted order (largest remainder first) instead of the order of the weights. For example:
+- `allocate(5, [2, 1])` returns `[2, 3]` instead of `[3, 2]`.
+- `allocate(997, [3, 5, 2])` returns `[499, 199, 299]` instead of `[299, 499, 199]`.
+
+The only caller, `buildInvoice` (`src/orders/invoice.ts:27`), looks up each line's discount by position. So invoice discounts would land on the wrong lines, and a cheap line could get a discount bigger than its price, giving a negative line total and wrong VAT. The invoice total still adds up, so the problem is easy to miss.
+
+**Why the tests pass:** I traced them by hand rather than running them, since this review only reads the code. In every new and existing case, the remainders happen to be already in descending order or equal, so sorting changes nothing. The `[3, 5, 2]` case only checks the sum, not the individual amounts.
+
+**Checklist:** two of the three acceptance criteria are not met (largest remainders, one cent from the exact share); "parts add up to the total" is met.
+
+**Fix I asked for:**
+- Remember each part's original position, give the extra cent at that position, and return the parts in weight order.
+- Add tests where the order matters: `allocate(5, [2, 1])` gives `[3, 2]`, and a full comparison of `allocate(997, [3, 5, 2])` against `[299, 499, 199]`.
+- Add a check that every part is within one cent of its exact share.
+
+For manual testing, I suggested checking the invoice for a discounted order with lines of different values. The checklist and risk analysis are in my scratch directory.

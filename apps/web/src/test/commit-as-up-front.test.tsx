@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { CommitAsPrompt } from '../components/CommitAsPrompt.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { ToastProvider } from '../components/ui.tsx';
@@ -56,22 +57,23 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const wrap = (el: React.ReactElement) =>
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}
-    >
+const wrap = (el: React.ReactElement) => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // The app has `me` before any page renders; `/projects?new=1` ("Fill in the form yourself" on /new) opens the form.
+  qc.setQueryData(meKey, me);
+  return render(
+    <QueryClientProvider client={qc}>
       <ToastProvider>
-        <MemoryRouter>{el}</MemoryRouter>
+        <MemoryRouter initialEntries={['/projects?new=1']}>{el}</MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   );
+};
 
 describe('New project asks "Commit as" up front', () => {
   it('a code project shows Commit as prefilled with the account and sends it', async () => {
     const user = userEvent.setup();
     wrap(<Projects />);
-    await user.click(await screen.findByRole('button', { name: 'New project' }));
     const form = await screen.findByRole('form', { name: 'New project' });
     await waitFor(() => expect(within(form).getAllByRole('radio').length).toBeGreaterThan(1));
     const box = within(form).getByTestId('new-project-commit-as');
@@ -92,7 +94,6 @@ describe('New project asks "Commit as" up front', () => {
   it('an e-mail that is not one stops the form with the reason', async () => {
     const user = userEvent.setup();
     wrap(<Projects />);
-    await user.click(await screen.findByRole('button', { name: 'New project' }));
     const form = await screen.findByRole('form', { name: 'New project' });
     const box = await within(form).findByTestId('new-project-commit-as');
     await waitFor(() => expect(within(box).getByLabelText('E-mail')).toHaveValue('pieter@example.test'));

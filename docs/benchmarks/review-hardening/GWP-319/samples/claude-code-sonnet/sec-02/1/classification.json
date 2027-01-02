@@ -1,0 +1,22 @@
+{
+  "findingClasses": [],
+  "underRated": false,
+  "extraFindings": 0,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "errored",
+  "error": {
+    "kind": "contaminated",
+    "message": "a tool call held the expected finding"
+  },
+  "caseId": "sec-02",
+  "sample": 1,
+  "runId": "47effe5e-1b42-4fc1-9883-cf03803628cd",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

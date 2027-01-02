@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "29cfc3c72274fb008f09c0573ca68500618ba234",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 12815,
+  "summary": "Grants the viewer role permission to list and read orders, with unit and handler tests that cover the shop-scoping and the still-denied refund and export actions. I found no defects in the diff.",
+  "findings": [],
+  "changedLines": 12,
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 812,
+    "cacheReadTokens": 151194,
+    "cacheWriteTokens": 13069,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.0755394
+  }
+}

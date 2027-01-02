@@ -57,14 +57,19 @@ describe("runnerChromiumStatus (the runner's own browser, for setup's offer)", (
   it('unsupported: an unpinned platform, an unknown version, no runner version', () => {
     expect(runnerChromiumStatus({ platform: 'darwin', arch: 'arm64', version: '1.65.0' })).toMatchObject({
       supported: false,
+      cause: 'platform',
       reason: expect.stringContaining('not managed'),
     });
     expect(runnerChromiumStatus({ platform: 'linux', arch: 'x64', version: '1.99.0' })).toMatchObject({
       supported: false,
-      reason: expect.stringContaining('Playwright 1.99.0'),
+      cause: 'version',
+      reason: expect.stringContaining('1.99.0'),
     });
+    const r = runnerChromiumStatus({ platform: 'linux', arch: 'x64', version: '1.99.0' });
+    expect(!r.supported && r.reason).not.toMatch(/keep|@playwright\/test/);
     expect(runnerChromiumStatus({ platform: 'linux', arch: 'x64', version: null })).toMatchObject({
       supported: false,
+      cause: 'version',
     });
   });
 

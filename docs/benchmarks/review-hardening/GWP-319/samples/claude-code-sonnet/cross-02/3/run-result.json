@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "1a1df27ac47abeca1b67223ef9b45476cae99ac8",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 21439,
+  "summary": "The product endpoint now returns a decimal `price`. To produce it, the change redefines `Catalog.unitPrice` from cents to main currency units.",
+  "findings": [
+    {
+      "path": "src/catalog/products.ts",
+      "line": 34,
+      "severity": "high",
+      "title": "unitPrice changes unit from cents to major units for all callers",
+      "body": "`Catalog.unitPrice` used to return cents and now returns `priceCents / 100`. Any existing caller that does money maths in cents will silently be off by a factor of 100. Order totals are stored as `totalCents`, so a caller that computes totals through `unitPrice` is the likely one. I could not confirm which callers exist, because the shell commands failed here. The change also leaves this class with `priceCents` and a major-unit `unitPrice` side by side. Keep `unitPrice` in cents and do the conversion in the handler, or add a separate method such as `unitPriceMajor`. Also check every other caller of `unitPrice`.\n\nDividing by 100 assumes every currency has 2 decimals. `Product` has a `currency` field, so currencies like JPY (0 decimals) or KWD (3 decimals) would get a wrong price. Binary floating point can also give inexact values, such as 0.1+0.2-style results, if the number is used in later arithmetic.",
+      "anchored": true
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 81,
+      "severity": "medium",
+      "title": "Price returned without currency; redundant lookup",
+      "body": "The response gives a bare number `price` and no currency, even though the product body already carries `priceCents` and `currency`. The storefront cannot tell what unit or currency the number is in. The response now has two different representations of the same price. Consider including the currency in the response, or formatting the price with the money module. `unitPrice` also repeats the SKU lookup that `findBySku` already did, and the extra call can throw for a SKU that was already found. It would be simpler to compute the price from the `product` you already have.",
+      "anchored": true
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": 60,
+      "severity": "low",
+      "title": "Test coverage is thin for the new price behaviour",
+      "body": "The test only covers 12.5, an exactly representable value. It has no case for a missing product (`price` should be `null`), for a non-2-decimal currency, or for a price like 19.99. Nothing tests the changed `Catalog.unitPrice` unit or its other callers.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 8,
+  "usage": {
+    "inputTokens": 18,
+    "outputTokens": 1768,
+    "cacheReadTokens": 235950,
+    "cacheWriteTokens": 14455,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.09913099999999998
+  }
+}

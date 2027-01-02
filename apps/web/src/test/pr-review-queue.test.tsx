@@ -123,7 +123,7 @@ describe('the daily cap and the queue on the Pull requests tab (AC4)', () => {
     expect(rows[0]?.textContent).toMatch(/Today/);
     expect(rows[1]?.textContent).toMatch(/size unknown/);
     expect(rows[1]?.textContent).toMatch(/Waits for a following day/);
-    expect(rows[2]?.textContent).toMatch(/Blocked: the runner needs an update/);
+    expect(rows[2]?.textContent).toMatch(/Blocked: the Guildwise app needs an update/);
     // AC1: a queued pull request stays "Not reviewed" and says it is queued
     expect(screen.getByTestId('pr-review-state-2').textContent).toBe('Not reviewed');
     expect(screen.getByTestId('pr-review-detail-2').textContent).toMatch(

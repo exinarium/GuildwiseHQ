@@ -1,5 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { createServer as createNetServer, connect as netConnect } from 'node:net';
 import { userInfo } from 'node:os';
@@ -10,6 +19,7 @@ import { writerStart } from '../src/git/pushable-tips.ts';
 import { hostAllowed, isPrivateAddress, startEgressProxy } from '../src/sandbox/egress-proxy.ts';
 import {
   type HarnessSandboxInput,
+  harnessMounts,
   proxyEnv,
   REAL_SHELL_IN_BOX,
   realShellPath,
@@ -194,6 +204,26 @@ describe.skipIf(!ok || !probe)('the harness sandbox (real bubblewrap)', () => {
     expect(r.out).toContain('RO');
     expect(r.out).toContain('HOME-OK');
     expect(existsSync(join(w.input.cwd, 'wt-file'))).toBe(false);
+    await w.proxy.close();
+  });
+
+  it("GWP-698: a file bind shows the session's own file read-only at the shared path; neither can be changed", async () => {
+    const w = await world('filebind');
+    const own = join(w.dir, 'own');
+    mkdirSync(own);
+    const src = join(own, 'settings.json');
+    writeFileSync(src, '{"own":true}\n');
+    const dest = join(w.input.home, 'settings.json');
+    writeFileSync(dest, '{"shared":true}\n');
+    w.input.readonly = [...w.input.readonly, own];
+    w.input.fileBinds = [{ src, dest }];
+    const r = await w.run(
+      `cat ${dest}; echo x > ${dest} 2>/dev/null || echo WRITE-NO; mv ${dest} ${w.input.home}/moved 2>/dev/null || echo MV-NO; rm -f ${dest} 2>/dev/null; [ -e ${dest} ] && echo RM-NO; echo y > ${src} 2>/dev/null || echo SRC-NO`,
+    );
+    expect(r.out).toContain('{"own":true}');
+    for (const word of ['WRITE-NO', 'MV-NO', 'RM-NO', 'SRC-NO']) expect(r.out).toContain(word);
+    expect(readFileSync(dest, 'utf8')).toBe('{"shared":true}\n');
+    expect(readFileSync(src, 'utf8')).toBe('{"own":true}\n');
     await w.proxy.close();
   });
 
@@ -427,5 +457,44 @@ describe('the egress proxy rules', () => {
     expect(p.denied()).toContain('rebind.test');
     await p.close();
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('GWP-698: file binds fail closed', () => {
+  const base = (dir: string): Parameters<typeof harnessMounts>[0] => ({
+    cwd: dir,
+    readOnlyCwd: true,
+    home: dir,
+    scratch: dir,
+    tmp: dir,
+    writable: [],
+    readonly: [],
+    readDirs: [],
+    gitDirs: [],
+    mayCommit: false,
+  });
+
+  it('binds an existing file read-only over an existing file, and refuses a missing source, destination or a link', () => {
+    const dir = homeTemp('aom-filebind-');
+    const src = join(dir, 'own.json');
+    const dest = join(dir, 'shared.json');
+    writeFileSync(src, '{}');
+    expect(() => harnessMounts({ ...base(dir), fileBinds: [{ src, dest }] })).toThrow(
+      /file to bind over is missing/,
+    );
+    // nothing planted on the host
+    expect(existsSync(dest)).toBe(false);
+    writeFileSync(dest, '{}');
+    expect(harnessMounts({ ...base(dir), fileBinds: [{ src, dest }] })).toContainEqual({
+      kind: 'ro-bind',
+      src,
+      dest,
+    });
+    expect(() => harnessMounts({ ...base(dir), fileBinds: [{ src: join(dir, 'gone.json'), dest }] })).toThrow(
+      /file to bind is missing/,
+    );
+    const link = join(dir, 'link.json');
+    symlinkSync(src, link);
+    expect(() => harnessMounts({ ...base(dir), fileBinds: [{ src, dest: link }] })).toThrow(/missing/);
   });
 });

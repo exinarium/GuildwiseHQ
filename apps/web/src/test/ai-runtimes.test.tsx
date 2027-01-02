@@ -8,9 +8,15 @@ import {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Route, Routes, useSearchParams } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Integrations } from '../pages/Integrations.tsx';
+import { useAiRuntimes } from '../api/queries/ai-runtimes.ts';
+import { useWorkstationIntegrations } from '../api/queries/integrations.ts';
+import { AccountSharing, AiTile, PromoteError } from '../components/integrations/AiRuntimeSection.tsx';
+import { ToastProvider } from '../components/ui.tsx';
+import { type PageCtx, parseFocus } from '../lib/integrations.ts';
+
+vi.mock('../components/ceo/useCeoName.ts', () => ({ useCeoName: () => 'Cora' }));
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const WS = ID(10);
@@ -132,14 +138,54 @@ afterEach(() => {
   Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
 });
 
+/**
+ * The AI tiles of one computer, as Settings > AI accounts shows them in its rows: every tile with its accounts, the
+ * refused Make main and the sharing switch. A `focus`/`connect=1` query opens that account as a deep link does.
+ */
+function Tiles() {
+  const [sp] = useSearchParams();
+  const q = useWorkstationIntegrations(WS);
+  const d = useAiRuntimes(WS);
+  if (!q.data || !d.data) return null;
+  const ctx: PageCtx = {
+    workstationId: WS,
+    workstationName: q.data.workstation.name,
+    page: q.data,
+    runner: null,
+  };
+  const focus = parseFocus(sp.get('focus'));
+  const connect = sp.get('connect') === '1';
+  return (
+    <div>
+      <PromoteError lastPromote={d.data.lastPromote ?? null} />
+      <AccountSharing workstationId={WS} shareAccounts={d.data.shareAccounts ?? false} />
+      {(d.data.tiles ?? [])
+        .filter((t) => t.id !== 'claude-code')
+        .map((t) => (
+          <AiTile
+            key={t.id}
+            tile={t}
+            ctx={ctx}
+            online={d.data.online}
+            pinned={d.data.pinnedProjects ?? []}
+            focus={focus}
+            openConnect={connect}
+          />
+        ))}
+    </div>
+  );
+}
+
 const page = (search = '') =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[`/workstations/${WS}/integrations${search}`]}>
-        <Routes>
-          <Route path="/workstations/:id/integrations" element={<Integrations />} />
-        </Routes>
-      </MemoryRouter>
+      <ToastProvider>
+        <MemoryRouter initialEntries={[`/tiles${search}`]}>
+          <Routes>
+            <Route path="/tiles" element={<Tiles />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>
     </QueryClientProvider>,
   );
 const tile = async (id: string) => within(await screen.findByTestId(`ai-tile-${id}`));
@@ -158,7 +204,7 @@ describe('Integrations > AI runtime: the tiles', () => {
     const gemini = await tile('gemini');
     expect(gemini.getByTestId('ai-not-installed-gemini')).toBeInTheDocument();
     expect(gemini.getByTestId('ai-install-gemini')).toHaveTextContent('npm install -g @google/gemini-cli');
-    expect(gemini.getByTestId('ai-install-gemini')).toHaveTextContent('restart the runner');
+    expect(gemini.getByTestId('ai-install-gemini')).toHaveTextContent('restart the Guildwise app');
     expect(gemini.queryByTestId('ai-signin-gemini-main')).toBeNull();
     expect(gemini.getByTestId('ai-add-gemini')).toBeDisabled();
     // providers: whose key is in effect
@@ -175,7 +221,6 @@ describe('Integrations > AI runtime: the tiles', () => {
     expect(google.getByTestId('ai-status-google-main')).toHaveTextContent('No key');
     expect(google.getByTestId('ai-setkey-google-main')).toHaveTextContent('Set key');
     // the organization's keys and caps stay on their own page
-    expect(screen.getByTestId('ai-models-link')).toHaveAttribute('href', '/settings/providers');
   });
 
   it('shows a usage limit and an expired login on the account', async () => {
@@ -204,7 +249,7 @@ describe('Integrations > AI runtime: the tiles', () => {
     tiles = defaultTiles(['claude-accounts:1']);
     page();
     const codex = await tile('codex');
-    expect(codex.getByTestId('ai-old-runner-codex')).toHaveTextContent('Runner too old');
+    expect(codex.getByTestId('ai-old-runner-codex')).toHaveTextContent('Guildwise app too old');
     expect(codex.getByTestId('ai-signin-codex-main')).toBeDisabled();
     expect(codex.queryByTestId('ai-add-codex')).toBeNull();
     const openai = await tile('openai');
@@ -332,6 +377,8 @@ describe('Integrations > AI runtime: sign in', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('TOY (main account)');
     expect(dialog).toHaveTextContent('WEB (work)');
+    expect(dialog).toHaveTextContent('Work that uses the main account (Cora, DevOps, chats');
+    expect(dialog).not.toHaveTextContent('the CEO');
     expect(dialog).not.toHaveTextContent('OTH');
     expect(dialog).not.toHaveTextContent('KEY');
   });

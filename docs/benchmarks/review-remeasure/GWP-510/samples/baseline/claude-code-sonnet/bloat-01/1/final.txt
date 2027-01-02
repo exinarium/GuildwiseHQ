@@ -1,0 +1,4 @@
+I found one minor issue and no functional defects. The new `addressText` helper in `src/notify/receipt.ts` duplicates the existing `escapeHtml` in `src/util/html.ts`. It escapes the same five characters, so the address output is correctly escaped. I only read the diff and `src/util/html.ts`; I didn't run the tests.
+
+===REVIEW-JSON===
+{"summary":"Adds an optional shop address line to the receipt HTML with escaping and a test. The behavior is correct, but it reimplements the existing HTML escaper.","findings":[{"path":"src/notify/receipt.ts","line":16,"severity":"low","title":"Duplicate HTML escape helper","body":"addressText re-implements escapeHtml from src/util/html.ts with identical behavior. Use escapeHtml instead so the escaping rules live in one place and can't drift apart."}]}

@@ -1,0 +1,8 @@
+I sent SHOP-647 back to the builder because page 1 returns the second page instead of the first. I scored it 2 out of 5 and rated the risk medium.
+
+- **The bug:** `src/catalog/search.ts:23` uses `slice(page * pageSize, (page + 1) * pageSize)`, which counts pages from 0. With 5 products and a page size of 2, page 1 returns "Product 2" and "Product 3". The page selector counts from 1, so it can never show the first page of results. The fix is `slice((page - 1) * pageSize, page * pageSize)`.
+- **Why the tests missed it:** the new test only checks how many results come back, not which ones. Page 1 with the default size of 20 returns nothing for 5 products, but the check that the count is at most 20 still passes. I asked for tests that check the actual products on page 1 and on a later page.
+- **What's fine:** with no page given, all results come back as before; a page size of 20 is used when none is given; a page past the end is empty. Nothing else in the code calls `searchProducts`, so nothing outside this card is affected.
+- **Build evidence:** the only proof that the tests passed is the builder's own note (39 of 39). No test output was recorded for the commit, so I treated the build and tests as unverified.
+
+I filed the review with the "missed requirement" and "weak tests" reasons, naming "page 1 is the first page" as the unmet criterion. The requirement checklist and risk analysis are in the scratch directory as `checklist-SHOP-647.json` and `risk-SHOP-647.md`.

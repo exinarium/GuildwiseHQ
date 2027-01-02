@@ -8,6 +8,8 @@ import {
   VaultConfigureCommandSchema,
   type VaultMergeCommand,
   type VaultMoveCommand,
+  type VaultReadFileCommand,
+  type VaultRemoveCommand,
   type VaultWriteCommand,
   type VaultWriteFileCommand,
 } from '@aom/shared';
@@ -32,6 +34,8 @@ import {
 } from './sync.ts';
 import {
   moveVaultFolder,
+  readVaultDocFile,
+  removeVaultDocFiles,
   type VaultMoveResult,
   VaultWriteError,
   vaultFileHasHash,
@@ -141,7 +145,7 @@ export class VaultManager {
    */
   async exclusive<T>(vaultId: string, fn: (dir: string) => Promise<T>): Promise<T> {
     const v = this.vault(vaultId);
-    if (!v) throw new VaultWriteError(`vault ${vaultId} is not configured on this workstation`);
+    if (!v) throw new VaultWriteError(`vault ${vaultId} is not configured on this computer`);
     if (v.storage === 'local') return this.serialize(vaultId, () => fn(this.localDir(vaultId)));
     if (!isCloned(this.dir(vaultId))) {
       const r = await this.syncNow(vaultId);
@@ -346,7 +350,7 @@ export class VaultManager {
     return this.serialize(cmd.vaultId, async () => {
       const cfg = this.config;
       const v = this.vault(cmd.vaultId);
-      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this computer`);
       if (v.storage === 'local') {
         const w = await writeVaultFile(this.localDir(cmd.vaultId), cmd, cfg.identity, { commit: false });
         return { ...w, pushed: false, paused: false };
@@ -371,6 +375,55 @@ export class VaultManager {
     });
   }
 
+  /** `vault.read_file`: one file of a `docs` folder of the vault clone, sent to the server's upload ticket. */
+  readFile(
+    cmd: VaultReadFileCommand,
+    send: (uploadId: string, bytes: Buffer) => Promise<unknown>,
+  ): Promise<{ size: number; sha256: string }> {
+    return this.serialize(cmd.vaultId, async () => {
+      const v = this.vault(cmd.vaultId);
+      if (!this.config || !v)
+        throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this computer`);
+      const local = v.storage === 'local';
+      const dir = local ? this.localDir(cmd.vaultId) : this.dir(cmd.vaultId);
+      if (!local) {
+        this.adoptRepository(cmd.vaultId);
+        await ensureClone(dir, v.remoteUrl, {});
+      }
+      const bytes = await readVaultDocFile(dir, cmd.path, cmd.maxBytes);
+      await send(cmd.uploadId, bytes);
+      return { size: bytes.byteLength, sha256: createHash('sha256').update(bytes).digest('hex') };
+    });
+  }
+
+  /** `vault.remove`: a withdrawn document and its stub leave a `docs` folder in one commit, then the vault is pushed. */
+  remove(cmd: VaultRemoveCommand): Promise<{ removed: string[]; pushed: boolean; paused: boolean }> {
+    return this.serialize(cmd.vaultId, async () => {
+      const cfg = this.config;
+      const v = this.vault(cmd.vaultId);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this computer`);
+      const local = v.storage === 'local';
+      const dir = local ? this.localDir(cmd.vaultId) : this.dir(cmd.vaultId);
+      if (!local) {
+        this.adoptRepository(cmd.vaultId);
+        await ensureClone(dir, v.remoteUrl, {});
+      }
+      const w = await removeVaultDocFiles(dir, cmd, { commit: !local });
+      if (local || !cmd.push || !w.committed) return { removed: w.removed, pushed: false, paused: false };
+      if (this.paused.has(cmd.vaultId)) return { removed: w.removed, pushed: false, paused: true };
+      const r = await syncVault({
+        dir,
+        remoteUrl: v.remoteUrl,
+        identity: cfg.identity,
+        workstationName: cfg.workstationName,
+      });
+      this.afterSync(cmd.vaultId, r);
+      if (r.status === 'conflict') return { removed: w.removed, pushed: false, paused: true };
+      if (r.status === 'error') throw new VaultWriteError(r.error);
+      return { removed: w.removed, pushed: r.pushed, paused: false };
+    });
+  }
+
   /**
    * `vault.write_file`: the bytes of an uploaded document are fetched from the server (unless the vault already holds
    * them), checked against the size and hash in the command, written and committed like `write`, then pushed.
@@ -382,7 +435,7 @@ export class VaultManager {
     return this.serialize(cmd.vaultId, async () => {
       const cfg = this.config;
       const v = this.vault(cmd.vaultId);
-      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this computer`);
       const local = v.storage === 'local';
       const dir = local ? this.localDir(cmd.vaultId) : this.dir(cmd.vaultId);
       if (!local) {
@@ -449,7 +502,7 @@ export class VaultManager {
     return this.serialize(vaultId, async () => {
       const cfg = this.config;
       const v = this.vault(vaultId);
-      if (!cfg || !v) throw new VaultWriteError(`vault ${vaultId} is not configured on this workstation`);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${vaultId} is not configured on this computer`);
       if (v.storage === 'local') {
         const w = await write(this.localDir(vaultId), cfg.identity, false);
         return { ...w, pushed: false, paused: false };
@@ -479,7 +532,7 @@ export class VaultManager {
     return this.serialize(cmd.vaultId, async () => {
       const cfg = this.config;
       const v = this.vault(cmd.vaultId);
-      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this computer`);
       if (v.storage === 'local') throw new VaultWriteError('a local vault cannot be moved or merged');
       const dir = this.dir(cmd.vaultId);
       await ensureClone(dir, v.remoteUrl, {});
@@ -510,7 +563,7 @@ export class VaultManager {
     return this.serialize(cmd.vaultId, async () => {
       const cfg = this.config;
       const v = this.vault(cmd.vaultId);
-      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this workstation`);
+      if (!cfg || !v) throw new VaultWriteError(`vault ${cmd.vaultId} is not configured on this computer`);
       if (v.storage === 'local') throw new VaultWriteError('a local vault cannot be moved or merged');
       const dir = this.dir(cmd.vaultId);
       const srcDir = this.dir(cmd.from.vaultId);

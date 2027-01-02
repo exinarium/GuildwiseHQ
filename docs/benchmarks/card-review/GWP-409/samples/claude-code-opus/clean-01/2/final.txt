@@ -1,0 +1,16 @@
+I approved SHOP-718 with a score of 5/5 and rated the risk low. I only read the code; I didn't build it or run the tests.
+
+- **The change:** `src/money/money.ts` adds `'GBP'` to the `Currency` type and `£` to the symbol table, and one new test covers it. It only adds things, so existing EUR and USD behaviour is untouched.
+- **Both acceptance criteria are met:**
+  - GBP is a supported currency.
+  - The new test checks that 1250 in GBP is formatted as `£12.50`. It would fail if the symbol were missing or wrong.
+- **Nothing else needed changing:** I searched every file that uses a currency (catalog, cart, invoice, order store, sales report, receipt, payment client). None keeps its own list of allowed currencies or switches on them, so they all accept GBP through the type.
+- **Tests:** no existing tests were edited. The builder's evidence shows 39 of 39 tests passing on this commit.
+
+**Left for manual QA:**
+- The payment client sends the code `GBP` to the payment provider. Whether the provider account accepts GBP is a setup question I couldn't check from the code.
+- The receipt email prints `£` as a raw character, the same way it already prints `€`. If the email isn't sent as UTF-8, the symbol could appear garbled.
+
+One cosmetic point that doesn't block the merge: the commit message is the card text pasted in as markdown (it starts with `# Support GBP prices`).
+
+The checklist and risk analysis are in the scratch directory as `checklist-SHOP-718.json` and `risk-SHOP-718.md`.

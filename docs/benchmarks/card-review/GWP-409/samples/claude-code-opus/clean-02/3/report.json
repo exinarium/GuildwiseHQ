@@ -1,0 +1,40 @@
+{
+  "verdict": {
+    "outcomeId": "approve",
+    "note": "searchProducts (src/catalog/search.ts:19) now matches name-contains OR SKU-starts-with on the trimmed, lowercased query; empty-query and active filtering unchanged. New test 'searches SKUs by prefix' checks case-insensitivity, trimming, sort order and rejects non-prefix SKU matches ('-01'), so it would fail on a substring or case-sensitive implementation. No callers outside tests; no existing tests edited. Builder evidence: 39/39 tests pass.",
+    "data": {
+      "score": 5,
+      "risk": "low",
+      "riskAnalysis": "# Risk analysis: SHOP-319 (search products by SKU as well as name)\n\n## Blast radius\n- One line of logic in `src/catalog/search.ts` (`searchProducts` filter) plus its doc comment.\n- `searchProducts` has no callers in `src/` (grep: only `test/catalog.test.ts`); `src/api/handlers.ts` uses `Catalog.findBySku`, which is untouched.\n- No persisted data, no API shape change, no config. Result type and sort order unchanged.\n\n## Failure scenarios\n- Search returns more results than before (name match OR SKU prefix). Intended by the card; likelihood certain, impact none/positive.\n- A product with a missing/undefined `sku` would throw on `.toLowerCase()`. `Product.sku` is a required `string` in the type, so only malformed untyped data could hit this; likelihood very low, impact a search error. Name has the same exposure already.\n- Query with inner whitespace or a SKU with different separators (e.g. \"TEA 01\" vs \"TEA-01\") does not match. Not asked by the card; low impact.\n\n## Verified (by reading)\n- Diff `2eca5d2..0d16bde`: two files, 17+/2-.\n- Query is trimmed and lowercased once; SKU compared with `startsWith` (prefix, not substring) case-insensitively; name still `includes`.\n- Active filter precedes the query filter, so the empty-query behaviour and `includeInactive` are unchanged.\n- New test assertions computed by hand against the fixture: 'tea-01' -> [Green tea]; ' TEA-' -> TEA-02, TEA-01 (sorted by name Black tea, Green tea); '-01' -> [] (would fail if `includes` were used on SKU). Tests would fail if the change were reverted.\n- No existing tests were edited; addition is within card scope.\n\n## Unverified\n- Test run itself: relied on the builder's evidence (`node --test test/*.test.ts`, 39/39 pass).\n\n## Mitigations\n- None needed beyond the unit test. Manual QA: type a shelf-label SKU prefix in lower and upper case.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "Search should also find products whose SKU starts with the query.",
+            "class": "required",
+            "verdict": "met",
+            "reason": "src/catalog/search.ts:19 adds `|| p.sku.toLowerCase().startsWith(q)` to the filter."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Search finds products whose name contains the query or whose SKU starts with it, case-insensitive",
+            "class": "required",
+            "verdict": "met",
+            "reason": "Name `includes` kept, SKU `startsWith` added, both on lowercased values against the trimmed, lowercased query; test 'searches SKUs by prefix' covers lower/upper case, trimming, sort order, and rejects a non-prefix match ('-01')."
+          },
+          {
+            "kind": "acceptance",
+            "text": "An empty query still matches every active product",
+            "class": "required",
+            "verdict": "met",
+            "reason": "`q === ''` short-circuit is unchanged and the active filter runs first; the existing test 'an empty query matches every active product' still covers it."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

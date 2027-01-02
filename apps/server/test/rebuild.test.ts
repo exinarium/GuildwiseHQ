@@ -148,6 +148,26 @@ describe('projections:rebuild', () => {
     r.close();
   });
 
+  it('keeps the install kind a runner reported at hello (it is not an event)', async () => {
+    const r = await w.connectRunner({
+      local: {
+        cli: 'sudo -u guildwise-runner-uat -H /home/guildwise-runner-uat/.local/bin/guildwise-runner',
+      },
+    });
+    const ws = await q('SELECT runner_install, runner_instance FROM workstations WHERE id = $1', [
+      w.workstationId,
+    ]);
+    expect(ws).toEqual([{ runner_install: 'system', runner_instance: 'uat' }]);
+
+    await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
+
+    const after = await q('SELECT runner_install, runner_instance FROM workstations WHERE id = $1', [
+      w.workstationId,
+    ]);
+    expect(after).toEqual([{ runner_install: 'system', runner_instance: 'uat' }]);
+    r.close();
+  });
+
   it('leaves the non-projection transcripts table alone (the CASCADE truncate would empty it)', async () => {
     await q(
       `INSERT INTO transcripts (project_id, url_normalized, url, title, chars, text, created_at)

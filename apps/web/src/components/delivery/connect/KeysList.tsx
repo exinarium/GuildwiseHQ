@@ -1,9 +1,11 @@
 import { type DeployKeyDto, revokeErrorText } from '@aom/shared';
 import { KeyRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useOp, useRevokeKey } from '../../../api/queries/deploy-connect.ts';
+import { isOpEnd, useOp, useRevokeKey } from '../../../api/queries/deploy-connect.ts';
 import { agoText } from '../../../lib/ago.ts';
-import { Badge, Button, ConfirmDialog, ErrorBox, Spinner } from '../../ui.tsx';
+import { useAnswerWait } from '../../../lib/useAnswerWait.ts';
+import { WaitStatus } from '../../ui/WaitStatus.tsx';
+import { Badge, Button, ConfirmDialog, ErrorBox } from '../../ui.tsx';
 
 /**
  * The Guildwise keys on a server (design J5): one per computer that connected, public parts only. A key of another computer can
@@ -15,6 +17,7 @@ export function KeysList({
   targetId,
   keys,
   signInWorkstationId,
+  signInWorkstationName,
   onChanged,
 }: {
   projectId: string;
@@ -22,12 +25,26 @@ export function KeysList({
   keys: readonly DeployKeyDto[];
   /** The computer that signs in to remove a key (this one has its own working key). */
   signInWorkstationId: string | null;
+  /** That computer's name, for "… has not answered yet". */
+  signInWorkstationName?: string | undefined;
   onChanged?: () => void;
 }) {
   const [asking, setAsking] = useState<DeployKeyDto | null>(null);
   const [running, setRunning] = useState<string | null>(null);
+  const [lastRemove, setLastRemove] = useState<string | null>(null);
   const revoke = useRevokeKey(projectId);
   const op = useOp(projectId, running);
+  const revWait = useAnswerWait({ done: !!running && isOpEnd(op.data?.state) });
+  const remove = (fingerprint: string) => {
+    if (!signInWorkstationId) return;
+    setRunning(null);
+    setLastRemove(fingerprint);
+    revWait.start();
+    revoke.mutate(
+      { targetId, workstationId: signInWorkstationId, fingerprint },
+      { onSuccess: (r) => setRunning(r.commandId), onError: revWait.cancel },
+    );
+  };
   useEffect(() => {
     if (op.data && op.data.state !== 'pending') onChanged?.();
   }, [op.data, onChanged]);
@@ -63,13 +80,14 @@ export function KeysList({
           </li>
         ))}
       </ul>
-      {running && op.data?.state === 'pending' && (
-        <div className="flex items-center gap-2 text-sm text-muted" role="status">
-          <Spinner inline label="Removing" />
-          Removing the key from the server...
-        </div>
-      )}
-      {op.data && op.data.state !== 'pending' && (
+      <WaitStatus
+        phase={revWait.phase === 'answered' ? 'idle' : revWait.phase}
+        label="Removing the key from the server…"
+        {...(signInWorkstationName ? { computer: signInWorkstationName } : {})}
+        {...(lastRemove ? { onTryAgain: () => remove(lastRemove) } : {})}
+        data-testid="key-remove-status"
+      />
+      {running && op.data && op.data.state !== 'pending' && (
         <p
           className={op.data.ok ? 'text-sm text-success' : 'text-sm text-danger'}
           role="status"
@@ -87,18 +105,11 @@ export function KeysList({
         title={`Remove the key of ${asking?.workstationName ?? ''}?`}
         description="That computer can no longer sign in to the server with Guildwise."
         confirmLabel="Remove the key"
-        pending={revoke.isPending}
         onConfirm={() => {
           if (!asking || !signInWorkstationId) return;
-          revoke.mutate(
-            { targetId, workstationId: signInWorkstationId, fingerprint: asking.fingerprint },
-            {
-              onSuccess: (r) => {
-                setRunning(r.commandId);
-                setAsking(null);
-              },
-            },
-          );
+          const fp = asking.fingerprint;
+          setAsking(null);
+          remove(fp);
         }}
       >
         <p className="text-sm text-muted">

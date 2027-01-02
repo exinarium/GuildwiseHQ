@@ -24,6 +24,7 @@ import { type ResolverMount, resolverMount } from './resolver.ts';
 import {
   DigestCache,
   type Manifest,
+  type ReadProgress,
   rootTreeHash,
   type TreeHashOptions,
   type TreeResult,
@@ -298,6 +299,8 @@ export class TreePins {
   private memo = new Map<string, RootStatus>();
   private memoArmed = false;
   private warming = new Map<string, Promise<void>>();
+  /** GWP-928: how far every read of a root got (entries visited, bytes read): the first check's sign of progress. */
+  private readonly readProgress: ReadProgress = { entries: 0, bytes: 0 };
   /** Told about every freshly computed status of a whole root (the runner raises or clears the trust step). */
   onStatus?: (root: string, s: RootStatus) => void;
 
@@ -383,9 +386,17 @@ export class TreePins {
     return Object.keys(this.read().roots).filter((r) => isDevopsSubroot(r, tc));
   }
 
+  /** How far the reads of this process got so far (a copy; both numbers only grow). */
+  progress(): ReadProgress {
+    return { ...this.readProgress };
+  }
+
   private hashOpts(extra: Partial<TreeHashOptions> = {}): TreeHashOptions {
     return {
       cache: this.cache,
+      onEntry: () => {
+        this.readProgress.entries++;
+      },
       ...(this.opts.budgetBytes !== undefined ? { budgetBytes: this.opts.budgetBytes } : {}),
       ...(this.opts.racyMs !== undefined ? { racyMs: this.opts.racyMs } : {}),
       ...(this.opts.now ? { now: this.opts.now } : {}),
@@ -431,16 +442,34 @@ export class TreePins {
     if (cur) return cur;
     const p = warmTree(root, this.cache, {
       exclude: this.excludeOf(root),
+      progress: this.readProgress,
       ...(this.opts.racyMs !== undefined ? { racyMs: this.opts.racyMs } : {}),
       ...(this.opts.now ? { now: this.opts.now } : {}),
     })
-      .catch((err) => this.warn(`could not check ${root}: ${String(err)}`))
+      .catch((err) => {
+        this.warmErrors.set(root, String(err));
+        this.warn(`could not check ${root}: ${String(err)}`);
+      })
       .finally(() => {
         this.warming.delete(root);
         this.memo.delete(root);
       });
+    this.warmErrors.delete(root);
     this.warming.set(root, p);
     return p;
+  }
+
+  private readonly warmErrors = new Map<string, string>();
+
+  /** The verdict of `root` after a full asynchronous read. Throws when the read failed or reached no verdict. */
+  async checked(root: string): Promise<RootStatus> {
+    await this.warm(root);
+    const err = this.warmErrors.get(root);
+    if (err) throw new Error(err);
+    this.memo.delete(root);
+    const s = this.status(root);
+    if (s.state === 'pending') throw new Error(s.reason ?? 'the folder is still being checked');
+    return s;
   }
 
   /**

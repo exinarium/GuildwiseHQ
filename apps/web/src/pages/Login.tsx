@@ -2,12 +2,13 @@ import { LoginRequestSchema } from '@aom/shared';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client.ts';
-import { useLogin, useLogin2fa, useMe } from '../api/queries/auth.ts';
+import { useLogin, useLogin2fa, useMe, usePasskeySignIn } from '../api/queries/auth.ts';
 import { useStartTwoFactorRecovery } from '../api/queries/leastPrivilege.ts';
 import { AuthFrame } from '../components/auth/AuthFrame.tsx';
 import { PasswordInput } from '../components/auth/PasswordInput.tsx';
 import { Button, Callout, TextInput } from '../components/ui.tsx';
 import { ext } from '../extension/index.ts';
+import { DEVICE_WORDS } from '../lib/device-words.ts';
 import { formatDateTime } from '../lib/time.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
 
@@ -44,6 +45,8 @@ export function Login() {
   const login = useLogin();
   const login2fa = useLogin2fa();
   const recover = useStartTwoFactorRecovery();
+  const passkey = usePasskeySignIn();
+  const canPasskey = typeof window !== 'undefined' && 'PublicKeyCredential' in window;
   const [challenge, setChallenge] = useState<string | null>(null);
   const [recovery, setRecovery] = useState(false);
   const [code, setCode] = useState('');
@@ -258,6 +261,25 @@ export function Login() {
           {login.isPending ? 'Signing in...' : 'Sign in'}
         </Button>
       </form>
+      {canPasskey && (
+        <div className="mt-3">
+          <Button
+            variant="secondary"
+            size="lg"
+            className="w-full"
+            loading={passkey.isPending}
+            data-testid="login-passkey"
+            onClick={() => passkey.mutate(undefined, { onSuccess: () => nav(next, { replace: true }) })}
+          >
+            {DEVICE_WORDS.signInPasskey}
+          </Button>
+          {passkey.isError && (
+            <p role="alert" className="mt-2 text-sm text-danger">
+              {DEVICE_WORDS.passkeyCancelled}
+            </p>
+          )}
+        </div>
+      )}
       <p className="mt-6 text-sm text-subtle">
         <Link to="/forgot-password" className="text-brand-text underline-offset-2 hover:underline">
           Forgot your password?

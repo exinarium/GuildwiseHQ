@@ -319,7 +319,7 @@ Landscape phones (height < 500): the drawer scrolls, the top bar is 48 px.
 - [ ] Desk badge has a text alternative: the link's accessible name stays "Desk" and the pill carries `title`/`aria-label` "3 open, 1 blocking" (as today). Count changes are announced via one polite live region ("Desk: 4 open"), debounced, not on every poll.
 - [ ] Live indicator is text ("Live"/"Reconnecting") not just a dot; offline uses `warning`, not red only.
 - [ ] Project switcher is a labelled button (`aria-label="Project: WEB Web shop"`) opening a listbox with `aria-selected`; typing filters.
-- [ ] Focus visible everywhere; lime focus outline on the dark sidebar (14.8:1).
+- [ ] Focus visible everywhere; the menu follows the mode and its focus outline is `--side-ring` (`#3446D9` 5.9:1 light, `#8796FF` 7.2:1 dark).
 - [ ] Route change moves focus to `main`/`h1` and updates `document.title`.
 - [ ] Targets >= 44 px on coarse pointers; nothing relies on hover.
 - [ ] Theme toggle respects system; `color-scheme` meta updated; no flash of the wrong theme (external `theme-init.js`, CSP-safe).

@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Capabilities in the sidebar. The Registry lists every skill, persona and playbook, and where each one comes from: built in, a vault, a project, or a pack.',
+        text: 'Open Capabilities from Settings, under More pages. The Registry lists every skill, persona and playbook, and where each one comes from: built in, a vault, a project, or a pack.',
       },
       {
         id: 'c1-b',

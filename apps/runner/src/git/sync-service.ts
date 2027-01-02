@@ -137,9 +137,9 @@ export class SyncService {
             dirty: false,
             onBranch: false,
             checkedOutBranch: null,
-            detail: 'no local clone on this workstation',
+            detail: 'no local clone on this computer',
             reason: 'no-clone',
-            reasonMessage: 'there is no local clone of this repository on this workstation',
+            reasonMessage: 'there is no local clone of this repository on this computer',
           };
     } catch (err) {
       const why = safeSyncText(

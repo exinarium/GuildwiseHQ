@@ -63,6 +63,8 @@ export const ActiveOrgSchema = z.object({
   diagnosticsSharingAvailable: z.boolean().default(false),
   /** A simulation organization: shown with an always-visible banner; mock workstation, never billed. */
   simulation: z.boolean().default(false),
+  /** The name of the organization's CEO agent (Ada by default); null when none is hired. Shown in texts. */
+  ceoName: z.string().nullable().default(null),
   banners: z.array(BannerSchema),
   /**
    * Owner only: the organization is paused for a billing reason the Owner fixes with a card, so the app shows one full-page

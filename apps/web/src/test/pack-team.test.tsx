@@ -376,7 +376,7 @@ describe('hire the whole pack', () => {
     runtimes = [badRuntime];
     const user = await open();
     const warn = await screen.findByTestId('team-sandbox-warning');
-    expect(warn).toHaveTextContent('without an OS sandbox');
+    expect(warn).toHaveTextContent('without a private space');
     expect(screen.getByTestId('confirm-team-hire')).toBeDisabled();
     await user.click(within(screen.getByTestId('team-unsandboxed')).getByRole('checkbox'));
     await user.click(screen.getByTestId('confirm-team-hire'));

@@ -1,5 +1,11 @@
 import { createHash } from 'node:crypto';
-import { DESK_SUBKIND, maskText, REJECTION_STORM, topFrames } from '@aom/shared';
+import {
+  DESK_SUBKIND,
+  maskText,
+  REJECTION_STORM,
+  STORM_EXEMPT_REJECTION_CODES,
+  topFrames,
+} from '@aom/shared';
 import type { FastifyRequest } from 'fastify';
 import { detectLoops } from '../ceo/detectors.ts';
 import type { Ctx } from '../context.ts';
@@ -117,12 +123,12 @@ async function scanRunnerErrors(ctx: Ctx): Promise<number> {
     await reportBug(ctx, {
       source: 'runner_error',
       signature,
-      title: `Runner ${cls} at ${where} (runner ${last}${platform ? `, ${platform}` : ''})`,
-      description: `The runner reported ${cls} at ${where}.`,
+      title: `Guildwise app ${cls} at ${where} (version ${last}${platform ? `, ${platform}` : ''})`,
+      description: `The Guildwise app reported ${cls} at ${where}.`,
       absoluteCount: Number(e.occurrences),
       diagnostics: {
         kind: 'runner_error',
-        summary: `The runner reported ${cls} at ${where} on version ${last}${platform ? ` (${platform})` : ''}${context ? `, ${context}` : ''}. Its message stays with the runner errors (not copied here: runner text is untrusted).`,
+        summary: `The Guildwise app reported ${cls} at ${where} on version ${last}${platform ? ` (${platform})` : ''}${context ? `, ${context}` : ''}. Its message stays with the errors of the Guildwise app (not copied here: that text is untrusted).`,
         runnerSignature: signature.slice('runner:'.length),
         errorClass: cls,
         ...(context ? { context } : {}),
@@ -222,9 +228,12 @@ async function scanRejectionStorms(ctx: Ctx): Promise<number> {
             (array_agg(DISTINCT c.org_id))[1] AS org_id
        FROM shifts s LEFT JOIN cards c ON c.id = s.card_id
       WHERE s.outcome = 'rejected' AND s.ended_at > $1 AND s.rejection_reason IS NOT NULL
-        AND s.rejection_reason NOT IN ('busy', 'auth_expired', 'runtime_unavailable')
+        AND s.rejection_limit IS NULL
+        AND (s.rejection_code IS NULL OR s.rejection_code <> ALL($3::text[]))
       GROUP BY s.workstation_id, s.rejection_reason HAVING count(*) >= $2`,
-    [since, REJECTION_STORM.count],
+    // A full computer (a capacity limit: rejection_limit), an expired sign-in or a missing runtime (the code) is a state
+    // of the workstation the owner is told about elsewhere, not a defect.
+    [since, REJECTION_STORM.count, [...STORM_EXEMPT_REJECTION_CODES]],
   );
   const bucket = Math.floor(ctx.clock.now().getTime() / 3_600_000);
   for (const s of list) {
@@ -232,14 +241,14 @@ async function scanRejectionStorms(ctx: Ctx): Promise<number> {
       source: 'rejection_storm',
       signature: `storm:${s.workstation_id}:${s.reason}`,
       title: `Rejection storm: ${s.n} shifts refused with ${s.reason} in ${REJECTION_STORM.windowMinutes} minutes`,
-      description: `A workstation refused ${s.n} shifts (${s.reason}).`,
+      description: `A computer refused ${s.n} shifts (${s.reason}).`,
       evidenceKey: `hour:${bucket}`,
       severityHint: 'critical',
       scope: { workstationId: s.workstation_id, ...(s.projects === 1 ? { projectId: s.project_id } : {}) },
       clientOrgId: s.projects === 1 ? clientOf(s.org_id, platform) : null,
       diagnostics: {
         kind: 'rejection_storm',
-        summary: `A runner refused ${s.n} shifts with "${s.reason}" within ${REJECTION_STORM.windowMinutes} minutes.`,
+        summary: `A Guildwise app refused ${s.n} shifts with "${s.reason}" within ${REJECTION_STORM.windowMinutes} minutes.`,
         reason: s.reason,
         rejections: Number(s.n),
         cards: Number(s.cards),
@@ -267,14 +276,14 @@ async function scanRoleSmoke(ctx: Ctx): Promise<number> {
     await reportBug(ctx, {
       source: 'role_smoke',
       signature: `smoke:${b.role_key}:${version}`,
-      title: `Role ${b.role_key} fails its smoke test on runner ${version}`,
-      description: `The ${b.role_key} role cannot run its handoff command in its sandbox.`,
+      title: `Role ${b.role_key} fails its smoke test on Guildwise app ${version}`,
+      description: `The ${b.role_key} role cannot run its handoff command in its private space.`,
       evidenceKey: `${b.workstation_id}:${Math.floor(new Date(b.checked_at).getTime() / 1000)}`,
       // The role is already blocked on that workstation by the smoke test itself; no scope, so no extra pause.
       severityHint: 'degraded',
       diagnostics: {
         kind: 'role_smoke',
-        summary: `Role ${b.role_key} failed the runner's self-test on version ${version}: ${maskText(String(b.detail ?? 'failed')).slice(0, 300)}`,
+        summary: `Role ${b.role_key} failed the self-test of the Guildwise app on version ${version}: ${maskText(String(b.detail ?? 'failed')).slice(0, 300)}`,
         role: b.role_key,
         runnerVersion: version,
       },

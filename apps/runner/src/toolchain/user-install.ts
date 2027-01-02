@@ -17,11 +17,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { homedir, userInfo } from 'node:os';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import { type Executor, realExecutor } from './exec.ts';
+import { placeWrapperDist } from './gradle-wrapper.ts';
 import { type StageLockDeps, StageLockTimeoutError, withStageLock } from './stage-lock.ts';
 import type { Params, Platform } from './types.ts';
 
@@ -42,9 +43,23 @@ export const TOOLCHAINS_REL = ['.local', 'share', 'guildwise', 'toolchains'] as 
 /** The runner account's home from the password database (never `$HOME`). */
 export const accountHome = (): string => userInfo().homedir;
 
+/** The E2E harness gives each mock runner a tool folder of its own with this variable (mock runners only). */
+export const TOOLCHAINS_ROOT_ENV = 'AOM_RUNNER_TOOLCHAINS_ROOT';
+
+/** The mock runner's own tool folder: set only when `AOM_RUNNER_MOCK=1` and the value is an absolute path. */
+export function mockToolchainsRoot(env: NodeJS.ProcessEnv = process.env): string | null {
+  const v = env[TOOLCHAINS_ROOT_ENV];
+  if (env.AOM_RUNNER_MOCK !== '1' || !v || !isAbsolute(v)) return null;
+  return resolve(v);
+}
+
 /** `<home>/.local/share/guildwise/toolchains`: the only place stack tools are installed. */
-export function toolchainsRoot(home: string = accountHome()): string {
-  return join(home, ...TOOLCHAINS_REL);
+export function toolchainsRoot(home?: string): string {
+  if (home === undefined) {
+    const mock = mockToolchainsRoot();
+    if (mock) return mock;
+  }
+  return join(home ?? accountHome(), ...TOOLCHAINS_REL);
 }
 
 /** tool-pin-lib S2: where downloads are checked and unpacked, next to the tool folder (`<root>.stage`). */
@@ -80,8 +95,32 @@ export interface Archive {
    * with a complete install (Playwright's `INSTALLATION_COMPLETE`).
    */
   markers?: string[];
+  /**
+   * Top-level entries (relative names, after `strip`) of the unpacked content to keep; every other entry is removed
+   * before the markers and the move. Each must be there (pnpm's native binary from `@pnpm/exe.<target>`, merged beside
+   * the wrapper package without its `package.json`).
+   */
+  keep?: string[];
   /** Link name in `<root>/bin` -> path relative to the install folder. */
   bins?: Record<string, string>;
+  /**
+   * A Gradle wrapper distribution (`gradle-wrapper.ts`): the one exception to "installs nowhere but the toolchains root".
+   * It goes into the agents' Gradle cache in the wrapper's own layout; `placeWrapperDist` checks that target itself.
+   */
+  wrapper?: WrapperTarget;
+}
+
+/** Where a Gradle wrapper distribution goes (checked again against the archive's URL before anything is written). */
+export interface WrapperTarget {
+  /** The agents' GRADLE_USER_HOME. */
+  userHome: string;
+  /** The runner-owned folder of the record and the locks. */
+  stateDir: string;
+  /** The wrapper's folder in the project (messages only). */
+  dir: string;
+  distName: string;
+  hash: string;
+  repoSum?: string;
 }
 
 /** A command run as the runner user after the downloads (`uv python install`, `rustup-init -y`). */
@@ -138,6 +177,8 @@ export interface UserInstallDeps {
   };
   /** The staging lock's clock, wait and pid check (tests); real defaults when absent. */
   stageLock?: Partial<StageLockDeps>;
+  /** Install into this folder instead of the toolchains root (the runner's private gh). Must be inside the account home. */
+  root?: string;
 }
 
 /**
@@ -228,7 +269,7 @@ export function defaultUserInstallDeps(): UserInstallDeps {
  * The account check: never as root, and only when `$HOME` is the runner account's own home (a foreign HOME would put
  * tools into another user's folder). Returns the toolchains root.
  */
-export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accountHome'>): string {
+export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accountHome' | 'root'>): string {
   if (deps.uid() === 0)
     throw new UserInstallError('refused: Guildwise never installs stack tools as root (uid 0)');
   const passwd = resolve(deps.accountHome());
@@ -237,6 +278,12 @@ export function checkAccount(deps: Pick<UserInstallDeps, 'uid' | 'home' | 'accou
     throw new UserInstallError(
       `refused: HOME (${home}) is not the runner account's home (${passwd}); tools go only into the runner's own home`,
     );
+  if (deps.root !== undefined) {
+    const own = resolve(deps.root);
+    if (own === passwd || !own.startsWith(passwd + sep))
+      throw new UserInstallError(`refused: ${own} is not inside the runner account's home (${passwd})`);
+    return own;
+  }
   return toolchainsRoot(passwd);
 }
 
@@ -340,6 +387,7 @@ async function installArchive(
   deps: UserInstallDeps,
   log: (l: string) => void,
 ): Promise<void> {
+  if (a.wrapper) return placeWrapperDist(a, deps, log);
   httpsOnly(a.url);
   if (!/^[\w.+-]+$/.test(a.tool) || !/^[\w.+-]+$/.test(a.version))
     throw new UserInstallError(`bad tool or version name: ${a.tool} ${a.version}`);
@@ -403,6 +451,14 @@ async function installArchive(
             if (!only || !statSync(only).isDirectory())
               throw new UserInstallError(`${basename(file)} does not have a single top-level folder`);
             content = only;
+          }
+          if (a.keep) {
+            for (const k of a.keep) {
+              if (!/^[\w.-]+$/.test(k)) throw new UserInstallError(`bad keep name ${k}`);
+              if (!exists(join(content, k))) throw new UserInstallError(`${basename(file)} has no ${k}`);
+            }
+            for (const name of readdirSync(content))
+              if (!a.keep.includes(name)) rmSync(join(content, name), { recursive: true, force: true });
           }
           for (const m of a.markers ?? []) {
             if (!/^[\w.-]+$/.test(m)) throw new UserInstallError(`bad marker name ${m}`);

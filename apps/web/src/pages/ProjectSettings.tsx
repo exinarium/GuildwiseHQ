@@ -14,9 +14,11 @@ import { DesignGatePanel } from '../components/DesignGatePanel.tsx';
 import { EnvironmentsPointer } from '../components/environments/Pointer.tsx';
 import { FullSuitePanel } from '../components/FullSuitePanel.tsx';
 import { GraphStatusPanel } from '../components/GraphStatusPanel.tsx';
+import { LocalCodeStatus } from '../components/LocalCodeStatus.tsx';
 import { ManualQaPanel } from '../components/ManualQaPanel.tsx';
 import { McpServersPanel } from '../components/McpServersPanel.tsx';
 import { MembersPanel } from '../components/MembersPanel.tsx';
+import { MergeCheckSwitchPanel } from '../components/MergeCheckSwitchPanel.tsx';
 import { MergePolicyPanel } from '../components/MergePolicyPanel.tsx';
 import { OwnerApprovalPanel } from '../components/OwnerApprovalPanel.tsx';
 import { PhasesPanel } from '../components/PhasesPanel.tsx';
@@ -26,7 +28,9 @@ import { ProjectPolicyPanel } from '../components/ProjectPolicyPanel.tsx';
 import { ProjectWorkflows } from '../components/ProjectWorkflows.tsx';
 import { ProviderAccountPanel } from '../components/ProviderAccountPanel.tsx';
 import { PrReviewCapPanel } from '../components/PrReviewCapPanel.tsx';
+import { PrReviewRepoSettingsPanel } from '../components/PrReviewRepoSettingsPanel.tsx';
 import { ReferenceReposPanel } from '../components/ReferenceReposPanel.tsx';
+import { RegressionScopePanel } from '../components/RegressionScopePanel.tsx';
 import { ReleaseDocsPrepPanel } from '../components/ReleaseDocsPrepPanel.tsx';
 import { RepoAccessControl } from '../components/RepoAccessControl.tsx';
 import { RepoComponentRulesControl } from '../components/RepoComponentRulesControl.tsx';
@@ -41,6 +45,7 @@ import { RepoSyncLine } from '../components/RepoSync.tsx';
 import { ReviewSettingsPanel } from '../components/ReviewSettingsPanel.tsx';
 import { Reword } from '../components/Reword.tsx';
 import { SecondReviewerPanel } from '../components/SecondReviewerPanel.tsx';
+import { SuiteRunsPanel } from '../components/SuiteRunsPanel.tsx';
 import { TestServicesPanel } from '../components/TestServicesPanel.tsx';
 import { UsageLimitBanner } from '../components/UsageLimitBanner.tsx';
 import {
@@ -59,6 +64,7 @@ import {
   useToast,
 } from '../components/ui.tsx';
 import { WorkingBranchControl } from '../components/WorkingBranchControl.tsx';
+import { useSoleWorkstationCli } from '../components/workstations/RunnerCommand.tsx';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { money } from '../lib/money.ts';
 import { useBusinessView } from '../lib/orgMode.ts';
@@ -91,6 +97,7 @@ export function ProjectSettings() {
   const projectKey = projectList.data?.find((p) => p.id === id)?.key ?? project?.key;
   const traits = useProjectWorkflowTraits(project?.id, project?.workflowKey);
   const business = useBusinessView();
+  const soleWs = useSoleWorkstationCli();
   // The repository, branch, environment and merge sections show whenever the project uses repositories, in every view.
   const repoUi = traits.usesRepos;
   const canConvert = useCanConvert(project);
@@ -241,7 +248,7 @@ export function ProjectSettings() {
                 onChange={(e) => setLanding(e.target.value as 'merge' | 'pr')}
               >
                 <option value="merge">{COMPLETION_ACTION_LABELS.merge.label} (no pull request)</option>
-                <option value="pr">Pull request I approve</option>
+                {!activeRepos.some((r) => r.local) && <option value="pr">Pull request I approve</option>}
               </Select>
             )}
             {repoUi && (
@@ -268,7 +275,7 @@ export function ProjectSettings() {
                   Remove finished card branches
                   <span className="block text-xs text-subtle">
                     Repository hygiene deletes the branch of a done or cancelled card, on the git host and on
-                    the workstation, once its work is in the working branch or its pull request is closed.
+                    the computer, once its work is in the working branch or its pull request is closed.
                     Branches with work found nowhere else, and open pull requests, are never touched.
                   </span>
                 </span>
@@ -329,7 +336,9 @@ export function ProjectSettings() {
                             </Badge>
                           )}
                         </span>
-                        <span className="block font-mono text-xs break-all text-subtle">{r.remoteUrl}</span>
+                        {!r.local && (
+                          <span className="block font-mono text-xs break-all text-subtle">{r.remoteUrl}</span>
+                        )}
                       </span>
                       <Button
                         variant="danger-ghost"
@@ -340,13 +349,19 @@ export function ProjectSettings() {
                         Remove
                       </Button>
                     </div>
-                    {traits.usesRepos && (
+                    <LocalCodeStatus
+                      projectId={id}
+                      projectName={project?.name ?? ''}
+                      repo={r}
+                      canMove={project?.myRole === 'owner' || canConvert}
+                    />
+                    {traits.usesRepos && !r.local && (
                       <RepoProviderControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
-                    {traits.usesRepos && (
+                    {traits.usesRepos && !r.local && (
                       <RepoAccessControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
-                    {traits.usesRepos && (
+                    {traits.usesRepos && !r.local && (
                       <RepoPrOnlyControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
                     {traits.usesRepos && (
@@ -356,7 +371,7 @@ export function ProjectSettings() {
                         canEdit={project?.myRole === 'owner' || canConvert}
                       />
                     )}
-                    {traits.usesRepos && <RepoReviewerTokenStatus repo={r} />}
+                    {traits.usesRepos && <RepoReviewerTokenStatus repo={r} w={soleWs} />}
                     {traits.usesRepos && (
                       <RepoProjectPathControl projectId={id} repo={r} isOwner={project?.myRole === 'owner'} />
                     )}
@@ -536,6 +551,22 @@ export function ProjectSettings() {
             canChange={project.myRole === 'owner' || canConvert}
             repos={activeRepos}
           />
+          <SuiteRunsPanel projectId={id} />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="regression-scope" className="scroll-mt-20">
+          <RegressionScopePanel
+            projectId={id}
+            project={project}
+            catalogs={q.data?.regressionCatalogs ?? []}
+            canChange={project.myRole === 'owner' || canConvert}
+          />
+        </div>
+      )}
+      {project && repoUi && (
+        <div id="merge-check" className="scroll-mt-20">
+          <MergeCheckSwitchPanel projectId={id} project={project} />
         </div>
       )}
       {project && repoUi && (
@@ -574,6 +605,15 @@ export function ProjectSettings() {
       {project && activeRepos.some((r) => r.prOnly) && (
         <div id="pr-review-cap" className="scroll-mt-20">
           <PrReviewCapPanel projectId={id} project={project} canChange={project.myRole === 'owner'} />
+        </div>
+      )}
+      {project && activeRepos.some((r) => r.prOnly) && (
+        <div id="pr-review-repos" className="scroll-mt-20">
+          <PrReviewRepoSettingsPanel
+            projectId={id}
+            repos={activeRepos.filter((r) => r.prOnly)}
+            canChange={project.myRole === 'owner'}
+          />
         </div>
       )}
       {project && activeRepos.some((r) => r.prOnly) && (

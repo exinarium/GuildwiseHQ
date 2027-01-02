@@ -58,6 +58,15 @@ export const journeyProjectors: Record<string, Projector> = {
     await addRef(tx, p.recordId, p.kind, p.ref, p.label ?? null, e.createdAt);
   },
 
+  JourneyRecordRenamed: async (tx, e) => {
+    const p = ev<'JourneyRecordRenamed'>(e).payload;
+    await exec(tx, 'UPDATE journey_records SET display_name=$2, updated_at=$3 WHERE id=$1', [
+      p.recordId,
+      p.displayName,
+      e.createdAt,
+    ]);
+  },
+
   JourneyRecordClosed: async (tx, e) => {
     const p = ev<'JourneyRecordClosed'>(e).payload;
     await exec(tx, `UPDATE journey_records SET status='closed', updated_at=$2 WHERE id=$1`, [
@@ -153,12 +162,11 @@ export const journeyProjectors: Record<string, Projector> = {
 
   JourneyStepCompleted: async (tx, e) => {
     const p = ev<'JourneyStepCompleted'>(e).payload;
-    await exec(tx, `UPDATE journey_step_runs SET status=$3, ended_at=$4 WHERE instance_id=$1 AND visit=$2`, [
-      p.instanceId,
-      p.visit,
-      p.result,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE journey_step_runs SET status=$3, ended_at=$4, outcome=$5, failure_reason=$6 WHERE instance_id=$1 AND visit=$2`,
+      [p.instanceId, p.visit, p.result, e.createdAt, p.outcome ?? null, p.reason ?? null],
+    );
   },
 
   JourneyStepPlaybookStarted: async (tx, e) => {

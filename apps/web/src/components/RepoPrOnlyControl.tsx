@@ -3,10 +3,10 @@ import { useSetRepoPrOnly } from '../api/queries/forges.ts';
 import { Badge, ErrorBox } from './ui.tsx';
 
 const PROBLEM_TEXT: Record<PrReviewProblem, string> = {
-  no_clone: 'No workstation has a clone of this repository yet.',
-  old_runner: 'The runner on the workstation with the clone needs an update.',
+  no_clone: 'No computer has a clone of this repository yet.',
+  old_runner: 'The Guildwise app on the computer with the clone needs an update.',
   unsupported: 'PR-only review is not available for this git host yet.',
-  not_connected: 'The workstation is not signed in to the git host.',
+  not_connected: 'The computer is not signed in to the git host.',
   error: 'The open pull requests could not be listed.',
 };
 

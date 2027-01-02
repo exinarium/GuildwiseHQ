@@ -5,6 +5,7 @@ import { isSafeGitRef, normalizeRemoteUrl, type PostAsPlan, postAsFor } from '@a
 import { devopsWrittenFolderOf } from '../box/grant-record.ts';
 import { APP_GIT_MARKER, tripwireMessage } from '../forge/app-repos.ts';
 import { APP_TOKEN_ENV } from '../forge/http.ts';
+import { repoLimit } from '../forge/repo-limit.ts';
 import { type SshEnv, sshGitAuth } from '../forge/ssh.ts';
 import { redact } from '../secrets/redact.ts';
 import type { FileReader } from './dco.ts';
@@ -12,6 +13,7 @@ import { isProtectedBranchRejection, withPushReport } from './gh.ts';
 import {
   appPushEntry,
   casUpdateRef,
+  cleanEmptyRefs,
   GitError,
   type GitOptions,
   type GitResult,
@@ -391,6 +393,8 @@ export async function ingest(
   // always fetched: a failed fetch can leave a commit whose tree is incomplete, so presence proves nothing (git's own
   // connectivity check skips the transfer when the whole closure is already here)
   const ref = `refs/guildwise/ingest/${sha}`;
+  // GWP-480: the source is the main clone; an empty ref file a sandbox left there breaks the fetch
+  cleanEmptyRefs(mr.clone);
   const f = await gitIn(
     mr,
     [...FILE_FETCH, 'fetch', '--no-tags', '--no-write-fetch-head', mr.clone, `+${sha}:${ref}`],
@@ -616,6 +620,9 @@ export async function pushFrom(
       stderr: 'the push target (origin of the merge repository) could not be read',
       exitCode: 1,
     };
+  // where the team may work on GitHub: refused before any network call
+  const limit = repoLimit('push', url);
+  if (!limit.ok) return { stdout: '', stderr: limit.message, exitCode: 1 };
   const app = appPushEntry(mr.path, url);
   const normalized = normalizeRemoteUrl(url);
   const getAuth = async (): Promise<Auth> => (creds.auth ? creds.auth(url) : { args: [], env: {} });
@@ -696,12 +703,15 @@ export async function pushFastForwardFrom(
 }
 
 /** `git push origin --delete <branch>` from the private repository (with a lease on `lease` when given). */
-export function pushDeleteFrom(
+export async function pushDeleteFrom(
   mr: MergeRepo,
   branch: string,
   auth?: Auth,
   lease?: string,
 ): Promise<GitResult> {
+  const url = (await gitIn(mr, ['remote', 'get-url', 'origin'])).stdout.trim();
+  const limit = repoLimit('push', url);
+  if (!limit.ok) return { stdout: '', stderr: limit.message, exitCode: 1 };
   return gitIn(
     mr,
     [

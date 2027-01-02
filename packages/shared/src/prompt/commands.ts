@@ -12,6 +12,13 @@ export const AOM_NO_PIPES_NOTE =
 
 /** The exact `aom` command line an agent runs to report `outcome` (docs/ARCHITECTURE.md section 13.4). */
 export function commandForOutcome(outcome: BriefOutcome): string {
+  // A design review (code v9) shares the ids `approve` and `send_back` with the code review and the approval steps.
+  if (outcome.data === 'designReview') {
+    if (outcome.id === 'approve')
+      return 'aom design-review approve --note "<why the design meets the card>" --checklist-file <criteria.json>   # [{ "criterion", "verdict": "addressed|missing|unclear", "note" }], one per acceptance criterion';
+    if (outcome.id === 'send_back')
+      return 'aom design-review send-back --reason "<what is missing or wrong>" [--reason "<another gap>"]... [--checklist-file <criteria.json>] [--note "<more>"]';
+  }
   switch (outcome.id) {
     case 'planned':
       return 'aom plan --note "<planning note for the architect: affected areas and files, relevant docs, overlaps with other cards, what you grouped and why>"';
@@ -46,7 +53,7 @@ export function commandForOutcome(outcome: BriefOutcome): string {
     case 'finalized':
       return 'aom finalize --note "<note>" --checklist-file <checklist.json>   # the requirement checklist: every requirement and acceptance criterion with class (required|optional), verdict (met|not_met|deferred) and reason; runs the card\'s own completion action; never pass --action, only the manager changes it';
     case 'devops_done':
-      return 'aom devops-done --summary "<what you did>" --command "<command you ran>"';
+      return 'aom devops-done --summary "<what you did>" --command "<command you ran>"   # or --summary-file <scratch>/devops-summary.md --commands-file <scratch>/devops-commands.txt when the text has paths, $, ~ or backticks';
     case 'devops_not_needed':
       return 'aom devops-not-needed --checked "<one line: what you checked and what you found>"';
     case 'devops_approval':
@@ -74,13 +81,13 @@ export function commandForOutcome(outcome: BriefOutcome): string {
     case 'mail_draft_fail':
       return 'aom report mail-draft-fail --note "<why no reply can be written>"';
     case 'spec_card_done':
-      return 'aom report spec-card --file <fields.json>   # { "fields": { "<missing field key>": "<text>", ... } }; to find the repository: { "repo": "<name>", "fields": {...} } or { "split": [ { "title", "repo", "fields", "dependsOn": [1] }, ... ] }';
+      return 'aom report spec-card --file <fields.json>   # { "fields": { "<missing field key>": "<text>", ... } }; to find the repository: { "repo": "<name>", "fields": {...} } or { "split": [ { "title", "repo", "fields", "dependsOn": [1] }, ... ] } (dependsOn: a number needs that card\'s code; { "child": 1, "kind": "order" } only merges after it and is built now)';
     case 'spec_card_fail':
       return 'aom report spec-card-fail --note "<why the card cannot be specified and what the manager must say>"';
     case 'batch_done':
       return 'aom batch done --note "<the cards you created and why this split>"';
     case 'batch_ask':
-      return 'aom batch ask --text "<one precise question>" [--option "<answer a>"]... [--recommend <n>]';
+      return 'aom batch ask --text "<one precise question>" --option "<answer a>" --option "<answer b>"... --recommend <n> --why "<one line>"';
     case 'batch_skip':
       return 'aom batch skip --note "<why this ticket needs no card>"';
     case 'batch_fail':
@@ -97,4 +104,8 @@ export function commandForOutcome(outcome: BriefOutcome): string {
 }
 
 export const QUESTION_COMMAND =
-  'aom question --text "<question>" [--option "<answer a>"]... [--recommend <n>] --doing "<what you were doing>"';
+  'aom question --text "<question>" --option "<answer a>" --option "<answer b>"... --recommend <n> --why "<one line>" --doing "<what you were doing>"';
+
+/** How a question must be put so the owner can answer it without typing. */
+export const QUESTION_CHOICES_NOTE =
+  'A question needs at least two --option values that together cover every answer the owner can want, --recommend <n> (counting from 0) for the one you advise and --why with the reason in one line; a question without them is refused.';

@@ -513,8 +513,8 @@ export const phaseProjectors: Record<string, Projector> = {
       await exec(
         tx,
         `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow,
-           started_at, ba_task_id, account_key)
-         VALUES ($1,$2,$3,$4,NULL,'ba_task',NULL,'starting',$5,$6,false,$7,$8,$9)
+           started_at, ba_task_id, account_key, reserved)
+         VALUES ($1,$2,$3,$4,NULL,'ba_task',NULL,'starting',$5,$6,false,$7,$8,$9,$10)
          ON CONFLICT (id) DO NOTHING`,
         [
           p.shiftId,
@@ -526,11 +526,13 @@ export const phaseProjectors: Record<string, Projector> = {
           e.createdAt,
           p.taskId,
           p.accountKey ?? null,
+          p.reserved === true,
         ],
       );
     await exec(
       tx,
-      `UPDATE ba_tasks SET status='running', agent_id=$2, shift_id=$3, updated_at=$4 WHERE id=$1`,
+      `UPDATE ba_tasks SET status='running', agent_id=$2, shift_id=$3, updated_at=$4, wait_reason=NULL, wait_since=NULL
+        WHERE id=$1`,
       [p.taskId, p.agentId, p.shiftId, e.createdAt],
     );
     // Batch intake: the item is being read by the BA.
@@ -541,11 +543,24 @@ export const phaseProjectors: Record<string, Projector> = {
     );
   },
 
+  // Why a queued BA task waits, and since when (kept while the reason stays the same).
+  BaTaskWaiting: async (tx, e) => {
+    const p = ev<'BaTaskWaiting'>(e).payload;
+    await exec(
+      tx,
+      `UPDATE ba_tasks SET wait_reason=$2::text,
+              wait_since = CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(wait_since, $3) END
+        WHERE id=$1`,
+      [p.taskId, p.reason, e.createdAt],
+    );
+  },
+
   BaTaskRequeued: async (tx, e) => {
     const p = ev<'BaTaskRequeued'>(e).payload;
     await exec(
       tx,
-      `UPDATE ba_tasks SET status='queued', shift_id=NULL, agent_id=NULL, attempts = attempts + $4::int, note=$2, updated_at=$3
+      `UPDATE ba_tasks SET status='queued', shift_id=NULL, agent_id=NULL, attempts = attempts + $4::int, note=$2, updated_at=$3,
+              wait_reason=NULL, wait_since=NULL
         WHERE id=$1`,
       [p.taskId, p.reason, e.createdAt, p.attempt ? 1 : 0],
     );
@@ -558,12 +573,11 @@ export const phaseProjectors: Record<string, Projector> = {
 
   BaTaskCompleted: async (tx, e) => {
     const p = ev<'BaTaskCompleted'>(e).payload;
-    await exec(tx, `UPDATE ba_tasks SET status=$2, note=COALESCE($3, note), updated_at=$4 WHERE id=$1`, [
-      p.taskId,
-      p.status,
-      p.note ?? null,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE ba_tasks SET status=$2, note=COALESCE($3, note), updated_at=$4, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
+      [p.taskId, p.status, p.note ?? null, e.createdAt],
+    );
     // Batch intake: a task the server gave up on (no BA, failed attempts) fails its item; the owner can retry.
     if (p.status === 'fallback' || p.status === 'failed')
       await exec(

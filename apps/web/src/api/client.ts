@@ -14,6 +14,13 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * True when the person cancelled "Confirm it's you" (or the question came back unanswered): the guarded request was
+ * refused, and the caller should return to the button that asked for it instead of showing an error.
+ */
+export const isStepUpRefused = (e: unknown): boolean =>
+  e instanceof ApiError && e.code === 'step_up_required';
+
 export type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
 
 /**
@@ -47,11 +54,19 @@ export async function api<T>(method: Method, path: string, body?: unknown, schem
   }
 }
 
+/** The phone width of `useIsMobile`: a coarse hint of where a Desk decision is made (phone or computer). */
+const PHONE_QUERY = '(max-width: 767.98px)';
+
+export function deviceHint(): 'phone' | 'computer' {
+  return typeof window !== 'undefined' && window.matchMedia?.(PHONE_QUERY).matches ? 'phone' : 'computer';
+}
+
 async function send<T>(method: Method, path: string, body?: unknown, schema?: ZodType<T>): Promise<T> {
   const init: RequestInit = { method, credentials: 'include', headers: { accept: 'application/json' } };
   // This tab's organization (section 5): every request says which one it is for.
   const org = getActiveOrgId();
   if (org) (init.headers as Record<string, string>)['x-aom-org'] = org;
+  (init.headers as Record<string, string>)['x-aom-device'] = deviceHint();
   if (method !== 'GET' && method !== 'DELETE') {
     (init.headers as Record<string, string>)['content-type'] = 'application/json';
     init.body = JSON.stringify(body ?? {});

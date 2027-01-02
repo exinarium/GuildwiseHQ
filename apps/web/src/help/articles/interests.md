@@ -22,7 +22,7 @@ To create an interest:
 3. Fill in:
    - **Name** and **Description** (markdown: the angle, what to include, the level).
    - **What to collect**: Articles, Videos and/or Podcasts, and **Max total items per run**.
-   - **Run schedule: when it scans**: a preset ("Daily at 07:00") or a custom cron, the time zone and **Look back (hours)**, or tick **Only when I press Run now** for manual scans.
+   - **Run schedule: when it scans**: a preset ("Daily at 07:00") or a custom cron, the time zone and **Look back (hours)**, or tick **Only when I press Run scan** for manual scans.
    - **Deliver**: **As one digest at set times** (for example weekdays at 07:00) or **As soon as a run finishes**.
    - **Preferred agents**: a scout, curator, researcher and fact checker (a soft preference: any qualified agent takes the run at once).
 4. Click **Create interest**.

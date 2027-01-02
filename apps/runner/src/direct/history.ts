@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
+import { trimHistoryMessages } from '@aom/shared';
 
 export interface HistoryMessage {
   role: 'user' | 'assistant';
@@ -18,6 +19,8 @@ export interface HistoryMessage {
 
 const MAX_MESSAGES = 40;
 const MAX_CHARS = 60_000;
+/** The pinned first user message, on its own budget (a new session's first message holds the context and the history). */
+const MAX_FIRST_CHARS = 100_000;
 const ID = /^direct-[0-9a-f-]{36}$/;
 
 /**
@@ -51,12 +54,12 @@ export class ChatHistory {
 
   save(id: string, messages: HistoryMessage[]): void {
     if (!ID.test(id)) return;
-    let kept = messages.slice(-MAX_MESSAGES);
-    let total = kept.reduce((n, m) => n + m.content.length, 0);
-    while (kept.length > 2 && total > MAX_CHARS) {
-      total -= kept[0]?.content.length ?? 0;
-      kept = kept.slice(1);
-    }
+    // the shared trim rule: the first user message and the newest are kept, the gap is marked with its count
+    const kept = trimHistoryMessages(messages, {
+      maxMessages: MAX_MESSAGES,
+      maxChars: MAX_CHARS,
+      maxFirstChars: MAX_FIRST_CHARS,
+    });
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const file = join(this.dir, `${id}.json`);
     writeFileSync(file, JSON.stringify(kept), { mode: 0o600 });

@@ -8,6 +8,7 @@ import {
   type IntegrationCommandResult,
   type IntegrationConnectPayload,
   type IntegrationInputPayload,
+  type IntegrationInstallPayload,
   type IntegrationKindId,
   type IntegrationRequestPayload,
   type IntegrationSessionMsg,
@@ -21,6 +22,7 @@ import {
 } from '@aom/shared';
 import { AppCommands } from '../apps/commands.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { EnvelopeError, type RunnerKeys } from '../secrets/keys.ts';
 import { redact, registerSecret, unregisterSecret } from '../secrets/redact.ts';
 import { type AuditEntry, AuditLog } from './audit-log.ts';
@@ -91,10 +93,9 @@ export interface IntegrationServiceDeps {
 type Entry = Omit<AuditEntry, 'result' | 'detail'>;
 
 const REFUSED = {
-  allowWebOff:
-    'Turned off on this workstation. Run `guildwise-runner integrations allow-web on` there to allow it.',
+  allowWebOff: `Turned off on this computer. Run \`${cliHint('integrations allow-web on')}\` there to allow it.`,
   machineScope: (primary: string) =>
-    `This sign-in is shared by every pairing on this machine. Connect it from ${primary} or from a terminal on the workstation.`,
+    `This sign-in is shared by every pairing on this machine. Connect it from ${primary} or from a terminal on the computer.`,
 };
 
 /**
@@ -137,9 +138,7 @@ export class IntegrationService {
     if (machine && (p.machineScopeFromWeb === 'never' || !p.primaryPairing))
       return {
         error: REFUSED.machineScope(
-          p.machineScopeFromWeb === 'never'
-            ? 'a terminal on this workstation'
-            : "the machine's primary pairing",
+          p.machineScopeFromWeb === 'never' ? 'a terminal on this computer' : "the machine's primary pairing",
         ),
         code: 'machine_scope',
       };
@@ -222,8 +221,13 @@ export class IntegrationService {
           return await this.test(CommandPayloadSchemas['integration.test'].parse(payload));
         case 'integration.remove':
           return await this.remove(CommandPayloadSchemas['integration.remove'].parse(payload));
+        case 'integration.install':
+          return await this.install(CommandPayloadSchemas['integration.install'].parse(payload));
         default:
-          return { error: 'This command is not supported by this runner version.', code: 'unsupported' };
+          return {
+            error: 'This command is not supported by this Guildwise app version.',
+            code: 'unsupported',
+          };
       }
     } catch (err) {
       return {
@@ -374,7 +378,7 @@ export class IntegrationService {
       });
     if (live.length >= MAX_SESSIONS)
       return this.done(entry, {
-        error: 'Two sign-ins are already running on this workstation. Finish one first.',
+        error: 'Two sign-ins are already running on this computer. Finish one first.',
         code: 'busy',
       });
     const spec = await adapter.begin(p.instance, p.method, p.pre ?? {});
@@ -478,12 +482,34 @@ export class IntegrationService {
     const entry = { kind: p.kind, instance: p.instance, op: 'remove' as const, via: 'web' as const };
     const adapter = this.adapterFor(p.kind);
     if (!adapter) return this.done(entry, { error: 'Unknown integration.', code: 'unsupported' });
-    const refused = this.refusal(adapter.scopeOf() === 'machine');
+    // signing the main Codex / Gemini login out changes the machine, like signing it in: the machine-wide policy
+    const mainLogin = adapter instanceof LoginRuntimeIntegration && p.instance === '';
+    const refused = this.refusal(mainLogin || adapter.scopeOf() === 'machine');
     if (refused) {
       this.audit.write({ ...entry, result: 'refused', detail: refused.code ?? '' });
       return refused;
     }
     const out = await adapter.remove(p.instance);
+    const result = this.done(entry, out);
+    void this.report(true);
+    return result;
+  }
+
+  /** Installs a missing AI runtime for the runner user (it changes the machine: the same policy as a machine login). */
+  private async install(p: IntegrationInstallPayload): Promise<IntegrationCommandResult> {
+    const entry = { kind: p.kind, instance: '', op: 'install' as const, via: 'web' as const };
+    const adapter = this.adapterFor(p.kind);
+    if (!adapter?.install)
+      return this.done(entry, {
+        error: 'This Guildwise app cannot install it from the app.',
+        code: 'unsupported',
+      });
+    const refused = this.refusal(true);
+    if (refused) {
+      this.audit.write({ ...entry, result: 'refused', detail: refused.code ?? '' });
+      return refused;
+    }
+    const out = await adapter.install();
     const result = this.done(entry, out);
     void this.report(true);
     return result;

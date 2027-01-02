@@ -32,7 +32,7 @@ function setup() {
       run: async (p) => {
         created.push(p);
         return createResult
-          ? { ok: false, error: 'gh is not installed on this workstation' }
+          ? { ok: false, error: 'gh is not installed on this computer' }
           : { ok: true, remoteUrl: 'x', localPath: join(root, 'made') };
       },
     },
@@ -138,7 +138,7 @@ describe('repo.clone', () => {
     const { root, cloner, created } = setup();
     const r = await cloner.run(payload(join(tmp(), 'nope.git')));
     expect(r).toMatchObject({ ok: false, state: 'failed' });
-    expect(r.error).toContain('does not exist, or this workstation has no access');
+    expect(r.error).toContain('does not exist, or this computer has no access');
     expect(r.error).toContain('Create new');
     expect(created).toEqual([]);
     expect(readdirSync(root)).toEqual([]);

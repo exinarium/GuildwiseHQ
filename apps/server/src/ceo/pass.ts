@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import {
   CEO_OUTCOME,
+  CEO_READ_BOX_CAPABILITY,
   type CeoShift,
   floorDigestIsEmpty,
   floorReportDue,
   isHandoverReason,
+  type ReadRepo,
   type ServerToRunnerOf,
   type ShiftBrief,
   streamId,
@@ -16,11 +18,16 @@ import type { Ctx } from '../context.ts';
 import { exec, one, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { subjectProjectPaused } from '../dispatcher/project-hold.ts';
-import { agentSpecFor, shiftVault } from '../runner-gateway/brief.ts';
-import { buildCeoBrief } from './brief.ts';
+import { ceoName } from '../push/ceo-name.ts';
+import { agentSpecFor, shiftVaults } from '../runner-gateway/brief.ts';
+import { projectReadRepos } from '../runner-gateway/read-repos.ts';
+import { sendShiftStartMessage } from '../runner-gateway/shift-start.ts';
+import { buildCeoBrief, ceoReadableText } from './brief.ts';
 import { carrierProject } from './carrier.ts';
+import { ageDecisionMemories } from './decision-memory.ts';
 import { buildFloorDigest } from './digest.ts';
 import { ceoGate } from './gate.ts';
+import { OPERATOR_MESSAGE_REASON, snapshotKeyBatch } from './key-chat.ts';
 import { closeEpisodeNotice, closeSupersededNotices } from './notice-supersede.ts';
 import { notifyOwner } from './notify.ts';
 import { checkOrgBudget } from './orgbudget.ts';
@@ -66,6 +73,7 @@ async function buildCeoShiftStart(
   wakes: Row[],
   purpose: 'wake' | 'review',
   localDate?: string,
+  workstationId?: string,
 ): Promise<ShiftStartPayload | null> {
   const role = await loadRole(ctx.pool, agent.org_id, agent.role_key, agent.role_version);
   if (!role) return null;
@@ -73,11 +81,20 @@ async function buildCeoShiftStart(
   const project = projectId
     ? await one(ctx.pool, 'SELECT * FROM projects WHERE id=$1', [projectId])
     : undefined;
-  const { text, reasons } = await buildCeoBrief(ctx, ceo, agent, wakes, purpose, localDate);
+  // GWP-600: the read box only where the CEO's workstation can hold it; the code of the batch's projects only (server
+  // records: wake subjects, repository rows and the workstation's capabilities, never any wake text)
+  const readBox = workstationId ? await ceoReadBoxOffered(ctx, workstationId) : false;
+  const readRepos = readBox ? await ceoReadRepos(ctx, agent.org_id as string, wakes) : [];
+  const built = await buildCeoBrief(ctx, ceo, agent, wakes, purpose, localDate);
+  const reasons = built.reasons;
+  const text = readBox ? `${built.text}\n\n${ceoReadableText(readRepos.map((r) => r.name))}` : built.text;
   const maxMinutes = purpose === 'review' ? CEO_REVIEW_MAX_MINUTES : CEO_WAKE_MAX_MINUTES;
   const handover = purpose === 'wake' && wakes.some((w) => isHandoverReason(String(w.reason)));
   const m = modelFor(ceo, purpose === 'review' ? 'review' : handover ? 'handover' : 'wake');
-  const spec = await agentSpecFor(ctx, agent);
+  // The CEO's configured model is its own route; the workstation's switch replaces it (GWP-462).
+  const spec = await agentSpecFor(ctx, agent, {
+    own: { runtime: agent.runtime as string, model: m.model, ...(m.effort ? { effort: m.effort } : {}) },
+  });
   const ceoShift: CeoShift = {
     purpose,
     batchId,
@@ -130,21 +147,73 @@ async function buildCeoShiftStart(
     standingOrders: [],
     ledger: [],
   };
-  const vault = projectId ? await shiftVault(ctx, agent, projectId) : null;
+  // `vault` stays the one vault writes go to; `vaults` lists every vault the shift reads (the organization vault and
+  // the project's own), as for a question shift of the same project.
+  const vaults = projectId ? await shiftVaults(ctx, agent, projectId) : { vault: null };
   return {
     shiftId,
     claimId: randomUUID(),
     kind: 'ceo',
-    agent: { ...spec, model: m.model, effort: m.effort },
+    agent: spec,
     brief,
     worktree: null,
     prepare: { rebase: false },
     orgId: agent.org_id,
     maxShiftMinutes: maxMinutes,
-    ceo: ceoShift,
-    vault,
+    ceo: readBox ? { ...ceoShift, readBox: true } : ceoShift,
+    ...(readBox && readRepos.length ? { readRepos } : {}),
+    ...vaults,
     ...(await orgGraphScopeFor(ctx, agent.org_id).then((orgGraph) => (orgGraph ? { orgGraph } : {}))),
   };
+}
+
+/** GWP-600: does the CEO's workstation advertise the read box (`ceo-read-box:1`)? */
+export async function ceoReadBoxOffered(ctx: Ctx, workstationId: string): Promise<boolean> {
+  const caps = await one<{ capabilities: string[] | null }>(
+    ctx.pool,
+    'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
+    [workstationId],
+  );
+  return (caps?.capabilities ?? []).includes(CEO_READ_BOX_CAPABILITY);
+}
+
+/** GWP-600: at most this many repositories are sent to one CEO read box. */
+export const CEO_READ_REPOS_MAX = 8;
+
+/**
+ * GWP-600: the repositories a woken CEO shift may read: those of the projects its wakes are about (a card, a project, a Desk
+ * item, a deploy run), of this organization only, project repositories only, deduplicated, at most `CEO_READ_REPOS_MAX`.
+ * Only the subject columns of the wake rows are read, never their text.
+ */
+export async function ceoReadRepos(ctx: Ctx, orgId: string, wakes: Row[]): Promise<ReadRepo[]> {
+  const projects: string[] = [];
+  const add = (id: unknown) => {
+    if (typeof id === 'string' && !projects.includes(id)) projects.push(id);
+  };
+  const lookup: Record<string, string> = {
+    card: 'SELECT c.project_id AS id FROM cards c JOIN projects p ON p.id=c.project_id WHERE c.id=$1 AND p.org_id=$2',
+    project: 'SELECT id FROM projects WHERE id=$1 AND org_id=$2',
+    desk: 'SELECT d.project_id AS id FROM desk_items d JOIN projects p ON p.id=d.project_id WHERE d.id=$1 AND p.org_id=$2',
+    deploy_run:
+      'SELECT r.project_id AS id FROM deploy_runs r JOIN projects p ON p.id=r.project_id WHERE r.id=$1 AND p.org_id=$2',
+  };
+  for (const w of wakes) {
+    const sql = lookup[String(w.subject_kind ?? '')];
+    if (!sql || typeof w.subject_id !== 'string') continue;
+    try {
+      add((await one<{ id: string }>(ctx.pool, sql, [w.subject_id, orgId]))?.id);
+    } catch {
+      // a subject that does not resolve gives no code (the board is still read through `aom ceo`)
+    }
+  }
+  const out: ReadRepo[] = [];
+  for (const id of projects) {
+    for (const r of await projectReadRepos(ctx.pool, id)) {
+      if (out.length >= CEO_READ_REPOS_MAX) return out;
+      if (r.kind === 'project' && !out.some((o) => o.repoId === r.repoId)) out.push(r);
+    }
+  }
+  return out;
 }
 
 /** Has a CEO shift run (started) since `since`? */
@@ -161,7 +230,7 @@ async function ceoShiftSince(ctx: Ctx, orgId: string, since: Date): Promise<bool
 async function offlineNotice(
   ctx: Ctx,
   ceo: CeoState,
-  block: { reason: string; unreachable: boolean } | null,
+  block: { reason: string; unreachable: boolean; noHome?: boolean } | null,
   now: Date,
 ): Promise<void> {
   const waiting = await one<{ at: Date }>(
@@ -190,14 +259,19 @@ async function offlineNotice(
     `INSERT INTO ceo_flags (org_id, flag, value, at) VALUES ($1,'offline_notice','1',$2) ON CONFLICT DO NOTHING`,
     [ceo.orgId, now],
   );
+  const name = await ceoName(ctx.pool, ceo.orgId);
   await notifyOwner(ctx, ceo.orgId, {
     kind: 'urgent',
-    title: block.unreachable
-      ? `Your CEO is offline`
-      : `Your CEO is not running: ${block.reason}`.slice(0, 200),
-    text: block.unreachable
-      ? `Something urgent is waiting for your CEO, but it cannot work right now (${block.reason}). Items still reach your desk unchanged. Bring the workstation back online, or sign in again if the login expired.`
-      : `Something urgent has been waiting for your CEO for over 30 minutes and no shift was started: ${block.reason}. Items still reach your desk unchanged.`,
+    title: block.noHome
+      ? `${name} has no computer`
+      : block.unreachable
+        ? `${name} is offline`
+        : `${name} is not running: ${block.reason}`.slice(0, 200),
+    text: block.noHome
+      ? `Something urgent is waiting for ${name}, who has no computer to work on (${block.reason}). Items still reach your desk unchanged. Choose a computer for ${name} on ${name}'s page, or add one.`
+      : block.unreachable
+        ? `Something urgent is waiting for ${name}, who cannot work right now (${block.reason}). Items still reach your desk unchanged. Bring the computer back online, or sign in again if the login expired.`
+        : `Something urgent has been waiting for ${name} for over 30 minutes and no shift was started: ${block.reason}. Items still reach your desk unchanged.`,
     subject: 'offline',
   });
 }
@@ -231,10 +305,11 @@ async function failureNotice(
     [orgId, now],
   );
   const reason = lastError ?? 'unknown reason';
+  const name = await ceoName(ctx.pool, orgId);
   await notifyOwner(ctx, orgId, {
     kind: 'urgent',
-    title: `Your CEO cannot start: ${reason}`.slice(0, 200),
-    text: `The last ${streak} shifts of your CEO failed, so nothing it was woken for has been handled. Reason: ${reason}. Items still reach your desk unchanged. The CEO tries again by itself; the Overview shows the last error.`,
+    title: `${name} cannot start: ${reason}`.slice(0, 200),
+    text: `The last ${streak} shifts of ${name} failed, so nothing ${name} was woken for has been handled. Reason: ${reason}. Items still reach your desk unchanged. ${name} tries again by itself; the Overview shows the last error.`,
     subject: 'start_failed',
   });
 }
@@ -246,12 +321,13 @@ async function postMissedScheduledBriefs(ctx: Ctx, orgId: string, now: Date): Pr
     `SELECT id, subject_label, detail FROM ceo_wakes WHERE org_id=$1 AND status='pending' AND reason='scheduled_brief' AND created_at < $2`,
     [orgId, new Date(now.getTime() - FALLBACK_REVIEW_MS)],
   );
+  const name = late.length ? await ceoName(ctx.pool, orgId) : '';
   for (const w of late) {
     const d = (w.detail ?? {}) as { instructions?: string };
     await notifyOwner(ctx, orgId, {
       kind: 'needs_you',
       title: `${w.subject_label || 'A scheduled task'} was not carried out`.slice(0, 200),
-      text: `Your CEO could not run for two hours, so this scheduled task was skipped.\n\nWhat the schedule asked for:\n\n${d.instructions ?? ''}`,
+      text: `${name} could not run for two hours, so this scheduled task was skipped.\n\nWhat the schedule asked for:\n\n${d.instructions ?? ''}`,
       subject: `scheduled_brief:${w.id}`,
     });
     await exec(ctx.pool, `UPDATE ceo_wakes SET status='done', done_at=$2 WHERE id=$1`, [w.id, now]);
@@ -273,10 +349,55 @@ async function endStale(ctx: Ctx, now: Date): Promise<void> {
       const shift = await one(tx, `SELECT * FROM shifts WHERE id=$1 AND status <> 'ended'`, [s.id]);
       if (shift)
         await ctx.store.append(
-          await endCeoShift(tx, shift, 'lost', { error: 'the runner never reported on this shift', at: now }),
+          await endCeoShift(tx, shift, 'lost', {
+            error: 'the Guildwise app never reported on this shift',
+            at: now,
+          }),
           { tx },
         );
     });
+}
+
+const isDue = (w: Row, window: number, now: Date) =>
+  w.urgency !== 'normal' || now.getTime() - new Date(w.created_at).getTime() >= window;
+
+/**
+ * The wakes one shift takes. A message from an API key is worked in its own batch, one key per batch, so Ada's `done`
+ * summary (her reply to the key) covers only that key's messages; a review never takes them. Key batches start only
+ * while the organization's key batches of the last hour stay below half of `maxWakesPerHour` (at least one). Otherwise
+ * the due group with the oldest wake goes first.
+ */
+export async function chooseWakeGroup(
+  ctx: Ctx,
+  orgId: string,
+  pending: Row[],
+  maxWakesPerHour: number,
+  window: number,
+  now: Date,
+): Promise<Row[] | null> {
+  const others = pending.filter((w) => w.reason !== OPERATOR_MESSAGE_REASON);
+  if (others.some((w) => w.reason === 'daily_review')) return others;
+  const groups: Row[][] = [];
+  if (others.length > 0 && others.some((w) => isDue(w, window, now))) groups.push(others);
+  const keyWakes = pending.filter((w) => w.reason === OPERATOR_MESSAGE_REASON);
+  if (keyWakes.length > 0) {
+    const recent = (
+      await one(
+        ctx.pool,
+        `SELECT count(DISTINCT batch_id)::int AS n FROM ceo_wakes
+          WHERE org_id=$1 AND reason=$2 AND batch_id IS NOT NULL AND taken_at >= $3`,
+        [orgId, OPERATOR_MESSAGE_REASON, new Date(now.getTime() - 3_600_000)],
+      )
+    )?.n as number;
+    if (recent < Math.max(1, Math.floor(maxWakesPerHour / 2))) {
+      const byKey = new Map<string, Row[]>();
+      for (const w of keyWakes) byKey.set(w.subject_id, [...(byKey.get(w.subject_id) ?? []), w]);
+      for (const g of byKey.values()) if (g.some((w) => isDue(w, window, now))) groups.push(g);
+    }
+  }
+  if (groups.length === 0) return null;
+  const oldest = (g: Row[]) => Math.min(...g.map((w) => new Date(w.created_at).getTime()));
+  return groups.reduce((a, b) => (oldest(b) < oldest(a) ? b : a));
 }
 
 /**
@@ -337,7 +458,11 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
       ? await ceoGate(ctx.pool, orgId, ceo.policy.limits.maxWakesPerHour, failures, now)
       : null;
     const block = !reach.ok
-      ? { reason: reach.reason ?? 'unreachable', unreachable: true }
+      ? {
+          reason: reach.reason ?? 'unreachable',
+          unreachable: true,
+          noHome: reach.code === 'removed' || reach.code === 'no_home',
+        }
       : gate && gate.code !== 'running'
         ? { reason: gate.text, unreachable: false }
         : null;
@@ -356,13 +481,18 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
     const live: Row[] = [];
     for (const w of all)
       if (!(await subjectProjectPaused(ctx.pool, w.subject_kind, w.subject_id))) live.push(w);
-    const pending = minimal ? live.filter((w) => w.reason === 'daily_review') : live;
-    if (pending.length === 0) continue;
+    const eligible = minimal ? live.filter((w) => w.reason === 'daily_review') : live;
+    if (eligible.length === 0) continue;
     const window = ceo.settings.wakeWindowMinutes * 60_000;
-    const due = pending.some(
-      (w) => w.urgency !== 'normal' || now.getTime() - new Date(w.created_at).getTime() >= window,
+    const pending = await chooseWakeGroup(
+      ctx,
+      orgId,
+      eligible,
+      ceo.policy.limits.maxWakesPerHour,
+      window,
+      now,
     );
-    if (!due) continue;
+    if (!pending) continue;
 
     const conn = ctx.services.runners.get(reach.workstationId as string);
     if (!conn || !conn.reconciled) continue;
@@ -379,6 +509,8 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
         [pending.map((w) => w.id), batchId, now],
       );
       if (taken.length === 0) return false;
+      // An operator batch answers the key messages unanswered now; later ones wait for the next batch.
+      await snapshotKeyBatch(tx, batchId);
       await exec(
         tx,
         `INSERT INTO ceo_batches (id, org_id, agent_id, shift_id, purpose, local_date, status, attempts, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,'running',$7,$8,$8)`,
@@ -429,6 +561,7 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
         pending,
         purpose,
         review?.local_date ?? undefined,
+        reach.workstationId as string,
       );
     } catch (err) {
       ctx.log.error({ err }, 'ceo brief failed');
@@ -439,8 +572,8 @@ export async function ceoPass(ctx: Ctx): Promise<number> {
       await releaseBatch(ctx, batchId, 'could not build the brief (the CEO role is missing)');
       continue;
     }
-    if (!ctx.services.runners.send(reach.workstationId as string, 'shift.start', built, now)) {
-      await releaseBatch(ctx, batchId, 'the runner is not connected');
+    if (!(await sendShiftStartMessage(ctx, reach.workstationId as string, built, now))) {
+      await releaseBatch(ctx, batchId, 'the Guildwise app is not connected');
       continue;
     }
     started++;
@@ -475,6 +608,8 @@ export async function queueCeoReviews(ctx: Ctx, now: Date): Promise<number> {
       [orgId, due.localDate],
     );
     if (exists) continue;
+    // Old uncorrected decision memories age out once a day: a start context never grows without limit.
+    await ageDecisionMemories(ctx, orgId, now).catch(() => 0);
     // A day with nothing to say needs no report (the CEO's own activity counts).
     const digest = await buildFloorDigest(ctx.pool, orgId, now, due.localDate);
     const acts = await one(

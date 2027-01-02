@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const json = (body: unknown, status = 200) =>
@@ -80,10 +80,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const wrap = () =>
+const wrap = (entry = '/workstations') =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[entry]}>
         <Workstations />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -93,9 +93,9 @@ describe('Workstations page', () => {
   it('shows the runner build next to the version, and the version alone when there is none', async () => {
     wrap();
     const desk = await screen.findByTestId('workstation-Desk');
-    expect(desk).toHaveTextContent('runner 1.0.0 (build a1b2c3d4)');
+    expect(desk).toHaveTextContent('Guildwise app 1.0.0 (build a1b2c3d4)');
     expect(within(screen.getByTestId('workstation-Laptop')).queryByText(/build/)).toBeNull();
-    expect(screen.getByTestId('workstation-Laptop')).toHaveTextContent('runner 1.0.0');
+    expect(screen.getByTestId('workstation-Laptop')).toHaveTextContent('Guildwise app 1.0.0');
   });
 
   it('is collapsed by default, expands per row and remembers it per user', async () => {
@@ -114,6 +114,21 @@ describe('Workstations page', () => {
     const again = await screen.findByTestId('workstation-Desk');
     await waitFor(() => expect(within(again).getByTestId('workstation-repos')).toBeInTheDocument());
     expect(within(screen.getByTestId('workstation-Laptop')).queryByTestId('workstation-repos')).toBeNull();
+  });
+
+  it('a ?devopsRequest link opens the workstation the request runs on, and only that one', async () => {
+    const REQ = ID(70);
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url !== `/api/devops/requests/${REQ}`) return base(url, init);
+      calls.push(`GET ${url}`);
+      return json({ request: { id: REQ, workstationId: ID(11) }, messages: [], changes: [] });
+    });
+    wrap(`/workstations?devopsRequest=${REQ}`);
+    const laptop = await screen.findByTestId('workstation-Laptop');
+    await waitFor(() => expect(within(laptop).getByTestId('workstation-repos')).toBeInTheDocument());
+    expect(within(screen.getByTestId('workstation-Desk')).queryByTestId('workstation-repos')).toBeNull();
+    expect(calls.filter((c) => c === `GET /api/devops/requests/${REQ}`)).toHaveLength(1);
   });
 
   it('still works when storage is blocked', async () => {
@@ -138,8 +153,15 @@ describe('Workstations page', () => {
     await user.click(within(desk).getByRole('button', { name: 'Unpair Desk' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Unpair Desk?');
-    expect(dialog).toHaveTextContent('runner token stops working');
+    expect(dialog).toHaveTextContent('access key stops working');
     expect(dialog).toHaveTextContent('DevOps requests waiting for it fail');
+    expect(within(dialog).getByTestId('unpair-uninstall-note')).toHaveTextContent(
+      'does not remove Guildwise from the computer',
+    );
+    expect(within(dialog).getByRole('link', { name: /Settings > Computers/ })).toHaveAttribute(
+      'href',
+      `/settings/computers#computer-${ID(10)}`,
+    );
     expect(calls.some((c) => c.endsWith('/unlink'))).toBe(false);
     await user.click(within(dialog).getByRole('button', { name: 'Unpair' }));
     await waitFor(() => expect(calls).toContain(`POST /api/workstations/${ID(10)}/unlink`));

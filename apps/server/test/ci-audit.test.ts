@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Release-readiness O7: the CI fails a pull request that brings in a dependency with a known advisory (`pnpm audit`), on
- * the existing triggers only (pull requests and pushes to main: "CI only on PRs and main"). Dependabot version updates
+ * the existing triggers only (pull requests and pushes to main: "CI only on PRs and main", plus the manual run). Dependabot version updates
  * are off (owner decision, 2026-11-29): dependencies are updated by hand, and the audit job is the gate. A text check:
  * the workflow itself runs on GitHub.
  */
@@ -20,12 +20,18 @@ const jobBlock = (name: string): string => {
 };
 
 describe('O7: dependency audit in CI', () => {
-  it('runs on pull requests and pushes to main only: no new trigger', () => {
-    const on = ci.slice(ci.indexOf('\non:\n'), ci.indexOf('\npermissions:'));
-    expect(on.trim()).toBe('on:\n  push:\n    branches: [main]\n  pull_request:');
+  it('runs on pull requests, pushes to main and the manual run only: no new trigger', () => {
+    const code = ci
+      .split('\n')
+      .filter((l) => !/^\s*#/.test(l))
+      .join('\n');
+    const on = code.slice(code.indexOf('\non:\n'), code.indexOf('\npermissions:'));
+    expect(on.trim()).toBe('on:\n  push:\n    branches: [main]\n  pull_request:\n  workflow_dispatch:');
     // no other trigger anywhere below either (comments aside)
-    const code = ci.replace(/^\s*#.*$/gm, '');
-    expect(code).not.toMatch(/schedule:|workflow_dispatch|pull_request_target|workflow_run/);
+    expect(code).not.toMatch(
+      /schedule:|pull_request_target|workflow_run|workflow_call|repository_dispatch|merge_group|issue_comment/,
+    );
+    expect(code.match(/workflow_dispatch/g)).toHaveLength(1);
   });
 
   it('has an audit job that fails on any advisory, with pinned actions and no secrets', () => {

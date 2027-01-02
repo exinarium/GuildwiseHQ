@@ -711,6 +711,7 @@ export async function applyBatchReport(
                 question: `${item.external_key}: ${q.question}`.slice(0, 20000),
                 options: q.options.map((label, i) => ({ id: optionId(i), label })),
                 ...(recommend !== undefined ? { recommendation: optionId(recommend) } : {}),
+                ...(recommend !== undefined && q.why?.trim() ? { recommendationReason: q.why.trim() } : {}),
                 blocking: false,
                 routedTo: 'manager',
                 chainLevel: 'desk',

@@ -1,0 +1,17 @@
+{
+  "outcome": "completed",
+  "headSha": "aa291caf842cb1ba61818e9ea8810ad11a87670f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 9580,
+  "summary": "Adds GBP to the Currency union and its £ symbol, with a test covering formatting and currency-mismatch addition. The change is complete and consistent with the existing code.",
+  "findings": [],
+  "changedLines": 10,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 583,
+    "cacheReadTokens": 94672,
+    "cacheWriteTokens": 12440,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.06507320000000001
+  }
+}

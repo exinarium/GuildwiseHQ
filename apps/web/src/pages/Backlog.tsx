@@ -5,6 +5,8 @@ import {
   type BacklogPriority,
   BacklogPriority as BacklogPrioritySchema,
   type BacklogSendResult,
+  DEFAULT_CEO_NAME,
+  withCeoName,
 } from '@aom/shared';
 import { ListTodo, MoreHorizontal, Star } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
@@ -20,6 +22,7 @@ import {
   useSendBacklog,
 } from '../api/queries/backlog.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { ProjectTabs } from '../components/ProjectTabs.tsx';
 import {
   Badge,
@@ -54,6 +57,8 @@ const parseTags = (s: string): string[] => [
 ];
 
 function SourceLabel({ item }: { item: BacklogItemDto }) {
+  if (item.source.kind === 'owner' && item.source.operatorName)
+    return <span data-testid="backlog-source">{item.source.operatorName}</span>;
   if (item.source.kind === 'owner') return <span>You</span>;
   return (
     <span data-testid="backlog-source">
@@ -161,11 +166,28 @@ function EditDialog({ item, onClose }: { item: BacklogItemDto; onClose: () => vo
 }
 
 /** The project's backlog: wanted work that is not in development. Nothing here is worked until it is sent to the BA. */
+const TRIAGE_WORDS: Record<string, string> = {
+  next_batch: 'Next batch',
+  park: 'Parked',
+  drop: 'Drop',
+  release_now: 'Release now',
+};
+export function triageBadge(
+  t: NonNullable<BacklogItemDto['triage']>,
+  ceoName: string = DEFAULT_CEO_NAME,
+): string {
+  if (t.state === 'with_owner') return 'Waiting for you';
+  if (t.state === 'suggested')
+    return `${withCeoName('Ada suggests:', ceoName)} ${(TRIAGE_WORDS[t.verdict] ?? t.verdict).toLowerCase()}`;
+  return TRIAGE_WORDS[t.verdict] ?? t.verdict;
+}
+
 export function Backlog() {
   const { projectKey = '' } = useParams();
   const projects = useProjects();
   const project = projects.data?.find((p) => p.key === projectKey);
   const me = useMe();
+  const ceoName = useCeoName();
   const role = me.data?.activeOrg?.role;
   const canManage = role === 'owner' || role === 'admin';
   const toast = useToast();
@@ -465,6 +487,26 @@ export function Backlog() {
                 >
                   Dropped when {i.droppedByCardRef} finished
                 </Link>
+              )}
+              {i.status === 'dropped' && i.dropReason && (
+                <span className="text-sm text-muted" data-testid="backlog-drop-reason">
+                  Dropped by{' '}
+                  {i.droppedBy === 'ceo'
+                    ? withCeoName('Ada', ceoName)
+                    : i.droppedBy === 'card'
+                      ? 'its card'
+                      : 'you'}
+                  : {i.dropReason}
+                </span>
+              )}
+              {i.status === 'open' && i.triage && i.triage.verdict !== 'release_now' && (
+                <span className="text-sm text-muted" data-testid="backlog-triage">
+                  <Badge tone={i.triage.state === 'with_owner' ? 'warning' : 'neutral'}>
+                    {triageBadge(i.triage, ceoName)}
+                  </Badge>{' '}
+                  {i.triage.reason}
+                  {i.triage.why ? ` (${i.triage.why})` : ''}
+                </span>
               )}
               {canManage && i.status === 'open' && (
                 <Menu

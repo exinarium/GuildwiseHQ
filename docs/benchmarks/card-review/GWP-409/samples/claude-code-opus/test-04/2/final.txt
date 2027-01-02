@@ -1,0 +1,10 @@
+I requested changes on SHOP-479 (score 2/5, risk low). Two of the three acceptance criteria aren't met.
+
+1. **The tests never check the expiry**, though the card asks for it. `test/reservations.test.ts` only moves the clock forward 1 minute. If someone deleted the expiry check at `src/catalog/reservations.ts:24`, every test would still pass. The builder needs to add tests for just before 15 minutes (still held) and at 15 minutes and later (released).
+2. **A second reservation on the same SKU replaces the first one.** `src/catalog/reservations.ts:18` keeps one hold per SKU and overwrites it on each `reserve()`. So if one cart reserves 2 and another cart then reserves 1, the code reports 1 held instead of 3. The first cart's 2 units could then be sold again, and its 15-minute window restarts. The fix is to keep each reservation as its own hold, add up the ones that haven't expired, and test two reservations on the same SKU.
+
+The expiry calculation itself is correct (15 minutes from when the reservation was made, ending exactly at 15:00). I rated the risk low because the module is new and nothing else in the code uses it yet. I relied on the builder's evidence that all 39 tests pass and didn't run them myself. A type check wasn't part of that evidence.
+
+Files are in my scratch directory:
+- `checklist-SHOP-479.json`
+- `risk-SHOP-479.md`

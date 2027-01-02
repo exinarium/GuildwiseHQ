@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { chmodSync, constants, existsSync, lstatSync, rmSync } from 'node:fs';
-import { lstat, mkdir, open, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, rename, rm, rmdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { commitEnv } from '../git/identity.ts';
 import type { Logger } from '../log.ts';
 import type { RunnerPaths } from '../paths.ts';
+import { PNPM_NO_SWITCH_ENV } from '../toolchain/pnpm.ts';
+import { pycacheEnv } from './pycache-env.ts';
+
+export { pycacheEnv } from './pycache-env.ts';
 
 export interface Sandbox {
   agentId: string;
@@ -87,7 +91,7 @@ export function cacheEnv(cacheRoot: string): Record<string, string> {
     pnpm_config_store_dir: d('pnpm'),
     YARN_CACHE_FOLDER: d('yarn'),
     PIP_CACHE_DIR: d('pip'),
-    // caches only: the agents' homes are empty, so there is no gradle.properties with credentials to share
+    // caches only: no gradle.properties is handed out with it (ensureSharedCaches removes one)
     GRADLE_USER_HOME: d('gradle'),
     MAVEN_OPTS: `-Dmaven.repo.local=${d('maven')}`,
     GOMODCACHE: d('go-mod'),
@@ -131,6 +135,8 @@ export const CACHE_ENV_KEYS: string[] = [
   ...Object.keys(cacheEnv('/')),
   ...Object.keys(dotnetEnv('/')),
   'NUGET_FALLBACK_PACKAGES',
+  'AOM_GRADLE_HOME',
+  'AOM_MAVEN_REPO',
 ];
 
 /** The user's own NuGet packages folder, when it exists: offered to the agents as a read-only NuGet fallback folder. */
@@ -139,9 +145,32 @@ export function userNugetPackages(realHome: string = homedir()): string | undefi
   return existsSync(dir) ? dir : undefined;
 }
 
-/** Creates the shared cache directories (idempotent). */
-export async function ensureSharedCaches(cacheRoot: string): Promise<void> {
+/** Creates the shared cache directories (idempotent) and removes a `gradle.properties` from the shared Gradle folder. */
+export async function ensureSharedCaches(cacheRoot: string, log?: Logger): Promise<void> {
   await Promise.all(CACHE_KINDS.map((k) => mkdir(sharedCacheDir(cacheRoot, k), { recursive: true })));
+  await removeGradleUserProperties(cacheRoot, log);
+}
+
+/**
+ * The shared Gradle folder is handed out as GRADLE_USER_HOME with caches only. A `gradle.properties` there would apply
+ * to every Gradle build of every agent (JVM options, proxy settings, credentials), and agents can write the folder, so
+ * one found when the folder is handed out is removed (a file, a link or a folder of that name). True when one was removed.
+ */
+export async function removeGradleUserProperties(cacheRoot: string, log?: Logger): Promise<boolean> {
+  const file = join(sharedCacheDir(cacheRoot, 'gradle'), 'gradle.properties');
+  try {
+    await lstat(file);
+  } catch {
+    return false;
+  }
+  try {
+    await rm(file, { recursive: true, force: true });
+    log?.warn(`removed ${file}: the shared Gradle folder holds caches only`);
+    return true;
+  } catch (err) {
+    log?.warn(`could not remove ${file}: ${String(err)}`);
+    return false;
+  }
 }
 
 /** Creates `/tmp/.dotnet` the way .NET does (world-writable) so the sandbox can be told to write there. Linux only. */
@@ -286,6 +315,47 @@ export function sandboxFor(paths: RunnerPaths, agentId: string, account?: string
 }
 
 /**
+ * An empty or half-made `.git` folder at the root of an agent folder makes Claude Code's sandbox fail every Bash call
+ * (it binds `.git` read-only and must create a `.git/hooks` mount point inside it). Best effort, never throws:
+ * a `.git` without HEAD or without config is removed when empty or moved aside; a repository without `hooks` gets an
+ * empty one. A `git init` or clone cut off by the sandbox (which denies writing `.git/config`) leaves HEAD without
+ * config; the sandbox then fails every Bash call because it cannot create the `.git/config` mount point in the
+ * read-only `.git`, so such a folder is not a repository to keep. Files and symlinks are left alone; git is never run.
+ */
+async function repairBrokenGit(roots: string[], log?: Logger): Promise<void> {
+  const exists = (p: string) =>
+    lstat(p).then(
+      () => true,
+      () => false,
+    );
+  for (const root of roots) {
+    const dotGit = join(root, '.git');
+    try {
+      const st = await lstat(dotGit).catch(() => null);
+      if (!st || !st.isDirectory()) continue;
+      const complete = (await exists(join(dotGit, 'HEAD'))) && (await exists(join(dotGit, 'config')));
+      if (!complete) {
+        const entries = await readdir(dotGit);
+        if (entries.length === 0) {
+          await rmdir(dotGit);
+          log?.warn(`removed an empty .git folder at ${root}`);
+        } else {
+          const moved = `${dotGit}.broken-${Date.now()}`;
+          await rename(dotGit, moved);
+          log?.warn(`moved a broken .git folder at ${root} to ${moved}`);
+        }
+      } else {
+        await mkdir(join(dotGit, 'hooks'), { recursive: true });
+      }
+    } catch (e) {
+      const msg = `could not repair .git at ${root}: ${e instanceof Error ? e.message : String(e)}`;
+      if (log) log.warn(msg);
+      else process.stderr.write(`${msg}\n`);
+    }
+  }
+}
+
+/**
  * Creates `agents/<id>/{home,claude,scratch,tmp}` and the agent's `.gitconfig` (idempotent; rewritten every time).
  * Commits made in the sandbox carry `identity`, the one the runner resolved for the project (backlog #65: the owner's
  * own name, never the agent's or the product's). Without an identity the file has no `[user]` section, so git refuses
@@ -299,15 +369,23 @@ export async function ensureSandbox(
   /** The Claude account of the shift (absent: main). */
   account?: string,
   /** Where a pnpm lock folder that cannot be granted is reported (default: stderr). */
-  opts: { log?: Logger } = {},
+  opts: {
+    log?: Logger;
+    /**
+     * The caller deals with a `.git` in scratch itself (the shift start's stub check), or a live shift, chat or delegate
+     * of the agent uses the folder: it is left as it is here. Every caller in the product passes it explicitly.
+     */
+    keepScratchGit?: boolean;
+  } = {},
 ): Promise<Sandbox> {
   const sb = sandboxFor(paths, agentId, account);
   await Promise.all([sb.home, sb.configDir, sb.scratch].map((d) => mkdir(d, { recursive: true })));
   await mkdir(sb.tmp, { recursive: true, mode: 0o700 });
+  await repairBrokenGit(opts.keepScratchGit ? [sb.home, sb.tmp] : [sb.home, sb.scratch, sb.tmp], opts.log);
   if (process.platform !== 'win32') await writeTmpOwner(sb.tmp, paths, agentId);
-  if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot);
-  await ensureDotnetShm();
   const log = opts.log;
+  if (sb.cacheRoot) await ensureSharedCaches(sb.cacheRoot, log);
+  await ensureDotnetShm();
   await ensurePnpmLockDirs(log ? { log: (m) => log.warn(m) } : {});
   const gitconfig = [
     ...(identity ? ['[user]', `\tname = ${identity.name}`, `\temail = ${identity.email}`] : []),
@@ -337,15 +415,23 @@ export function sandboxEnv(
     ...toolchainEnv,
     ...(sb.cacheRoot ? cacheEnv(sb.cacheRoot) : {}),
     ...dotnetEnv(sb.home),
+    ...pycacheEnv(sb.home),
     ...(identity ? commitEnv(identity) : {}),
     // read-only: packages already restored for the user are found without a download
     ...(nugetFallback ? { NUGET_FALLBACK_PACKAGES: nugetFallback } : {}),
+    // the workstation's checked pnpm runs as it is; a repository pin never makes it fetch another version
+    ...PNPM_NO_SWITCH_ENV,
     HOME: sb.home,
     USERPROFILE: sb.home,
     GIT_CONFIG_GLOBAL: join(sb.home, '.gitconfig'),
     GIT_CONFIG_NOSYSTEM: '1',
     CLAUDE_CONFIG_DIR: sb.configDir,
     AOM_SCRATCH: sb.scratch,
+    // GRADLE_USER_HOME under a plain name: Claude Code's subprocess scrub removes GRADLE_USER_HOME (and any JVM option
+    // naming gradle.user.home) from every shell, so the agent's instructions say to export GRADLE_USER_HOME from this.
+    ...(sb.cacheRoot ? { AOM_GRADLE_HOME: sharedCacheDir(sb.cacheRoot, 'gradle') } : {}),
+    // the Maven repository the same way: the scrub removes MAVEN_OPTS, so the agent passes -Dmaven.repo.local from this
+    ...(sb.cacheRoot ? { AOM_MAVEN_REPO: sharedCacheDir(sb.cacheRoot, 'maven') } : {}),
     TMPDIR: sb.tmp,
     TMP: sb.tmp,
     TEMP: sb.tmp,
@@ -476,19 +562,20 @@ export async function cleanAgentTmp(tmp: string): Promise<number> {
 /**
  * Runner start: cleans the TMPDIR of every agent that has a directory under `<data dir>/agents`. The naming scheme
  * `/tmp/aom-<hash of data dir + agent id>` makes other runners' and other agents' dirs unreachable from here.
- * `skipAgentIds`: agents whose shift is about to be resumed.
+ * `skipAgentIds`: agents whose shift is about to be resumed (a function is read after the listing, so an agent named
+ * in a review benchmark's lease before its folder was made is always seen).
  */
 export async function sweepAgentTmps(
   paths: RunnerPaths,
-  skipAgentIds: Iterable<string> = [],
+  skipAgentIds: Iterable<string> | (() => Iterable<string>) = [],
 ): Promise<{ agents: number; removed: number }> {
-  const skip = new Set(skipAgentIds);
   let ids: string[] = [];
   try {
     ids = await readdir(paths.agents);
   } catch {
     return { agents: 0, removed: 0 };
   }
+  const skip = new Set(typeof skipAgentIds === 'function' ? skipAgentIds() : skipAgentIds);
   let agents = 0;
   let removed = 0;
   for (const id of ids) {
@@ -513,10 +600,9 @@ export async function sweepAgentTmps(
  */
 export async function removeOrphanAgentTmps(
   paths: RunnerPaths,
-  skipAgentIds: Iterable<string> = [],
+  skipAgentIds: Iterable<string> | (() => Iterable<string>) = [],
 ): Promise<number> {
   if (process.platform === 'win32') return 0;
-  const skip = new Set(skipAgentIds);
   const root = agentTmpRoot();
   const uid = process.getuid?.();
   let names: string[] = [];
@@ -525,6 +611,8 @@ export async function removeOrphanAgentTmps(
   } catch {
     return 0;
   }
+  // read after the listing (see sweepAgentTmps)
+  const skip = new Set(typeof skipAgentIds === 'function' ? skipAgentIds() : skipAgentIds);
   let removed = 0;
   for (const name of names) {
     if (!/^aom-[0-9a-f]{10}$/.test(name)) continue;

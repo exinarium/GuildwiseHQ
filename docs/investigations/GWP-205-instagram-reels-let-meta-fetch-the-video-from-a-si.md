@@ -1,5 +1,15 @@
 # Instagram Reels: let Meta fetch the video from a signed address instead of uploading it in chunks
 
+> **Update 2026-12-20 (GWP-395): the method choice below is reversed from A to B.** A production test on 2026-12-10
+> showed that the same 14.6 MB, 53 s file hangs on the resumable route (`upload_type=resumable` +
+> `ig-api-upload` with `file_url`: `ProcessingFailedError`, container stuck `IN_PROGRESS`). On the standard route
+> (`POST /{ig-user}/media` with `media_type=REELS` and `video_url=<signed link>`) it reached `FINISHED` after about
+> 5 minutes. Instagram now creates the container with `video_url` and never calls `rupload.facebook.com` for
+> Instagram. The signed share link of this document (section 1) is kept unchanged. The objection against B in the table
+> below does not hold: container-call failures (cover, transient Graph 100) still come back on the container request,
+> and file failures still come back as a container `ERROR`. See
+> `docs/investigations/GWP-395-instagram-reels-publish-through-the-standard-video.md`.
+
 ## Question
 
 1.11.0 sends Instagram Reels to `rupload.facebook.com/ig-api-upload` in 4 MiB pieces (GWP-110). Instagram treats the first
@@ -94,6 +104,7 @@ unreliably that way. This document records:
 
 **Choice: A.** Meta's current docs do not prefer `video_url` for Reels, so requirement 1 stands as written. B is noted as
 the switch to make if `file_url` ever misbehaves in production. It is a change to the container form only.
+*(Superseded by GWP-395: B, `video_url`, after the 2026-12-10 production test.)*
 
 ### Signed address
 

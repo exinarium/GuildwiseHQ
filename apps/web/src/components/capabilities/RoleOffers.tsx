@@ -97,7 +97,7 @@ function ReviewDialog({ offer, onClose }: { offer: RoleOfferDto; onClose: () => 
     >
       {!r && (
         <p className="text-sm text-muted">
-          A workstation that holds the pack reads the updated persona; nothing changes yet.
+          A computer that holds the pack reads the updated persona; nothing changes yet.
         </p>
       )}
       <ErrorBox error={review.error ?? accept.error} />

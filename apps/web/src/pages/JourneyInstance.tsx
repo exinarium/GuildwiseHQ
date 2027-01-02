@@ -1,9 +1,11 @@
+import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { errorMessage } from '../api/client.ts';
 import {
   useCancelJourneyInstance,
   useContinueJourneyStep,
   useJourneyInstance,
+  useRenameJourneyRecord,
   useRunJourneyPlaybook,
 } from '../api/queries/journeys.ts';
 import { InstanceHistory } from '../components/journeys/InstanceHistory.tsx';
@@ -13,11 +15,13 @@ import {
   Button,
   Callout,
   ErrorBox,
+  inputCls,
   PageHeader,
   PageSkeleton,
   Panel,
   useToast,
 } from '../components/ui.tsx';
+import { submissionLink } from '../lib/formStarts.ts';
 
 const STATUS_TONE = {
   running: 'info',
@@ -26,6 +30,75 @@ const STATUS_TONE = {
   completed: 'success',
   cancelled: 'neutral',
 } as const;
+
+export { submissionLink };
+
+/** A small Rename action for the record's name (a record started by a form gets a value-free name first). */
+export function RecordRename({
+  instanceId,
+  recordId,
+  name,
+}: {
+  instanceId: string;
+  recordId: string;
+  name: string;
+}) {
+  const rename = useRenameJourneyRecord(instanceId, recordId);
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState(name);
+  if (!editing)
+    return (
+      <span className="inline-flex items-center gap-2">
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setValue(name);
+            setEditing(true);
+          }}
+          data-testid="record-rename"
+        >
+          Rename
+        </Button>
+      </span>
+    );
+  const trimmed = value.trim();
+  return (
+    <form
+      className="inline-flex items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!trimmed) return;
+        rename.mutate(
+          { displayName: trimmed },
+          { onSuccess: () => setEditing(false), onError: (err) => toast.error(errorMessage(err)) },
+        );
+      }}
+    >
+      <input
+        aria-label="Name"
+        className={inputCls}
+        value={value}
+        maxLength={200}
+        onChange={(e) => setValue(e.target.value)}
+        data-testid="record-rename-input"
+      />
+      <Button
+        size="sm"
+        type="submit"
+        disabled={!trimmed}
+        loading={rename.isPending}
+        data-testid="record-rename-save"
+      >
+        Save
+      </Button>
+      <Button size="sm" variant="ghost" type="button" onClick={() => setEditing(false)}>
+        Cancel
+      </Button>
+    </form>
+  );
+}
 
 /** One running (or finished) journey on a record: where it is, what can be done, and the history. */
 export function JourneyInstance() {
@@ -55,7 +128,8 @@ export function JourneyInstance() {
               {v.journeyName}
             </Link>{' '}
             · {v.record.type}
-            {v.record.externalId ? ` · ${v.record.externalId}` : ''}
+            {v.record.externalId ? ` · ${v.record.externalId}` : ''}{' '}
+            <RecordRename instanceId={v.id} recordId={v.record.id} name={v.record.displayName} />
           </>
         }
         actions={<Badge tone={STATUS_TONE[v.status]}>{v.status}</Badge>}
@@ -115,7 +189,17 @@ export function JourneyInstance() {
             {v.record.references.map((r) => (
               <li key={`${r.kind}-${r.ref}`} className="[overflow-wrap:anywhere]">
                 <Badge tone="neutral">{r.kind.replace('_', ' ')}</Badge> {r.label ?? ''}{' '}
-                <span className="text-muted">{r.ref}</span>
+                {r.kind === 'form_submission' && r.formId ? (
+                  <Link
+                    className="underline"
+                    to={submissionLink(r.formId, r.ref)}
+                    data-testid="reference-submission-link"
+                  >
+                    See where the answers are
+                  </Link>
+                ) : (
+                  <span className="text-muted">{r.ref}</span>
+                )}
               </li>
             ))}
           </ul>

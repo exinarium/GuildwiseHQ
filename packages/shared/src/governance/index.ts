@@ -68,7 +68,7 @@ export const GATE_INFO: Record<
     label: 'Deploy',
     description: 'Asking for a deploy (the DevOps engineer’s `aom deploy run`).',
     enforcement: 'opt_in',
-    note: 'The CEO’s deploys keep the CEO policy; release gates of a project apply on top.',
+    note: 'Ada’s deploys follow Ada’s policy; release gates of a project apply on top.',
   },
   outbound_mail: {
     label: 'Outbound mail and ticket updates',
@@ -80,7 +80,7 @@ export const GATE_INFO: Record<
     label: 'Pack scripts',
     description: 'Running scripts that ship with a capability pack.',
     enforcement: 'opt_in',
-    note: 'Gated, each script file of a pack is handed to the agent only after an approval (single use). Scripts also stay off until an Owner enables them for the pack. Needs runner 0.1.60 or newer.',
+    note: 'Gated, each script file of a pack is handed to the agent only after an approval (single use). Scripts also stay off until an Owner enables them for the pack. Needs the Guildwise app 0.1.60 or newer.',
   },
   delegation: {
     label: 'Delegation',

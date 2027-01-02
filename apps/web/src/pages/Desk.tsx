@@ -1,16 +1,24 @@
 import {
+  BOOTSTRAP_WORDS,
+  DEPENDENCY_CANCELLED_SUBKIND,
   DESK_SUBKIND,
   type DeskItemDto,
+  GO_WITH_ADA_LABEL,
   isPhaseDeskSubkind,
   localCommandOk,
+  localStepText,
   NEEDS_SPLIT_DESK_SUBKIND,
   RELEASE_SIGNATURE_SUBKIND,
   SIZE_EXCEPTION_SUBKIND,
   WORKING_BRANCH_SUBKIND,
+  withCeoName,
 } from '@aom/shared';
 import {
   Bell,
+  Bot,
+  Box,
   CheckCheck,
+  ChevronLeft,
   ChevronRight,
   CircleHelp,
   CornerRightUp,
@@ -19,8 +27,8 @@ import {
   ShieldCheck,
   Star,
 } from 'lucide-react';
-import { type FormEvent, useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../api/client.ts';
 import { useMe } from '../api/queries/auth.ts';
 import { useOverrideBudget } from '../api/queries/costs.ts';
@@ -33,6 +41,7 @@ import {
   useRestoreDeskItems,
 } from '../api/queries/desk.ts';
 import { useResolveDevOpsApproval } from '../api/queries/devops.ts';
+import { useProjects } from '../api/queries/projects.ts';
 import { ApprovalDeskItem } from '../components/ApprovalDeskItem.tsx';
 import { BaNote, FloorReport } from '../components/BaNote.tsx';
 import { ChatDrawer } from '../components/ChatDrawer.tsx';
@@ -44,12 +53,18 @@ import {
   CeoReportBlock,
   RememberCheckbox,
 } from '../components/ceo/DeskCeo.tsx';
+import { GoWithAdaButton, goWithAdaChoice } from '../components/ceo/GoWithAda.tsx';
+import { useCeoName, useConfiguredCeoName } from '../components/ceo/useCeoName.ts';
+import { CardCopyTile } from '../components/copy-address/CopyAddress.tsx';
+import { DependencyCancelledSummary } from '../components/DependencyCancelledSummary.tsx';
+import { DeskLevelIcon, DeskLevelLine, deskLevelView } from '../components/DeskLevel.tsx';
 import { DigestRating } from '../components/DigestRating.tsx';
 import { CiBlockedActions } from '../components/desk/CiBlockedActions.tsx';
 import { CI_BLOCKED_SUBKIND, CiBlockedBlock } from '../components/desk/CiBlockedBlock.tsx';
 import { DevopsParkedBlock } from '../components/desk/DevopsParkedBlock.tsx';
 import { EmptyRepoBlock } from '../components/desk/EmptyRepoBlock.tsx';
 import { FormOfflineLinkBlock } from '../components/desk/FormOfflineLinkBlock.tsx';
+import { PasskeyApprove } from '../components/desk/PasskeyApprove.tsx';
 import { SizeExceptionDeskItem } from '../components/desk/SizeExceptionDeskItem.tsx';
 import { VideoManualPostBlock } from '../components/desk/VideoManualPostBlock.tsx';
 import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
@@ -69,7 +84,6 @@ import { ReminderBadges, SnoozeSelect, UnsnoozeButton } from '../components/Snoo
 import { cx } from '../components/ui/cx.ts';
 import {
   Badge,
-  BottomSheet,
   Button,
   ButtonLink,
   Callout,
@@ -86,9 +100,10 @@ import {
   useToast,
 } from '../components/ui.tsx';
 import { WorkingBranchQuestion } from '../components/WorkingBranchQuestion.tsx';
-import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
+import { HeldApproveControls, WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
 import {
+  answerChoicesOf,
   answerText,
   choiceFor,
   defaultOption,
@@ -97,15 +112,21 @@ import {
   LEDGER_CHOICES,
   type LedgerChoiceKey,
   markedReadText,
+  recommendedChoiceIdOf,
   sortDeskItems,
   splitByAttention,
 } from '../lib/desk.ts';
 import { useExpertMode } from '../lib/expert-mode.ts';
 import { canUseIntake } from '../lib/intake.ts';
-import { focusOf, integrationsLink } from '../lib/integrations.ts';
+import { focusOf } from '../lib/integrations.ts';
+import { lastGood } from '../lib/lastGood.ts';
+import { PASSKEY_WORDS } from '../lib/passkey-words.ts';
+import { currentEndpoint } from '../lib/push.ts';
 import { isShipReleaseItem } from '../lib/releaseCounts.ts';
+import { serviceLink } from '../lib/service-home.ts';
 import { useOrgTerms } from '../lib/terms.ts';
 import { ageLabel, formatDateTime } from '../lib/time.ts';
+import { DESK_WORDS } from './desk/words.ts';
 
 type FilterKey =
   | 'all'
@@ -123,7 +144,7 @@ const FILTERS: Array<{ key: FilterKey; label: string; test: (i: DeskItemDto) => 
   {
     key: 'approvals',
     label: 'Approvals',
-    test: (i) => i.kind === 'approval' || i.subkind === DESK_SUBKIND.workstationHold,
+    test: (i) => i.kind === 'approval' || i.kind === 'tool' || i.subkind === DESK_SUBKIND.workstationHold,
   },
   { key: 'notices', label: 'Notices', test: (i) => i.kind === 'alert' || i.kind === 'rating' },
   { key: 'ceo', label: 'Handled by CEO', test: (i) => !!i.ceo?.actionId },
@@ -138,6 +159,7 @@ const KIND_ICON: Record<string, LucideIcon> = {
   escalation: CornerRightUp,
   alert: Bell,
   rating: Star,
+  tool: Box,
 };
 
 function DeskSkeleton() {
@@ -154,40 +176,59 @@ function DeskSkeleton() {
   );
 }
 
+/** The item a Desk URL points at: `/desk/<id>`, `#desk-item-<id>` (cards, pushes, mails) or `#<id>` (older palette). */
+export function deskTargetId(routeId: string | undefined, hash: string): string | null {
+  if (routeId) return routeId;
+  if (hash.startsWith('#desk-item-')) return hash.slice('#desk-item-'.length) || null;
+  const bare = hash.slice(1);
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bare) ? bare : null;
+}
+
 /** The item is about this card: its own card, or one of the cards it holds. */
 const isAboutCard = (i: { card?: { id: string } | null; affectedCardIds: string[] }, cardId: string) =>
   i.card?.id === cardId || i.affectedCardIds.includes(cardId);
 
+/** A filter chip's words: the CEO chips carry the name the organization gave its CEO, or the word CEO without one. */
+export function filterLabel(f: { key: FilterKey; label: string }, ceoName: string | null): string {
+  if (!ceoName) return f.label;
+  if (f.key === 'ceo') return `Handled by ${ceoName}`;
+  if (f.key === 'ceoDecisions') return `${ceoName}’s decisions`;
+  return f.label;
+}
+
 export function Desk() {
   const t = useOrgTerms();
   const me = useMe();
+  const ceoName = useConfiguredCeoName();
   const open = useDesk({ status: 'open' });
+  // The last good list stays on screen while a refresh fails (with the error above), so the open item, what the
+  // owner typed and an open dialog survive it; it is dropped when the session ended (401).
+  const list = lastGood(open);
+  const hasList = list !== undefined;
   const closed = useDesk({ status: 'closed' });
   const [chatOpen, setChatOpen] = useState(false);
   const [showLedger, setShowLedger] = useState(false);
-  const [showClosed, setShowClosed] = useState(false);
   const [params, setParams] = useSearchParams();
-  const { hash } = useLocation();
+  const { hash, search, pathname } = useLocation();
   const nav = useNavigate();
   const mobile = useIsMobile();
-  const [openId, setOpenId] = useState<string | null>(null);
   const filterKey = (FILTERS.find((f) => f.key === params.get('filter'))?.key ?? 'all') as FilterKey;
   const filter = FILTERS.find((f) => f.key === filterKey) ?? (FILTERS[0] as (typeof FILTERS)[number]);
   const [sort, setSort] = useState<'priority' | 'oldest' | 'newest'>('priority');
 
   // CEO decisions are for review, not decisions waiting on you: they have their own section.
-  const decisions = useMemo(() => (open.data?.items ?? []).filter(isCeoDecision), [open.data]);
+  const decisions = useMemo(() => (list?.items ?? []).filter(isCeoDecision), [list]);
   // `?card=<id>` (from a board card with several items waiting): only the items about that card.
   const cardId = params.get('card');
   const items = useMemo(
     () =>
       sortDeskItems(
-        (open.data?.items ?? []).filter((i) => !isCeoDecision(i) && (!cardId || isAboutCard(i, cardId))),
+        (list?.items ?? []).filter((i) => !isCeoDecision(i) && (!cardId || isAboutCard(i, cardId))),
       ),
-    [open.data, cardId],
+    [list, cardId],
   );
   const cardRef = cardId
-    ? ((open.data?.items ?? []).find((i) => i.card?.id === cardId)?.card?.ref ?? 'this card')
+    ? ((list?.items ?? []).find((i) => i.card?.id === cardId)?.card?.ref ?? 'this card')
     : null;
   const clearCard = () => {
     const next = new URLSearchParams(params);
@@ -204,79 +245,93 @@ export function Desk() {
     if (sort === 'newest') return [...f].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return f;
   }, [items, filter, sort, onlyDecisions, onlySnoozed]);
+  // the two sections, by the server's classification only; each keeps the order of `shown`
+  const sections = useMemo(() => splitByAttention(shown), [shown]);
+  const showDecisions = filterKey === 'all' || onlyDecisions;
+  // the order the list shows, which Previous and Next follow: waiting, for your information, CEO decisions
+  const ordered = useMemo(
+    () => [...sections.waiting, ...sections.fyi, ...(showDecisions ? decisions : [])],
+    [sections, decisions, showDecisions],
+  );
 
-  // `#desk-item-<id>` links (from a blocked card) scroll to the item once it is rendered, and flash it.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the hash changes
+  // The selected item: `/desk/<id>`, `#desk-item-<id>` (cards, pushes, mails) or the palette's `#<id>`. The URL is
+  // left as it is. On a computer with no target the first item is open; on a phone the list shows until one is tapped.
+  const routeId = useParams<{ id?: string }>().id ?? /^\/desk\/([0-9a-f-]{36})$/i.exec(pathname)?.[1];
+  const targetId = deskTargetId(routeId, hash);
+  const targetIndex = targetId ? ordered.findIndex((i) => i.id === targetId) : -1;
+  // After an action (or anything else that closes the open item) the item now at the same place opens, or the one
+  // before it when it was the last; with nothing left the list shows.
+  const last = useRef<{ id: string; index: number } | null>(null);
+  const gone = targetId && targetIndex < 0 && last.current?.id === targetId ? last.current : null;
+  const fallbackIndex = gone ? Math.min(gone.index, ordered.length - 1) : 0;
+  const selected =
+    (targetIndex >= 0 ? ordered[targetIndex] : mobile && !gone ? undefined : ordered[fallbackIndex]) ?? null;
+  const selectedIndex = selected ? ordered.indexOf(selected) : -1;
+  const select = (id: string) => nav(`/desk/${id}${search}`);
   useEffect(() => {
-    if (!hash) return;
-    const el = document.getElementById(hash.slice(1));
+    if (!hasList) return;
+    if (gone) nav(selected ? `/desk/${selected.id}${search}` : `/desk${search}`, { replace: true });
+    last.current = selected ? { id: selected.id, index: selectedIndex } : null;
+  }, [hasList, gone, selected, selectedIndex, nav, search]);
+
+  // A link to one item flashes it once it is rendered.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run when the list or the target changes
+  useEffect(() => {
+    if (!targetId) return;
+    const el = document.getElementById(`desk-item-${targetId}`);
     if (!el) return;
-    if (mobile && hash.startsWith('#desk-item-')) setOpenId(hash.slice('#desk-item-'.length));
-    el.scrollIntoView({ block: 'center' });
+    el.scrollIntoView?.({ block: 'nearest' });
     el.classList.add('animate-flash');
     const t = setTimeout(() => el.classList.remove('animate-flash'), 2000);
     return () => clearTimeout(t);
-  }, [hash, items.length, decisions.length, mobile]);
+  }, [targetId, ordered.length]);
 
-  const openItem = openId ? ([...items, ...decisions].find((i) => i.id === openId) ?? null) : null;
-  // the closed items under "Answered and closed": all of them, or only the CEO's for the two CEO filters
-  const closedShownFor = (f: (typeof FILTERS)[number]) =>
+  const closedFor = (f: (typeof FILTERS)[number]) =>
     (closed.data?.items ?? []).filter(f.key === 'ceo' || f.key === 'ceoDecisions' ? f.test : () => true);
-  const closedShown = onlySnoozed ? [] : closedShownFor(filter);
+
+  const header = (
+    <PageHeader
+      title="Desk"
+      sub={mobile ? DESK_WORDS.subPhone : DESK_WORDS.sub}
+      actions={
+        <>
+          <Button onClick={() => setShowLedger(true)}>{t.reword('Add to ledger')}</Button>
+          {canUseIntake(me.data?.activeOrg) && (
+            <Button data-testid="intake-button" onClick={() => nav('/intake')}>
+              Intake
+            </Button>
+          )}
+          <Button onClick={() => setChatOpen(true)}>
+            <MessageSquare aria-hidden="true" className="size-4" />
+            Chat
+          </Button>
+        </>
+      }
+    />
+  );
 
   if (open.isPending)
     return (
-      <div className="mx-auto max-w-3xl">
-        <PageHeader title="Your desk" />
+      <div className="mx-auto max-w-6xl">
+        {header}
         <DeskSkeleton />
       </div>
     );
-  const counts = open.data?.counts ?? { open: 0, blocking: 0, urgent: 0 };
+  const counts = list?.counts ?? { open: 0, blocking: 0, urgent: 0 };
   const waitingCount = counts.waiting ?? counts.open;
-  const fyiCount = counts.fyi ?? 0;
-  // A chip counts what its filter shows. "Handled by CEO" and "CEO decisions" also list the closed items (the CEO
-  // closes what it handles, an acknowledged decision is closed), so their counts take those in too.
+  // A chip counts what its filter shows. "Handled by CEO" and "CEO decisions" also take in the closed items (the CEO
+  // closes what it handles, an acknowledged decision is closed).
   const closedCount = (f: (typeof FILTERS)[number]) =>
-    f.key === 'ceo' || f.key === 'ceoDecisions' ? closedShownFor(f).length : 0;
+    f.key === 'ceo' || f.key === 'ceoDecisions' ? closedFor(f).length : 0;
   const snoozedCount = counts.snoozed ?? 0;
   const count = (f: (typeof FILTERS)[number]) =>
     f.key === 'snoozed'
       ? snoozedCount
       : (f.key === 'ceoDecisions' ? decisions.length : items.filter(f.test).length) + closedCount(f);
-  // the two sections, by the server's classification only; each keeps the order of `shown`
-  const sections = splitByAttention(shown);
   const showSections = items.length > 0 && !onlyDecisions && !onlySnoozed;
-  const renderItem = (item: DeskItemDto) => (
-    <li key={item.id}>
-      {mobile ? <DeskCard item={item} onOpen={() => setOpenId(item.id)} /> : <DeskItem item={item} />}
-    </li>
-  );
-
-  return (
-    <div className="mx-auto max-w-3xl">
-      <PageHeader
-        title="Your desk"
-        sub={
-          <span data-testid="desk-counts">
-            {waitingCount} waiting on you · {fyiCount} for your information
-          </span>
-        }
-        actions={
-          <>
-            <Button onClick={() => setShowLedger(true)}>{t.reword('Add to ledger')}</Button>
-            {canUseIntake(me.data?.activeOrg) && (
-              <Button data-testid="intake-button" onClick={() => nav('/intake')}>
-                Intake
-              </Button>
-            )}
-            <Button onClick={() => setChatOpen(true)}>
-              <MessageSquare aria-hidden="true" className="size-4" />
-              Chat
-            </Button>
-          </>
-        }
-      />
-      <ErrorBox error={open.error} onRetry={() => open.refetch()} />
+  const nothingOpen = hasList && items.length === 0 && decisions.length === 0 && !onlySnoozed;
+  const extras = (
+    <>
       <Dialog
         open={showLedger}
         onOpenChange={setShowLedger}
@@ -287,8 +342,56 @@ export function Desk() {
       >
         <LedgerForm onDone={() => setShowLedger(false)} />
       </Dialog>
+      <ChatDrawer open={chatOpen} onOpenChange={setChatOpen} />
+    </>
+  );
+  const itemView = selected && (
+    <DeskItemView
+      item={selected}
+      index={selectedIndex}
+      total={ordered.length}
+      onMove={(step) => {
+        const to = ordered[selectedIndex + step];
+        if (to) select(to.id);
+      }}
+    />
+  );
 
-      {(items.length + decisions.length > 0 || snoozedCount > 0 || onlySnoozed) && (
+  // Phone (p-03): the item on its own page, with the way back to the list above it.
+  if (mobile && selected)
+    return (
+      <div className="mx-auto max-w-3xl">
+        <Link
+          to={`/desk${search}`}
+          data-testid="desk-back"
+          className="mb-3 inline-flex min-h-11 items-center gap-1 text-sm font-medium text-brand-text"
+        >
+          <ChevronLeft aria-hidden="true" className="size-4" />
+          {DESK_WORDS.all(ordered.length)}
+        </Link>
+        {/* Always rendered (it is empty without an error), so the item below keeps its place and its typed text. */}
+        <ErrorBox error={open.error} onRetry={() => open.refetch()} />
+        {itemView}
+        {extras}
+      </div>
+    );
+
+  const renderRow = (item: DeskItemDto) => (
+    <li key={item.id}>
+      <DeskListRow item={item} selected={item.id === selected?.id} onOpen={() => select(item.id)} />
+    </li>
+  );
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      {header}
+      <ErrorBox error={open.error} onRetry={() => open.refetch()} />
+      {extras}
+
+      {(items.length + decisions.length > 0 ||
+        snoozedCount > 0 ||
+        onlySnoozed ||
+        FILTERS.some((f) => (f.key === 'ceo' || f.key === 'ceoDecisions') && closedFor(f).length > 0)) && (
         <div className="sticky top-[calc(3.5rem+var(--safe-top))] max-md:top-0 z-10 -mx-4 mb-4 flex items-center gap-2 border-b border-line bg-canvas/95 px-4 py-2 backdrop-blur sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
           <div
             className="scroll-fade-x flex flex-1 gap-2 overflow-x-auto"
@@ -316,7 +419,7 @@ export function Desk() {
                   )
                 }
               >
-                {f.label}
+                {filterLabel(f, ceoName)}
               </FilterChip>
             ))}
           </div>
@@ -343,16 +446,7 @@ export function Desk() {
           </Button>
         </div>
       )}
-      {items.length === 0 && decisions.length === 0 && !onlySnoozed && (
-        <EmptyState
-          data-testid="desk-empty"
-          icon={CheckCheck}
-          tone="success"
-          title="All clear. Nothing is waiting on you."
-          description="Questions, approvals and heads-ups from your agents show up here."
-          action={<ButtonLink to="/">Go to the board</ButtonLink>}
-        />
-      )}
+      {nothingOpen && <DeskEmpty decidedAny={(closed.data?.items.length ?? 0) > 0} />}
       {items.length > 0 && shown.length === 0 && !onlyDecisions && !onlySnoozed && (
         <EmptyState
           icon={CheckCheck}
@@ -361,214 +455,391 @@ export function Desk() {
           action={<Button onClick={() => setParams({}, { replace: true })}>Show all items</Button>}
         />
       )}
-      <div data-testid="desk-list" className="flex flex-col gap-6">
-        {showSections && (shown.length > 0 || filterKey === 'all') && (
-          <section aria-labelledby="desk-waiting-heading" data-testid="desk-waiting">
-            <h2
-              id="desk-waiting-heading"
-              className="mb-2 flex items-center gap-2 text-sm font-semibold text-muted"
-            >
-              Waiting on you
-              <span
-                className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
-                data-testid="desk-waiting-count"
-              >
-                {sections.waiting.length}
-              </span>
-            </h2>
-            {sections.waiting.length === 0 ? (
-              <p className="text-sm text-muted" data-testid="desk-waiting-empty">
-                {filterKey === 'all' ? 'Nothing is waiting on you' : 'No waiting items match this filter'}
-              </p>
-            ) : (
-              <ol className="flex flex-col gap-3" aria-label="Waiting on you items">
-                {sections.waiting.map(renderItem)}
-              </ol>
-            )}
-          </section>
-        )}
-        {showSections && sections.fyi.length > 0 && (
-          <section aria-labelledby="desk-fyi-heading" data-testid="desk-fyi">
-            <div className="mb-2 flex items-center gap-2">
-              <h2 id="desk-fyi-heading" className="flex items-center gap-2 text-sm font-semibold text-muted">
-                For your information
-                <span
-                  className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
-                  data-testid="desk-fyi-count"
-                >
-                  {sections.fyi.length}
-                </span>
-              </h2>
-              <MarkAllReadButton items={sections.fyi} />
-            </div>
-            <ol className="flex flex-col gap-3" aria-label="For your information items">
-              {sections.fyi.map(renderItem)}
-            </ol>
-          </section>
-        )}
-      </div>
-
       {onlySnoozed && <SnoozedList list={snoozedView} />}
+      {/* The two CEO filters also count what the CEO closed: list those here (everything else is on History). */}
+      {(filterKey === 'ceo' || onlyDecisions) && <ClosedByCeo items={closedFor(filter)} />}
 
-      {(filterKey === 'all' || onlyDecisions) && (
-        <div className={cx(showSections && shown.length > 0 && 'mt-6')}>
-          <CeoDecisionsSection items={decisions} mobile={mobile} onOpen={setOpenId} />
+      {!nothingOpen && !onlySnoozed && hasList && (
+        <div className="grid items-start gap-4 md:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
+          <section
+            data-testid="desk-list"
+            aria-label="Desk items"
+            className="overflow-hidden rounded-card border border-line bg-surface shadow-sm"
+          >
+            <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+              <h2 className="text-sm font-semibold text-fg" data-testid="desk-counts">
+                {DESK_WORDS.waiting(waitingCount)}
+              </h2>
+              <ButtonLink size="sm" to="/desk/history" className="ml-auto" data-testid="desk-history-link">
+                {DESK_WORDS.history}
+              </ButtonLink>
+            </div>
+            <div className="flex flex-col gap-3 p-2">
+              {showSections && (shown.length > 0 || filterKey === 'all') && (
+                <section aria-labelledby="desk-waiting-heading" data-testid="desk-waiting">
+                  <h3
+                    id="desk-waiting-heading"
+                    className="mb-1 flex items-center gap-2 px-1 text-xs font-semibold text-muted"
+                  >
+                    Waiting on you
+                    <span
+                      className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                      data-testid="desk-waiting-count"
+                    >
+                      {sections.waiting.length}
+                    </span>
+                  </h3>
+                  {sections.waiting.length === 0 ? (
+                    <p className="px-1 text-sm text-muted" data-testid="desk-waiting-empty">
+                      {filterKey === 'all'
+                        ? 'Nothing is waiting on you'
+                        : 'No waiting items match this filter'}
+                    </p>
+                  ) : (
+                    <ol className="flex flex-col gap-1" aria-label="Waiting on you items">
+                      {sections.waiting.map(renderRow)}
+                    </ol>
+                  )}
+                </section>
+              )}
+              {showSections && sections.fyi.length > 0 && (
+                <section aria-labelledby="desk-fyi-heading" data-testid="desk-fyi">
+                  <div className="mb-1 flex items-center gap-2 px-1">
+                    <h3
+                      id="desk-fyi-heading"
+                      className="flex items-center gap-2 text-xs font-semibold text-muted"
+                    >
+                      For your information
+                      <span
+                        className="tnum rounded-full bg-sunken px-2 text-xs font-medium"
+                        data-testid="desk-fyi-count"
+                      >
+                        {sections.fyi.length}
+                      </span>
+                    </h3>
+                    <MarkAllReadButton items={sections.fyi} />
+                  </div>
+                  <ol className="flex flex-col gap-1" aria-label="For your information items">
+                    {sections.fyi.map(renderRow)}
+                  </ol>
+                </section>
+              )}
+              {showDecisions && <CeoDecisionsSection items={decisions} mobile onOpen={select} />}
+            </div>
+          </section>
+          {!mobile && <div data-testid="desk-item-pane">{itemView}</div>}
         </div>
       )}
+    </div>
+  );
+}
 
-      {closedShown.length > 0 && (
-        <details
-          className="mt-8"
-          data-testid="desk-closed"
-          open={showClosed}
-          onToggle={(e) => setShowClosed((e.target as HTMLDetailsElement).open)}
-        >
-          <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">
-            Answered and closed ({closedShown.length})
-          </summary>
-          <ul className="mt-3 flex flex-col gap-2">
-            {closedShown.map((i) => (
-              <li key={i.id} data-testid={`desk-closed-${i.id}`}>
-                {isCeoDecision(i) ? (
-                  <CeoDecisionItem item={i} />
-                ) : (
-                  <Panel padding="compact">
-                    <p className="text-base font-medium text-fg">{i.title}</p>
-                    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
-                      <span data-testid="desk-closed-status">
-                        {i.status === 'dismissed' ? 'Dismissed' : i.status}
-                      </span>
-                      {i.answeredByName && (
-                        <span className="inline-flex items-center gap-1.5" data-testid="answered-by">
-                          by
-                          <UserAvatar
-                            user={{
-                              id: i.answeredByUserId,
-                              displayName: i.answeredByName,
-                              avatar: i.answeredByAvatar,
-                            }}
-                            size={18}
-                          />
-                          {i.answeredByName}
-                        </span>
-                      )}
-                      <AgentAnsweredBy item={i} />
-                      <span>· {formatDateTime(i.answeredAt)}</span>
-                    </p>
-                    {i.answer && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{i.answer}</p>}
-                    <CeoAnswered item={i} />
-                    <EscalationTrail item={i} />
-                    {i.restorable && <RestoreButton item={i} />}
-                  </Panel>
-                )}
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-      <ChatDrawer open={chatOpen} onOpenChange={setChatOpen} />
-      {mobile && (
-        <BottomSheet
-          open={!!openItem}
-          onOpenChange={(o) => !o && setOpenId(null)}
-          size="full"
-          title={openItem ? deskKindLabel(openItem, t.reword) : 'Item'}
-          testId="desk-sheet"
-        >
-          {openItem &&
-            (isCeoDecision(openItem) ? (
-              <CeoDecisionItem item={openItem} bare />
-            ) : (
-              <DeskItem item={openItem} bare />
-            ))}
-        </BottomSheet>
+/** The one open item, with Previous and Next through the list (w-04 to w-07, p-03). */
+function DeskItemView({
+  item,
+  index,
+  total,
+  onMove,
+}: {
+  item: DeskItemDto;
+  index: number;
+  total: number;
+  onMove: (step: -1 | 1) => void;
+}) {
+  return (
+    <div data-testid="desk-item-view">
+      <div className="mb-2 flex items-center gap-2">
+        <span className="tnum text-xs text-subtle" data-testid="desk-position">
+          {index + 1} / {total}
+        </span>
+        <div className="ml-auto flex gap-1">
+          <Button
+            size="sm"
+            aria-label={DESK_WORDS.previous}
+            title={DESK_WORDS.previous}
+            disabled={index <= 0}
+            data-testid="desk-previous"
+            onClick={() => onMove(-1)}
+          >
+            <ChevronLeft aria-hidden="true" className="size-4" />
+          </Button>
+          <Button
+            size="sm"
+            aria-label={DESK_WORDS.next}
+            title={DESK_WORDS.next}
+            disabled={index >= total - 1}
+            data-testid="desk-next"
+            onClick={() => onMove(1)}
+          >
+            <ChevronRight aria-hidden="true" className="size-4" />
+          </Button>
+        </div>
+      </div>
+      {/* Keyed by id only: another item starts with its own state, a refetch of the same item keeps what is typed.
+          The key is on the inner item, not on this view, so Previous/Next stay mounted and keep focus. */}
+      {isCeoDecision(item) ? (
+        <CeoDecisionItem key={item.id} item={item} />
+      ) : (
+        <DeskItem key={item.id} item={item} />
       )}
     </div>
+  );
+}
+
+/** The closed items under the "Handled by CEO" and "CEO decisions" filters, with the CEO's review of each. */
+function ClosedByCeo({ items }: { items: DeskItemDto[] }) {
+  if (items.length === 0) return null;
+  return (
+    <details className="mb-6" data-testid="desk-closed">
+      <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">
+        Answered and closed ({items.length})
+      </summary>
+      <ul className="mt-3 flex flex-col gap-2">
+        {items.map((i) => (
+          <li key={i.id} data-testid={`desk-closed-${i.id}`}>
+            {isCeoDecision(i) ? (
+              <CeoDecisionItem item={i} />
+            ) : (
+              <Panel padding="compact">
+                <p className="text-base font-medium text-fg">{i.title}</p>
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-subtle">
+                  <span data-testid="desk-closed-status">
+                    {i.status === 'dismissed' ? 'Dismissed' : i.status}
+                  </span>
+                  <AgentAnsweredBy item={i} />
+                  <span>· {formatDateTime(i.answeredAt)}</span>
+                </p>
+                {i.answer && <p className="mt-1 text-sm whitespace-pre-wrap text-muted">{i.answer}</p>}
+                <CeoAnswered item={i} />
+                {i.restorable && <RestoreButton item={i} />}
+              </Panel>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Board w-08: nothing is open. The sentence says where new decisions reach the user. */
+function DeskEmpty({ decidedAny }: { decidedAny: boolean }) {
+  const projects = useProjects();
+  const [push, setPush] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void currentEndpoint().then((e) => {
+      if (live) setPush(!!e);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const description =
+    projects.data && projects.data.length === 0
+      ? DESK_WORDS.emptyNoProject
+      : push
+        ? DESK_WORDS.emptyPhone
+        : DESK_WORDS.emptyDesk;
+  return (
+    <EmptyState
+      data-testid="desk-empty"
+      icon={CheckCheck}
+      tone="success"
+      title={DESK_WORDS.emptyTitle}
+      description={description}
+      action={
+        decidedAny ? (
+          <ButtonLink to="/desk/history" data-testid="desk-see-decided">
+            {DESK_WORDS.seeWhatYouDecided}
+          </ButtonLink>
+        ) : undefined
+      }
+    />
   );
 }
 
 /** The items you snoozed, soonest back first, each with the time it comes back and Unsnooze. */
 function SnoozedList({ list }: { list: ReturnType<typeof useDesk> }) {
   if (list.isPending) return <p className="text-sm text-muted">Loading snoozed items...</p>;
-  if (list.error) return <ErrorBox error={list.error} onRetry={() => list.refetch()} />;
-  const items = list.data?.items ?? [];
+  // A failed refresh keeps the last good list under the error; with none (or a 401) only the error shows.
+  const items = lastGood(list)?.items;
+  if (!items) return <ErrorBox error={list.error} onRetry={() => list.refetch()} />;
+  const error = <ErrorBox error={list.error} onRetry={() => list.refetch()} />;
   if (items.length === 0)
     return (
-      <EmptyState
-        data-testid="desk-snoozed-empty"
-        icon={CheckCheck}
-        tone="neutral"
-        title="Nothing is snoozed"
-        description="Items you snooze leave your desk until the time you chose, and wait here."
-      />
+      <>
+        {error}
+        <EmptyState
+          data-testid="desk-snoozed-empty"
+          icon={CheckCheck}
+          tone="neutral"
+          title="Nothing is snoozed"
+          description="Items you snooze leave your desk until the time you chose, and wait here."
+        />
+      </>
     );
   return (
-    <ul data-testid="desk-snoozed" aria-label="Snoozed items" className="flex flex-col gap-2">
-      {items.map((i) => {
-        const Icon = KIND_ICON[i.kind] ?? CircleHelp;
-        return (
-          <li key={i.id} data-testid={`desk-snoozed-${i.id}`}>
-            <Panel padding="compact">
-              <div className="flex items-center gap-3">
-                <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-base font-medium text-fg">{i.title}</p>
-                  <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-subtle">
-                    {i.card?.ref && <span>{i.card.ref}</span>}
-                    {i.followUp?.snoozedUntil && (
-                      <span data-testid="snoozed-until">Back {formatDateTime(i.followUp.snoozedUntil)}</span>
-                    )}
-                  </p>
+    <>
+      {error}
+      <ul data-testid="desk-snoozed" aria-label="Snoozed items" className="flex flex-col gap-2">
+        {items.map((i) => {
+          const Icon = KIND_ICON[i.kind] ?? CircleHelp;
+          return (
+            <li key={i.id} data-testid={`desk-snoozed-${i.id}`}>
+              <Panel padding="compact">
+                <div className="flex items-center gap-3">
+                  <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-base font-medium text-fg">{i.title}</p>
+                    <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-subtle">
+                      {i.card?.ref && <span>{i.card.ref}</span>}
+                      {i.followUp?.snoozedUntil && (
+                        <span data-testid="snoozed-until">
+                          Back {formatDateTime(i.followUp.snoozedUntil)}
+                        </span>
+                      )}
+                    </p>
+                  </div>
+                  <UnsnoozeButton item={i} />
                 </div>
-                <UnsnoozeButton item={i} />
-              </div>
-            </Panel>
-          </li>
-        );
-      })}
-    </ul>
+              </Panel>
+            </li>
+          );
+        })}
+      </ul>
+    </>
   );
 }
 
-/** Phone list row: priority, title, who and what it is about, and how long it waits. Tap opens the item full screen. */
-export function DeskCard({ item, now, onOpen }: { item: DeskItemDto; now?: number; onOpen: () => void }) {
-  const t = useOrgTerms();
-  const Icon = KIND_ICON[item.kind] ?? CircleHelp;
-  const project = item.card?.ref ? item.card.ref.slice(0, Math.max(0, item.card.ref.lastIndexOf('-'))) : null;
+/** Who asks: the agent, the colleague, or Guildwise itself. */
+export function askerName(item: Pick<DeskItemDto, 'askedBy'>): string {
+  return item.askedBy.agentName ?? item.askedBy.userName ?? DESK_WORDS.systemAsker;
+}
+
+/** The project key shown next to the asker: the item's project, or the one in its card's reference. */
+function projectKeyOf(item: Pick<DeskItemDto, 'project' | 'card'>): string | null {
+  if (item.project?.key) return item.project.key;
+  const ref = item.card?.ref;
+  return ref && ref.lastIndexOf('-') > 0 ? ref.slice(0, ref.lastIndexOf('-')) : null;
+}
+
+function AskerFace({ item, size }: { item: DeskItemDto; size: number }) {
+  if (item.askedBy.agentName)
+    return <AgentAvatar agentId={item.askedBy.agentId} name={item.askedBy.agentName} size={size} />;
+  if (item.askedBy.userName) return <UserAvatar user={{ displayName: item.askedBy.userName }} size={size} />;
+  return (
+    <span
+      aria-hidden="true"
+      className="grid shrink-0 place-items-center rounded-full bg-sunken text-muted"
+      style={{ width: size, height: size }}
+    >
+      <Bot className="size-4" />
+    </span>
+  );
+}
+
+/**
+ * One row of the Desk list (w-04 to w-07, p-02): who asks, the question on one line, "{asker} · {PROJECT} · {age}" and
+ * the level icon. The row carries `id="desk-item-<id>"` only while it is not the open item (the item itself has it then).
+ */
+export function DeskListRow({
+  item,
+  now,
+  selected = false,
+  onOpen,
+}: {
+  item: DeskItemDto;
+  now?: number;
+  selected?: boolean;
+  onOpen: () => void;
+}) {
+  const level = deskLevelView(item);
   return (
     <button
       type="button"
-      id={`desk-item-${item.id}`}
+      {...(selected ? {} : { id: `desk-item-${item.id}` })}
       data-testid={`desk-card-${item.id}`}
       data-kind={item.kind}
       data-blocking={item.blocking}
       aria-label={item.title}
+      aria-description={level.label}
+      aria-current={selected ? 'true' : undefined}
       onClick={onOpen}
       className={cx(
-        'flex min-h-14 w-full items-center gap-3 rounded-card border border-line border-l-[3px] bg-surface p-3 text-left shadow-sm active:bg-sunken',
-        item.urgent ? 'border-l-danger-fill' : isWaiting(item) ? 'border-l-warning-fill' : 'border-l-line',
+        'flex min-h-14 w-full items-center gap-3 rounded-control border-l-[3px] p-2 text-left hover:bg-sunken active:bg-sunken',
+        selected && 'bg-brand-soft hover:bg-brand-soft',
+        item.urgent
+          ? 'border-l-danger-fill'
+          : isWaiting(item)
+            ? 'border-l-warning-fill'
+            : 'border-l-transparent',
       )}
     >
+      <AskerFace item={item} size={32} />
       <span className="min-w-0 flex-1">
-        <span className="flex flex-wrap items-center gap-1.5">
-          {item.urgent && <Badge tone="red">Urgent</Badge>}
-          {isWaiting(item) && <Badge tone="amber">Blocking</Badge>}
-          <Badge tone="violet" icon={<Icon aria-hidden="true" />}>
-            {deskKindLabel(item, t.reword)}
-          </Badge>
-        </span>
-        <span className="mt-1.5 line-clamp-2 block text-base font-semibold [overflow-wrap:anywhere] text-fg">
+        <span className="block truncate text-sm font-semibold text-fg" data-testid="desk-row-title">
           {item.title}
         </span>
-        <span className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-subtle">
-          {project && <span className="font-mono">{project}</span>}
-          {item.card && <span className="font-mono">{item.card.ref}</span>}
-          <span className="tnum">{ageLabel(item.createdAt, now)} ago</span>
+        <span className="mt-0.5 block truncate text-xs text-subtle" data-testid="desk-row-meta">
+          {[askerName(item), projectKeyOf(item), item.card?.ref, ageLabel(item.createdAt, now)]
+            .filter(Boolean)
+            .join(' · ')}
         </span>
         <AttentionLine item={item} />
       </span>
-      <ChevronRight aria-hidden="true" className="size-5 shrink-0 text-subtle" />
+      {item.urgent && <Badge tone="red">Urgent</Badge>}
+      {isWaiting(item) && <Badge tone="amber">Blocking</Badge>}
+      <DeskLevelIcon item={item} />
     </button>
+  );
+}
+
+/**
+ * Which one recommendation an open item shows: Ada's own box, the server's recommended line, the line that says there
+ * is none, or that line with the standing fact of the step ('fact': a default that is not advice). Never two.
+ */
+export function recommendationShown(item: DeskItemDto): 'ada' | 'line' | 'fact' | 'none' {
+  if (item.ceo?.recommendation) return 'ada';
+  const d = item.decision;
+  if (d?.recommended && d.choices.some((c) => c.id === d.recommended?.choiceId))
+    return d.recommended.fact ? 'fact' : 'line';
+  return 'none';
+}
+
+/**
+ * Ada's recommendation as stored on the item, or one muted line when nobody recommends (never an empty box). Nothing
+ * when the recommended line shows the server's recommendation instead.
+ */
+export function AdaRecommends({ item, box = true }: { item: DeskItemDto; box?: boolean }) {
+  const ceoName = useCeoName();
+  const shown = recommendationShown(item);
+  if (shown === 'ada') return box ? <CeoRecommendation item={item} /> : null;
+  if (item.status !== 'open' || shown === 'line') return null;
+  if (item.subkind === DESK_SUBKIND.workstationHold) return <HoldNoRecommendation item={item} />;
+  return (
+    <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
+      {withCeoName(DESK_WORDS.noRecommendation, ceoName)}
+      {shown === 'fact' && ` ${item.decision?.recommended?.reason ?? ''}`}
+    </p>
+  );
+}
+
+/** A step that waits for an approval on a computer, with no recommendation: what it does, and that nothing runs yet. */
+function HoldNoRecommendation({ item }: { item: DeskItemDto }) {
+  const h = item.hold;
+  const computer =
+    h?.workstationName ?? (typeof item.data?.workstationName === 'string' ? item.data.workstationName : null);
+  const what = (h?.summary ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.\s]+$/, '')
+    .slice(0, 300);
+  return (
+    <p className="mt-3 text-sm text-subtle" data-testid="desk-no-recommendation">
+      {DESK_WORDS.holdNoRecommendation}{' '}
+      {what && `${DESK_WORDS.holdWhatItDoes(what, h?.card?.ref ?? null, computer)} `}
+      {DESK_WORDS.holdNothingRuns(computer)}
+    </p>
   );
 }
 
@@ -652,6 +923,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           </Link>
         )}
       </div>
+      {item.card && item.projectId && <CardCopyTile projectId={item.projectId} cardId={item.card.id} />}
       {item.doing && (
         <p className="mt-1 text-xs text-subtle" data-testid="item-doing">
           Was doing: {item.doing}
@@ -676,8 +948,9 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       {item.subkind === 'video_manual_post' && <VideoManualPostBlock data={item.data} />}
       {item.subkind === 'ceo_report' && <CeoReportBlock item={item} />}
       {item.subkind === NEEDS_SPLIT_DESK_SUBKIND && <NeedsSplitSummary data={item.data} />}
+      {item.subkind === DEPENDENCY_CANCELLED_SUBKIND && <DependencyCancelledSummary data={item.data} />}
       <CeoAnswered item={item} />
-      {!usesAnswerForm(item) && <CeoRecommendation item={item} />}
+      <AdaRecommends item={item} box={!usesAnswerForm(item)} />
       {item.floor && (
         <details className="mt-3" data-testid="floor-facts">
           <summary className="cursor-pointer text-sm font-medium text-muted hover:text-fg">
@@ -749,6 +1022,10 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           <LocalCommand
             command={item.data.command}
             kind={typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held'}
+            sentence={localStepText(
+              typeof item.data.stepKind === 'string' ? item.data.stepKind : 'held',
+              typeof item.data.platform === 'string' ? item.data.platform : null,
+            )}
             testId="desk-local-command"
           />
         </div>
@@ -794,6 +1071,21 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
       )}
 
       <EscalationTrail item={item} />
+      {item.status === 'open' && <RecommendedLine item={item} />}
+
+      {item.status === 'open' && item.setupJobId && (
+        <div className="mt-3">
+          <ButtonLink
+            to={`/new/${item.setupJobId}`}
+            variant="secondary"
+            size="sm"
+            className="w-full sm:w-auto"
+            data-testid="desk-back-to-setup"
+          >
+            {BOOTSTRAP_WORDS.backToSetup}
+          </ButtonLink>
+        </div>
+      )}
 
       {item.status !== 'open' ? (
         <p className="mt-3 text-sm text-subtle">
@@ -836,6 +1128,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
         <OutboundApproval item={item} />
       ) : isShipReleaseItem(item) ? (
         <ShipReleaseItem item={item} />
+      ) : item.kind === 'tool' ? (
+        <ToolDeskItem item={item} />
       ) : item.subkind === WORKING_BRANCH_SUBKIND ? (
         <WorkingBranchQuestion item={item} />
       ) : item.kind === 'question' || (item.kind === 'escalation' && item.subkind !== 'vault_conflict') ? (
@@ -858,6 +1152,7 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
           />
         </div>
       )}
+      <DeskLevelLine item={item} />
     </article>
   );
 }
@@ -865,8 +1160,8 @@ export function DeskItem({ item, now, bare = false }: { item: DeskItemDto; now?:
 /** Dismiss asks first: it closes the item without an answer and tells the asker. */
 /**
  * "Sign in from the web" on the two workstation sign-in notices. The server may carry `data.workstationId` and
- * `data.key` (`mcp_signin:<workstation>:<server>`) on the item; without them the link goes to /integrations, which picks
- * the workstation.
+ * `data.key` (`mcp_signin:<workstation>:<server>`) on the item. AI sign-ins go to Settings > AI accounts, MCP servers to
+ * the computer's Integrations page; without a computer the page picks it.
  */
 function SignInFromWeb({ item }: { item: DeskItemDto }) {
   const data = (item as { data?: { workstationId?: string; key?: string } }).data;
@@ -890,7 +1185,7 @@ function SignInFromWeb({ item }: { item: DeskItemDto }) {
   return (
     <p className="mt-2 text-sm">
       <Link
-        to={integrationsLink(data?.workstationId, focus, { connect: !mcp || !!server })}
+        to={serviceLink(data?.workstationId, focus, { connect: !mcp || !!server })}
         className="text-brand-text underline"
         data-testid="desk-sign-in-web"
       >
@@ -918,7 +1213,7 @@ export function dismissText(item: DeskItemDto): {
   const ws =
     typeof item.data?.workstationName === 'string' && item.data.workstationName
       ? item.data.workstationName
-      : 'the workstation';
+      : 'the computer';
   const deny = typeof item.data?.denyCommand === 'string' ? item.data.denyCommand : null;
   return deny
     ? {
@@ -1018,7 +1313,7 @@ function MarkAllReadButton({ items }: { items: DeskItemDto[] }) {
 }
 
 /** Restore a dismissed-as-read item from History: it goes back to the section its classification gives it. */
-function RestoreButton({ item }: { item: DeskItemDto }) {
+export function RestoreButton({ item }: { item: Pick<DeskItemDto, 'id' | 'title'> }) {
   const restore = useRestoreDeskItems();
   const toast = useToast();
   return (
@@ -1102,12 +1397,21 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
   const toast = useToast();
   const rec = item.ceo?.recommendation ?? null;
   const recOption = rec?.option && item.options.some((o) => o.id === rec.option) ? rec.option : null;
-  const [optionId, setOptionId] = useState<string | null>(recOption ?? defaultOption(item));
+  // an item that stored no options still has the server's answer choices: no answer needs free text
+  const choices = answerChoicesOf(item);
+  const recommendedId = recommendedChoiceIdOf(item);
+  const [optionId, setOptionId] = useState<string | null>(
+    recOption ??
+      (item.options.length === 0 && choices.some((c) => c.id === recommendedId)
+        ? recommendedId
+        : defaultOption(item)),
+  );
   const [remember, setRemember] = useState(false);
   const [typed, setTyped] = useState('');
   const [choice, setChoice] = useState<LedgerChoiceKey>('decision');
   const [err, setErr] = useState('');
-  const text = answerText(typed, optionId, item.options);
+  const picked = choices.find((c) => c.id === optionId) ?? null;
+  const text = typed.trim() || picked?.answer || answerText(typed, optionId, item.options);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -1118,7 +1422,7 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
         id: item.id,
         body: {
           answer: text,
-          ...(optionId ? { optionId } : {}),
+          ...(picked?.optionId ? { optionId: picked.optionId } : {}),
           ledger: choiceFor(choice),
           ...(remember ? { remember: true } : {}),
         },
@@ -1148,10 +1452,10 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
         onAccept={acceptText ? accept : undefined}
         accepting={answer.isPending}
       />
-      {item.options.length > 0 && (
+      {choices.length > 0 && (
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1.5 text-sm font-medium text-fg">Options</legend>
-          {item.options.map((o) => (
+          {choices.map((o) => (
             <label
               key={o.id}
               className={cx(
@@ -1171,8 +1475,8 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
                 {o.label}
                 {o.description && <span className="block text-sm text-muted">{o.description}</span>}
               </span>
-              {item.recommendation === o.id && (
-                <Badge tone="green" title="The asker's recommended default">
+              {recommendedId === o.id && (
+                <Badge tone="green" title="The recommended choice" data-recommended="true">
                   Recommended
                 </Badge>
               )}
@@ -1181,7 +1485,7 @@ function AnswerForm({ item }: { item: DeskItemDto }) {
         </fieldset>
       )}
       <TextArea
-        label={item.options.length ? 'Note (optional, replaces the option text)' : 'Answer'}
+        label={choices.length ? 'Note (optional, replaces the option text)' : 'Answer'}
         value={typed}
         onChange={(e) => setTyped(e.target.value)}
         error={err}
@@ -1265,7 +1569,7 @@ function PlaybookWorkstationActions({ item }: { item: DeskItemDto }) {
         <select
           value={ws}
           onChange={(e) => setWs(e.target.value)}
-          aria-label="Workstation to run the playbook on"
+          aria-label="Computer to run the playbook on"
           className="h-9 rounded-control border border-control bg-surface px-2 text-sm text-fg"
         >
           {item.options.map((o) => (
@@ -1305,6 +1609,88 @@ function PlaybookWorkstationActions({ item }: { item: DeskItemDto }) {
   );
 }
 
+/**
+ * A tool an agent needs installed on a computer (board w-05). Approving relays the answer; the computer checks it again
+ * and installs only the tool and version it asked for. A request that needs the passkey is approved on the computer.
+ */
+export function ToolDeskItem({ item }: { item: DeskItemDto }) {
+  const ceoName = useCeoName();
+  const resolve = useResolveDeskItem();
+  const toast = useToast();
+  const data = item.data ?? {};
+  const onList = data.onList === true;
+  const needsPasskey = data.needsPasskey === true;
+  const computer = typeof data.workstationName === 'string' ? data.workstationName : 'the computer';
+  // the hold the tool waits on, given only to the computer's owner while it is open
+  const hold = needsPasskey && item.hold?.open ? item.hold : null;
+  const decide = (resolution: 'approved' | 'rejected') =>
+    resolve.mutate(
+      { id: item.id, body: { resolution } },
+      {
+        onSuccess: () => toast.success(resolution === 'approved' ? 'Approved' : 'Not now'),
+        onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not answer this item'),
+      },
+    );
+  const notNow = (
+    <Button variant="secondary" disabled={resolve.isPending} onClick={() => decide('rejected')}>
+      Not now
+    </Button>
+  );
+  return (
+    <div className="mt-4 flex flex-col gap-3" data-testid="desk-tool">
+      <div className="text-xs font-medium uppercase tracking-wide text-subtle">Tool install</div>
+      {onList && (
+        <div className="rounded border border-border p-3 text-sm" data-testid="desk-tool-recommendation">
+          <div className="font-medium">{withCeoName('Ada recommends: approve', ceoName)}</div>
+          <div className="text-subtle">
+            It is on the trusted list and stays inside the agents’ private space.
+          </div>
+        </div>
+      )}
+      <div className="text-sm" data-testid="desk-tool-level">
+        {needsPasskey ? (
+          <>
+            <span className="font-medium">Needs your passkey</span>
+            <span className="text-subtle">
+              {' '}
+              {hold
+                ? `Approve it on ${computer}: run the command there, or use your passkey.`
+                : `Only the person whose computer it is can approve it, on ${computer}.`}
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="font-medium">Routine</span>
+            <span className="text-subtle">
+              {' '}
+              Easy to undo and stays inside the private space. Can be decided on: watch, phone or computer.
+            </span>
+          </>
+        )}
+      </div>
+      <ErrorBox error={resolve.error} />
+      {hold ? (
+        // one question, one place: the computer's approve command and passkey sit on the tool item itself
+        <div className="flex flex-col gap-3" data-testid="desk-tool-hold">
+          <HeldApproveControls hold={hold}>{notNow}</HeldApproveControls>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <Button
+            variant="primary"
+            disabled={needsPasskey}
+            loading={resolve.isPending}
+            onClick={() => decide('approved')}
+          >
+            Approve
+          </Button>
+          {notNow}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ResolveButtons({ item }: { item: DeskItemDto }) {
   const t = useOrgTerms();
   const expert = useExpertMode();
@@ -1319,6 +1705,7 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
   const done = (msg: string) => ({ onSuccess: () => toast.success(msg) });
   const mobile = useIsMobile();
   const [confirmApprove, setConfirmApprove] = useState(false);
+  const adaChoice = goWithAdaChoice(item);
   const approveLabel =
     item.subkind === 'ceo_recommendation'
       ? 'Do it'
@@ -1339,6 +1726,10 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
           resolution: 'approved',
           ...(edited ? { editedBody: edited } : {}),
           ...(merge ? { onDuplicate: 'merge' as const } : {}),
+          // Finish anyway names the list shown: the server refuses it when the list changed meanwhile.
+          ...(item.subkind === 'requirement_gap' && item.data?.gapListKey
+            ? { gapListKey: item.data.gapListKey }
+            : {}),
         },
       },
       {
@@ -1360,6 +1751,18 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
           toast.error(err instanceof Error ? err.message : 'Could not approve this item');
         },
       },
+    );
+  // The normal Reject button and Go with Ada's recommendation (when she recommends rejecting) share this handler.
+  const reject = () =>
+    resolve.mutate(
+      { id: item.id, body: { resolution: 'rejected' } },
+      done(
+        item.subkind === 'ceo_recommendation'
+          ? 'Not now'
+          : item.subkind === 'requirement_gap'
+            ? 'Kept open: back to Build'
+            : 'Rejected',
+      ),
     );
   // A standing order that repeats a live one is refused (409): offer to merge it into that order, or to dismiss it.
   const duplicate =
@@ -1418,20 +1821,7 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
           <PlaybookWorkstationActions item={item} />
         ) : item.kind === 'approval' ? (
           <>
-            <Button
-              onClick={() =>
-                resolve.mutate(
-                  { id: item.id, body: { resolution: 'rejected' } },
-                  done(
-                    item.subkind === 'ceo_recommendation'
-                      ? 'Not now'
-                      : item.subkind === 'requirement_gap'
-                        ? 'Kept open: back to Build'
-                        : 'Rejected',
-                  ),
-                )
-              }
-            >
+            <Button onClick={reject}>
               {item.subkind === 'ceo_recommendation'
                 ? 'Not now'
                 : item.subkind === 'requirement_gap'
@@ -1441,7 +1831,21 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
                     : 'Reject'}
             </Button>
             {/* gate-fixes-3 (d): a DevOps switch item answers with its own Allow once / Always allow, never a plain Approve */}
-            {devopsAllowShown(item) ? null : (
+            {devopsAllowShown(item) ? null : item.subkind === 'large_merge' && item.passkeyApproval ? (
+              // a merge that needs a passkey: the passkey sheet takes the place of the confirmation (never a password or code)
+              <PasskeyApprove
+                className="max-sm:order-first max-sm:col-span-2 [&>button]:max-sm:w-full"
+                itemId={item.id}
+                title={item.title}
+                label={PASSKEY_WORDS.approveMerge}
+                versionLabel={item.passkeyApproval.versionLabel}
+                disabled={resolve.isPending}
+                submit={(passkey) =>
+                  resolve.mutateAsync({ id: item.id, body: { resolution: 'approved', passkey } })
+                }
+                testId="desk-approve"
+              />
+            ) : (
               <Button
                 variant="primary"
                 className="max-sm:order-first max-sm:col-span-2"
@@ -1452,6 +1856,32 @@ function ResolveButtons({ item }: { item: DeskItemDto }) {
                 {approveLabel}
               </Button>
             )}
+            {adaChoice === 'approved' && item.subkind === 'large_merge' && item.passkeyApproval ? (
+              <PasskeyApprove
+                className="max-sm:order-first max-sm:col-span-2 [&>button]:max-sm:w-full"
+                itemId={item.id}
+                title={item.title}
+                label={GO_WITH_ADA_LABEL}
+                versionLabel={item.passkeyApproval.versionLabel}
+                disabled={resolve.isPending}
+                submit={(passkey) =>
+                  resolve.mutateAsync({ id: item.id, body: { resolution: 'approved', passkey } })
+                }
+                testId="desk-go-with-ada"
+              />
+            ) : adaChoice === 'approved' ? (
+              <GoWithAdaButton
+                className="max-sm:order-first max-sm:col-span-2"
+                loading={resolve.isPending}
+                onGo={() => (mobile ? setConfirmApprove(true) : approve())}
+              />
+            ) : adaChoice === 'rejected' ? (
+              <GoWithAdaButton
+                className="max-sm:order-first max-sm:col-span-2"
+                loading={resolve.isPending}
+                onGo={reject}
+              />
+            ) : null}
           </>
         ) : item.subkind === 'budget_paused' && item.budgetProject ? (
           <BudgetActions item={item} />
@@ -1528,7 +1958,7 @@ export function agentAnswerLabel(
 ): string | null {
   if (!item.answeredByAgentName) return null;
   return item.answeredByAgentRole === 'ceo'
-    ? `CEO decision · ${item.answeredByAgentName}`
+    ? `Decided by ${item.answeredByAgentName}`
     : `Answered by ${item.answeredByAgentName}${item.answeredByAgentRole ? ` (${item.answeredByAgentRole})` : ''}`;
 }
 
@@ -1574,9 +2004,7 @@ export function DevopsSwitchBlock({
 }) {
   const label = typeof data.switchLabel === 'string' ? data.switchLabel : 'the switch';
   const name =
-    typeof data.workstationName === 'string' && data.workstationName
-      ? data.workstationName
-      : 'the workstation';
+    typeof data.workstationName === 'string' && data.workstationName ? data.workstationName : 'the computer';
   const command = typeof data.command === 'string' && localCommandOk(data.command) ? data.command : null;
   // runner-authority-fixes T10: the guard refused this exact command; allow it once, or always (the switch goes on)
   const requestId = typeof data.requestId === 'string' ? data.requestId : null;
@@ -1643,8 +2071,8 @@ export function DevopsSwitchBlock({
       <Link
         to={
           typeof data.workstationId === 'string'
-            ? `/workstations?open=${data.workstationId}`
-            : '/workstations'
+            ? `/settings/computers?open=${data.workstationId}`
+            : '/settings/computers'
         }
         className="text-brand-text underline"
         data-testid="desk-devops-switch-link"
@@ -1663,5 +2091,29 @@ function localStepBlock(item: { subkind?: string | null; data?: { command?: stri
     item.subkind === DESK_SUBKIND.workstationLocalStep &&
     typeof item.data?.command === 'string' &&
     localCommandOk(item.data.command)
+  );
+}
+
+/** The one recommended choice of an open item and its one-line reason (who recommends: Ada, the asker or the rule). */
+export function RecommendedLine({ item }: { item: DeskItemDto }) {
+  const ceoName = useCeoName();
+  const d = item.decision;
+  const rec = d?.recommended;
+  if (!d || !rec || recommendationShown(item) !== 'line') return null;
+  const choice = d.choices.find((c) => c.id === rec.choiceId);
+  if (!choice) return null;
+  const who =
+    rec.by === 'ada'
+      ? withCeoName('Ada recommends', ceoName)
+      : rec.by === 'asker'
+        ? `Recommended by ${item.askedBy.agentName ?? item.askedBy.userName ?? 'the asker'}`
+        : 'Recommended';
+  return (
+    <p className="mt-3 text-sm text-muted" data-testid="desk-recommended">
+      <span className="font-medium text-fg">
+        {who}: {choice.label}.
+      </span>{' '}
+      {rec.reason}
+    </p>
   );
 }

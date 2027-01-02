@@ -137,6 +137,37 @@ describe('outbound webhook step', () => {
     expect((await inst(id)).current_step_id).toBe('failed');
   });
 
+  it('a runner refusal (a private target: no HTTP status, not retryable) fails the call after one try, keeps the reason and follows the failed handoff; a later sweep sends nothing', async () => {
+    const reason =
+      'the address is on this computer or its private network, which webhooks may not reach unless the owner of the computer allowed it';
+    const id = await start(
+      await create(
+        [call({ url: 'http://127.0.0.1:4555/flaky' }), manual('after'), manual('failed')],
+        handoffs,
+      ),
+    );
+    await tick();
+    const row = await callRow(id);
+    await answer(row.id, 1, { ok: false, error: reason, retryable: false });
+    const r = await callRow(id);
+    expect(r).toMatchObject({ status: 'failed', attempts: 1, last_http_status: null, next_attempt_at: null });
+    expect(r.last_error).toContain('private network');
+    expect((await inst(id)).current_step_id).toBe('failed');
+    const sent = async () =>
+      (
+        (await q(
+          `SELECT count(*)::int AS n FROM runner_commands WHERE type='journey.webhook.call' AND payload->>'callId'=$1`,
+          [row.id],
+        )) as any[]
+      )[0].n as number;
+    const before = await sent();
+    w.t.clock.advance(2 * MIN);
+    await tick();
+    expect(await sent()).toBe(before);
+    expect(await callRow(id)).toMatchObject({ status: 'failed', attempts: 1 });
+    expect((await inst(id)).current_step_id).toBe('failed');
+  });
+
   it('an offline workstation (no answer by the deadline) counts as a retryable failed try', async () => {
     const id = await start(await create([call(), manual('after'), manual('failed')], handoffs));
     await tick();
@@ -146,13 +177,43 @@ describe('outbound webhook step', () => {
     await tick();
     const r = await callRow(id);
     expect(r).toMatchObject({ status: 'pending', attempts: 1 });
-    expect(r.last_error).toContain('did not answer');
-    expect(
-      ((await q('SELECT payload FROM runner_commands WHERE id=$1', [commandId]))[0] as any).payload,
-    ).toEqual({});
+    expect(r.last_error).toBe('the computer did not answer (offline?)');
+    expect(r.last_error).not.toContain('workstation');
+    const cmd = (
+      await q('SELECT payload, last_error FROM runner_commands WHERE id=$1', [commandId])
+    )[0] as any;
+    expect(cmd.payload).toEqual({});
+    // the stored value on the command stays as it was
+    expect(cmd.last_error).toBe('no answer');
     w.t.clock.advance(2 * MIN);
     await tick();
     expect((await callRow(id)).attempts).toBe(2);
+  });
+
+  it('a step whose computer is no longer active fails after one try and says so with "computer"', async () => {
+    const id = await start(await create([call(), manual('after'), manual('failed')], handoffs));
+    await q(`UPDATE workstations SET status='unlinked' WHERE id=$1`, [w.workstationId]);
+    try {
+      await tick();
+    } finally {
+      await q(`UPDATE workstations SET status='active' WHERE id=$1`, [w.workstationId]);
+    }
+    const r = await callRow(id);
+    expect(r).toMatchObject({ status: 'failed', attempts: 1 });
+    expect(r.last_error).toBe('the computer for this step is not available: choose another one');
+    expect(r.last_error).not.toContain('workstation');
+    expect((await inst(id)).current_step_id).toBe('failed');
+  });
+
+  it('an answer the server cannot read counts as a retryable failed try and says so with "computer"', async () => {
+    const id = await start(await create([call(), manual('after'), manual('failed')], handoffs));
+    await tick();
+    const row = await callRow(id);
+    await answer(row.id, 1, { nonsense: 1 });
+    const r = await callRow(id);
+    expect(r).toMatchObject({ status: 'pending', attempts: 1 });
+    expect(r.last_error).toBe('the computer answered something unexpected');
+    expect(r.last_error).not.toContain('workstation');
   });
 
   it('a failed call without a failed handoff leaves the journey stuck with an alert', async () => {

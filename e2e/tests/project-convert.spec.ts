@@ -13,6 +13,7 @@ import {
   paths,
 } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   git,
@@ -183,7 +184,9 @@ test('AC1: a research-first project has a Research tab, refuses repositories and
     90_000,
   );
   await page.goto('/p/RLD/board');
-  const nav = page.getByTestId('nav-research');
+  await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
+  const nav = page.getByTestId('settings-link-research');
   await expect(nav).toBeVisible();
   await nav.click();
   await expect(page).toHaveURL(/\/p\/RLD\/research$/);
@@ -265,7 +268,9 @@ test('AC2: convert to Code with an existing repository: keep one card, cancel on
 
   // the working-branch question for the new repository
   await page.goto('/desk');
-  await expect(page.getByText(/working branch of toy \(RLD\)/)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('desk-list').getByText(/working branch of toy \(RLD\)/)).toBeVisible({
+    timeout: 60_000,
+  });
   expect(
     (
       await q<any>(`SELECT data FROM desk_items WHERE project_id=$1 AND subkind='working_branch'`, [
@@ -280,7 +285,9 @@ test('AC2: convert to Code with an existing repository: keep one card, cancel on
   await expect(page.getByTestId('stage-current')).toContainText('Code project');
   await expect(page.getByRole('form', { name: 'Add repository' })).toBeVisible();
   await page.goto('/p/RLD/board');
-  await expect(page.getByTestId('nav-research')).toBeVisible();
+  await page.getByTestId('nav-settings').click();
+  await page.goto('/settings/more');
+  await expect(page.getByTestId('settings-link-research')).toBeVisible();
 });
 
 // It works on the card that AC2 keeps.
@@ -348,8 +355,7 @@ test('AC5: a new repository is requested from the dialog; the project converts w
   await page.screenshot({ path: join(paths.vaults, 'convert-waiting.png') });
 
   await page.goto('/desk');
-  const item = page.locator('[data-testid^="desk-item-"]', { hasText: 'Create repository acme/e2e-convert' });
-  await expect(item).toBeVisible();
+  const item = await openDeskItem(page, /Create repository acme\/e2e-convert/);
   await expect(item).toContainText('GitHub login');
   await item.getByRole('button', { name: 'Create repository', exact: true }).click();
   await waitFor(

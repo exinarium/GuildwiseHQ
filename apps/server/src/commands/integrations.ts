@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import {
+  type AiPlanScope,
   APP_PROVIDER_IDS,
+  aiPlanChoiceTarget,
+  aiSignInChanged,
   CLAUDE_ACCOUNTS_CAPABILITY,
   checkIntegrationRequest,
   ENVELOPE_COMMANDS,
@@ -10,6 +13,7 @@ import {
   IntegrationCommandResultSchema,
   type IntegrationConnectRequest,
   type IntegrationInputRequest,
+  type IntegrationInstallRequest,
   type IntegrationRequestDto,
   IntegrationSessionMsgSchema,
   type IntegrationSessionRequest,
@@ -17,6 +21,7 @@ import {
   IntegrationStatusSchema,
   IntegrationsPolicySchema,
   type IntegrationWorkstationSummary,
+  integrationCli,
   integrationKind,
   integrationsSupportedBy,
   MAX_INTEGRATION_STATUSES,
@@ -32,6 +37,7 @@ import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { conflict, HttpError, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
+import { clearAiPlanChoicesOnNewSignIn } from './ai-plans.ts';
 import { userActor, userScope } from './common.ts';
 import { deliver } from './workstation-setup.ts';
 
@@ -64,7 +70,7 @@ async function ownWorkstation(ctx: Ctx, userId: string, workstationId: string): 
       WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, userId],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   return w;
 }
 
@@ -98,6 +104,19 @@ export async function applyIntegrationsReport(
   });
   const now = ctx.clock.now();
   await withAppendTx(ctx.pool, async (tx) => {
+    // A sign-in made outside the app (the runner's CLI, a login on the computer) shows as a changed status: read the old
+    // rows before they are replaced, so a plan chosen by hand for that account is asked again.
+    const old = await rows<{ kind: string; instance: string; status: IntegrationStatus }>(
+      tx,
+      'SELECT kind, instance, status FROM workstation_integrations WHERE workstation_id=$1',
+      [workstationId],
+    );
+    const oldBy = new Map(old.map((o) => [`${o.kind}\u0000${o.instance}`, o.status]));
+    const signIns: Array<{ scope: AiPlanScope; account: string }> = [];
+    for (const s of statuses) {
+      const target = aiPlanChoiceTarget(s.kind, s.instance);
+      if (target && aiSignInChanged(oldBy.get(`${s.kind}\u0000${s.instance}`), s)) signIns.push(target);
+    }
     await exec(tx, 'DELETE FROM workstation_integrations WHERE workstation_id=$1', [workstationId]);
     for (const s of statuses)
       await exec(
@@ -112,7 +131,23 @@ export async function applyIntegrationsReport(
       `UPDATE workstations SET integrations_policy=$2::jsonb, integrations_checked_at=$3 WHERE id=$1`,
       [workstationId, parsed.data.policy ? JSON.stringify(parsed.data.policy) : null, now],
     );
+    await clearAiPlanChoicesOnNewSignIn(ctx, tx, workstationId, signIns);
   });
+}
+
+/** A sign-in or token the user just made from the app: a plan chosen by hand for that account is asked again. */
+async function newSignIn(
+  ctx: Ctx,
+  workstationId: string,
+  userId: string,
+  kind: string,
+  instance: string,
+): Promise<void> {
+  const target = aiPlanChoiceTarget(kind, instance);
+  if (!target) return;
+  await withAppendTx(ctx.pool, (tx) =>
+    clearAiPlanChoicesOnNewSignIn(ctx, tx, workstationId, [target], { userId }),
+  );
 }
 
 async function upsertStatus(ctx: Ctx, workstationId: string, s: IntegrationStatus): Promise<void> {
@@ -188,6 +223,7 @@ export async function applyIntegrationSession(ctx: Ctx, workstationId: string, m
       ...(req.method ? { method: req.method } : {}),
       ...(m.status.account ? { account: m.status.account } : {}),
     });
+    await newSignIn(ctx, workstationId, req.user_id, m.kind, m.instance);
   }
 }
 
@@ -208,9 +244,9 @@ export async function applyIntegrationCommandResult(
   const failure =
     res.error ??
     (!ok
-      ? (error ?? 'the workstation could not do this').slice(0, 300)
+      ? (error ?? 'the computer could not do this').slice(0, 300)
       : parsed && !parsed.success
-        ? 'the workstation sent an answer this server could not read'
+        ? 'the computer sent an answer this server could not read'
         : undefined);
   const now = ctx.clock.now();
   const req = await one(
@@ -256,7 +292,7 @@ export async function applyIntegrationCommandResult(
     ],
   );
   if (status) await upsertStatus(ctx, workstationId, status);
-  if (!failure && cmd.type === 'integration.connect')
+  if (!failure && cmd.type === 'integration.connect') {
     await audit(ctx, workstationId, req.user_id, {
       type: 'WorkstationIntegrationConnected',
       kind: req.kind,
@@ -264,6 +300,8 @@ export async function applyIntegrationCommandResult(
       ...(req.method ? { method: req.method } : {}),
       ...(status?.account ? { account: status.account } : {}),
     });
+    await newSignIn(ctx, workstationId, req.user_id, req.kind, req.instance);
+  }
   if (!failure && cmd.type === 'integration.remove')
     await audit(ctx, workstationId, req.user_id, {
       type: 'WorkstationIntegrationRemoved',
@@ -296,6 +334,16 @@ export async function sweepIntegrations(ctx: Ctx): Promise<void> {
       WHERE type='runner.diagnostics' AND (result IS NOT NULL OR status IN ('pending','sent'))
         AND created_at < $1`,
     [new Date(now.getTime() - 5 * 60_000)],
+  );
+  // The recipe files read for review hold up to 1.5 MiB of text: an hour after the read, or once it expired unread, it goes
+  // (the page asks for a new read).
+  await exec(
+    ctx.pool,
+    `UPDATE runner_commands SET result=NULL, status='failed', last_error='expired'
+      WHERE type='recipe.files'
+        AND ((result IS NOT NULL AND created_at < $1)
+          OR (status IN ('pending','sent') AND expires_at IS NOT NULL AND expires_at < $2))`,
+    [new Date(now.getTime() - 60 * 60_000), now],
   );
   // An output delivery nobody collected holds message text: empty it (the run's own deadline records the failed try).
   await exec(
@@ -542,8 +590,8 @@ async function requireAccountsRunner(
     throw conflict(
       'runner_too_old',
       other
-        ? `update the runner to ${integrationKind(kindId)?.minRunner ?? 'the latest version'} or newer to sign in to ${integrationKind(kindId)?.label ?? kindId} from here`
-        : `update the runner to ${integrationKind(kindId)?.minRunnerForInstance ?? 'the latest version'} or newer to use a named Claude account from here`,
+        ? `update the Guildwise app to ${integrationKind(kindId)?.minRunner ?? 'the latest version'} or newer to sign in to ${integrationKind(kindId)?.label ?? kindId} from here`
+        : `update the Guildwise app to ${integrationKind(kindId)?.minRunnerForInstance ?? 'the latest version'} or newer to use a named Claude account from here`,
     );
 }
 
@@ -563,11 +611,14 @@ async function gate(
   const kind = integrationKind(kindId);
   if (!kind) throw unprocessable('invalid_integration_request', 'unknown integration');
   if (!ctx.services.runners.isOnline(workstationId))
-    throw conflict('workstation_offline', 'this workstation is offline: start its runner and try again');
+    throw conflict(
+      'workstation_offline',
+      'this computer is offline: start the Guildwise app on it and try again',
+    );
   if (!integrationsSupportedBy(w.integrations_version, kind))
     throw conflict(
       'runner_too_old',
-      `update the runner to ${kind.minRunner} or newer to connect this from here; until then run: ${kind.cli}`,
+      `update the Guildwise app to ${kind.minRunner} or newer to connect this from here; until then run: ${integrationCli(kind, instance, ctx.services.runners.get(workstationId)?.local)}`,
     );
   await requireAccountsRunner(ctx, workstationId, kindId, instance);
   if (keyId !== undefined) {
@@ -575,7 +626,7 @@ async function gate(
     if (!k || k.keyId !== keyId)
       throw conflict(
         'runner_key_changed',
-        "the runner's key changed: reload the page and enter the values again",
+        "the Guildwise app's key changed: reload the page and enter the values again",
       );
   }
   return w;
@@ -808,7 +859,7 @@ async function requestAction(
   ctx: Ctx,
   user: AuthSession['user'],
   workstationId: string,
-  op: 'test' | 'remove',
+  op: 'test' | 'remove' | 'install',
   body: IntegrationActionRequest,
 ): Promise<{ id: string; state: string }> {
   const w = await ownWorkstation(ctx, user.id, workstationId);
@@ -816,9 +867,15 @@ async function requestAction(
   if (!kind) throw unprocessable('invalid_integration_request', 'unknown integration');
   assertNotOrgApp(body.kind);
   if (!ctx.services.runners.isOnline(workstationId))
-    throw conflict('workstation_offline', 'this workstation is offline: start its runner and try again');
+    throw conflict(
+      'workstation_offline',
+      'this computer is offline: start the Guildwise app on it and try again',
+    );
   if (!integrationsSupportedBy(w.integrations_version, kind))
-    throw conflict('runner_too_old', `update the runner to ${kind.minRunner} or newer to do this from here`);
+    throw conflict(
+      'runner_too_old',
+      `update the Guildwise app to ${kind.minRunner} or newer to do this from here`,
+    );
   await requireAccountsRunner(ctx, workstationId, body.kind, body.instance);
   await withAppendTx(ctx.pool, async (tx) => {
     if (await one(tx, 'SELECT 1 AS x FROM integration_requests WHERE id=$1', [body.requestId]))
@@ -845,6 +902,13 @@ export const requestTest = (
   workstationId: string,
   body: IntegrationActionRequest,
 ) => requestAction(ctx, user, workstationId, 'test', body);
+/** Installs a missing AI runtime on the workstation: a relay like test; the answer is a status or one sentence. */
+export const requestInstall = (
+  ctx: Ctx,
+  user: AuthSession['user'],
+  workstationId: string,
+  body: IntegrationInstallRequest,
+) => requestAction(ctx, user, workstationId, 'install', { ...body, instance: '' });
 export const requestRemove = (
   ctx: Ctx,
   user: AuthSession['user'],

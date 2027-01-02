@@ -1,4 +1,5 @@
 import type { MeResponse } from '@aom/shared';
+import { GETTING_STARTED_SLUG, publishedVideo } from './videos.ts';
 
 /** Which tour a user gets: the platform administrator's, or by the role in the organization of this tab. */
 export type TourRole = 'platform' | 'manager' | 'member' | 'guest';
@@ -39,6 +40,16 @@ export interface TourStep {
 
 /** The sidebar entries of the app, in order, with what each is for. `nav` is the entry's id in nav-config. */
 const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> = {
+  home: {
+    title: 'Home',
+    body: 'Where you start: what is waiting for you on the Desk, how your current project is doing, and which agents are working right now. While setup is not finished it also shows Finish setting up.',
+    more: 'getting-started#the-sidebar',
+  },
+  health: {
+    title: 'Is everything working?',
+    body: 'One line that says whether everything works: Everything is running, a number of things to check (a computer that is offline, or an approval waiting on one of your computers), or Setup not finished, which opens the setup page. To add a computer, open Settings, Computers and click Add a computer.',
+    more: 'getting-started#the-sidebar',
+  },
   board: {
     title: 'Board',
     body: 'Every card of the current project, in columns that follow its workflow (for example Spec, In progress, Review, Done). Cards move by themselves as agents work: open one to see the plan, the transcript and what it cost. Use New card to hand out work.',
@@ -66,12 +77,12 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   intake: {
     title: 'Intake',
-    body: 'Bring in tickets from Jira or GitHub, one at a time in a chat or many at once on the Batch tab. Guildwise HQ turns each one into a card with the details filled in and asks you only about what is missing; the Owner can also hand a ticket to the CEO with Tell your CEO.',
+    body: 'Bring in tickets from Jira or GitHub, one at a time in a chat or many at once on the Batch tab. Guildwise HQ turns each one into a card with the details filled in and asks you only about what is missing; the Owner can also hand a ticket to Ada with Tell Ada.',
     more: 'intake-and-outbox#intake',
   },
   discovery: {
     title: 'Discovery',
-    body: 'Turn an idea into a brief or a PRD. An analyst interviews you one question at a time, keeps ideas, assumptions and decisions in a side panel, and drafts the document with you; your CEO can join. Approve the PRD and hand it to the BA to get cards.',
+    body: 'Turn an idea into a brief or a PRD. An analyst interviews you one question at a time, keeps ideas, assumptions and decisions in a side panel, and drafts the document with you; Ada can join. Approve the PRD and hand it to the BA to get cards.',
     more: 'discovery#start',
   },
   boardroom: {
@@ -80,13 +91,13 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     more: 'boardroom#start',
   },
   forms: {
-    title: 'Forms',
+    title: 'Apps & forms',
     body: 'Design the forms your clients fill in. Drag fields from the palette onto the page (or tap or press Enter to add one), set what each field needs, add your company logo and check the result in the live preview. Every save is a new version and the earlier ones stay readable.',
     more: 'forms#build-a-form',
   },
   projects: {
     title: 'Projects and phases',
-    body: 'Each project has its own board, repositories and settings, and the Projects page puts them in priority order: drag a project up to have your agents serve it first (the Owner and Admins can; everyone sees the order). Inside a project, phases group cards into a milestone: when the last card of a phase is done, you approve the follow-ups (such as a deploy and a regression run) and they run in order.',
+    body: 'Each project has its own board, backlog, repositories and settings, and the Projects page puts them in priority order: drag a project up to have your agents serve it first (the Owner and Admins can; everyone sees the order). Inside a project, phases group cards into a milestone: when the last card of a phase is done, you approve the follow-ups (such as a deploy and a regression run) and they run in order.',
     more: 'projects#ranking',
   },
   interests: {
@@ -105,18 +116,18 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     more: 'automations-and-integrations#triggers',
   },
   agents: {
-    title: 'Agents',
-    body: 'Your team. Hire an agent by role and seniority, choose which projects it may work on (its allow-list) and what it should focus on. Each one has a face, a track record and a cost.',
+    title: 'Team',
+    body: 'Your team of agents. Hire an agent by role and seniority, choose which projects it may work on (its allow-list) and what it should focus on. Each one has a face, a track record and a cost.',
     more: 'agents#hiring',
   },
   'org-chart': {
     title: 'Org chart',
-    body: 'The team drawn as a chart: each agent with its face, status and workstation, grouped by department and by who reports to whom. Filter it by project and click an agent for its card.',
+    body: 'The team drawn as a chart: each agent with its face, status and computer, grouped by department and by who reports to whom. Filter it by project and click an agent for its card.',
     more: 'org-chart-and-design#org-chart',
   },
   ceo: {
-    title: 'CEO',
-    body: 'Your CEO, with tabs for Overview, Authority, Reporting & alerts, Persona & instructions, Memory, Tasks, Topics, Activity log and Workstations. It handles routine desk items before they reach you; use Ask followed by its name to chat with it.',
+    title: 'Ada',
+    body: 'Ada leads your team for you. This page has tabs for Overview, Authority, Reporting & alerts, Persona & instructions, Memory, Tasks, Topics, Activity log and Computers. Ada handles routine desk items before they reach you; use Ask Ada to chat.',
     more: 'your-ceo#talking',
   },
   org: {
@@ -125,8 +136,8 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
     more: 'org-chart-and-design#custom-workflows',
   },
   workstations: {
-    title: 'Workstations',
-    body: 'The machines that run your agents: your own computer, a server (VPS) or a GitHub Codespace. Nothing runs until you have one: click Add a workstation and the wizard sets it up and shows its progress live.',
+    title: 'Computers',
+    body: 'The computers your team works on: your own computer, a server (VPS) or a GitHub Codespace. Nothing runs until you have one: click Add a computer and the wizard sets it up and shows its progress live.',
     more: 'workstations-and-installer#add-a-workstation',
   },
   releases: {
@@ -136,7 +147,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   integrations: {
     title: 'Integrations',
-    body: 'Sign in Claude (one tile per account), connect git hosts and Jira, and add MCP servers, per workstation.',
+    body: 'Connect Jira, sign in MCP servers and add WhatsApp or Google Sheets, per computer. Code hosting and AI accounts are in Settings.',
     more: 'integrations#connect',
   },
   metrics: {
@@ -161,7 +172,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   vaults: {
     title: 'Vaults',
-    body: 'Folders of notes and documents that agents read. A git vault syncs to your workstations, and a project vault can also be a local folder, so agents work from the same knowledge you do.',
+    body: 'Folders of notes and documents that agents read. A git vault syncs to your computers, and a project vault can also be a local folder, so agents work from the same knowledge you do.',
     more: 'ledger-and-vaults#vaults',
   },
   capabilities: {
@@ -171,7 +182,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
   },
   settings: {
     title: 'Settings',
-    body: 'Your own account: your picture, your time zone, Notifications, the Monday briefing, your two-factor login, the weekly blog digest and expert mode for code changes (off by default, so you never need git). The time of the daily report is set on the CEO’s Reporting & alerts tab.',
+    body: 'Is everything working, with one line for each thing your team depends on, and the menu for Computers, AI accounts, Code hosting, Tools, Phones and watches and the Organization. More pages lists every page that is not in the main menu (Releases, the Ledger, Help and the rest); Your account holds your picture, notifications and two-factor login.',
     more: 'getting-started#your-settings',
   },
   organization: {
@@ -182,36 +193,7 @@ const NAV_STEPS: Record<string, { title: string; body: string; more?: string }> 
 };
 
 /** The tour walks the sidebar top to bottom. Entries the user does not have are filtered out by `navIds`. */
-const SIDEBAR_ORDER = [
-  'board',
-  'backlog',
-  'environments',
-  'research',
-  'desk',
-  'intake',
-  'discovery',
-  'boardroom',
-  'schedules',
-  'forms',
-  'journeys',
-  'projects',
-  'agents',
-  'org-chart',
-  'ceo',
-  'org',
-  'workstations',
-  'releases',
-  'integrations',
-  'metrics',
-  'costs',
-  'interests',
-  'ledger',
-  'documents',
-  'vaults',
-  'capabilities',
-  'settings',
-  'organization',
-];
+const SIDEBAR_ORDER = ['home', 'desk', 'projects', 'agents', 'journeys', 'forms', 'health', 'settings'];
 
 const navStep = (nav: keyof typeof NAV_STEPS & string): TourStep => {
   const s = NAV_STEPS[nav] as { title: string; body: string; more?: string };
@@ -222,7 +204,7 @@ const navStep = (nav: keyof typeof NAV_STEPS & string): TourStep => {
 const VIDEO: TourStep = {
   id: 'video',
   title: 'Watch the 3-minute getting-started video',
-  body: 'A short voice-over goes from an empty organization to a team at work: the Get started checklist, a workstation, a project and its repository, a lean team, a first card and a talk with the business analyst, an answer on the Desk, and the board moving by itself. Watch it now, or any time from Help, then take the tour.',
+  body: 'A short voice-over goes from an empty organization to a team at work: the setup page, a computer, a project and its repository, a lean team, a first card and a talk with the business analyst, an answer on the Desk, and the board moving by itself. Watch it now, or any time from Help, then take the tour.',
   more: 'getting-started#training-video',
   video: true,
   nextLabel: 'Next: take the tour',
@@ -251,27 +233,19 @@ const PAGE_HELP: TourStep = {
   more: 'getting-started#page-help',
 };
 
-const ASK_DEVOPS: TourStep = {
-  id: 'ask-devops',
-  target: 'ask-devops',
-  title: 'Ask DevOps',
-  body: 'Each workstation has a DevOps engineer that installs tools, fixes setup problems and runs commands for you. Your CEO passes your request on (the dialog says it works through the CEO now), so the button is Ask followed by your CEO’s name. Ask from here, from a card, a desk item or a workstation: what you are looking at is attached.',
-  more: 'devops-and-hygiene#devops-engineer',
-};
-
 const HELP: TourStep = {
   id: 'help',
-  target: 'nav-help',
+  target: 'user-menu',
   drawer: true,
   title: 'Help centre',
-  body: 'A short training video, searchable articles, a glossary of the terms used here, the Blog, what is new, this tour again, and a way to write to us, with My requests to follow your messages. Small ? buttons next to the harder controls open the matching article.',
+  body: 'Help is in your account menu, here at the bottom of the menu: click your name, then Help. It is also under Settings, More pages, and in search (Ctrl K). It has the articles, a glossary, what is new, this tour again and a way to write to us. Small ? buttons next to the harder controls open the matching article.',
   more: 'getting-started#the-sidebar',
 };
 
 const DONE: TourStep = {
   id: 'done',
   title: 'You are set',
-  body: 'That is the tour. While your organization is being set up, the Get started button at the bottom of the sidebar lists what is left (project, repository, workstation, team, business analyst) and ticks each step off by itself. Press ? at any time for the shortcuts, or open Help to replay this.',
+  body: 'That is the tour. While your organization is being set up, Setup not finished at the bottom of the sidebar takes you back to the setup page, which shows what is left (this computer, your AI, your code, your first project) and ticks each step off by itself. Press ? at any time for the shortcuts, or open Help to replay this.',
 };
 
 const PLATFORM_STEPS: TourStep[] = [
@@ -332,8 +306,8 @@ const PLATFORM_STEPS: TourStep[] = [
   {
     id: 'platform-runners',
     target: 'platform-nav-runners',
-    title: 'Runners',
-    body: 'Runners check this server once a day and update themselves. Here you can pause the automatic updates and see when they are not happening.',
+    title: 'Guildwise apps',
+    body: 'Guildwise apps check this server once a day and update themselves. Here you can pause the automatic updates and see when they are not happening.',
     more: 'organizations-and-roles#platform-area',
   },
   {
@@ -377,7 +351,7 @@ const PLATFORM_STEPS: TourStep[] = [
 export function tourSteps(role: TourRole, nav: ReadonlySet<string>): TourStep[] {
   if (role === 'platform') return PLATFORM_STEPS;
   const only = (...ids: string[]): TourStep[] => ids.filter((i) => nav.has(i)).map(navStep);
-  const common = [PALETTE, PAGE_HELP, ASK_DEVOPS, HELP];
+  const common = [PALETTE, PAGE_HELP, HELP];
   switch (role) {
     case 'manager':
       return [VIDEO, WELCOME, ...only(...SIDEBAR_ORDER), ...common, DONE];
@@ -390,16 +364,22 @@ export function tourSteps(role: TourRole, nav: ReadonlySet<string>): TourStep[] 
           ...WELCOME,
           body: 'You have been invited to work on someone else’s project. This tour takes a minute and lights up the parts of the screen you will use. You can skip it now and replay it any time from Help.',
         },
-        ...only('board', 'desk', 'workstations', 'interests', 'settings'),
+        ...only('home', 'desk', 'projects', 'health', 'settings'),
         ...common,
         DONE,
       ];
   }
 }
 
+/**
+ * A step that cannot be shown now: the video step while the getting-started video is hidden (not recorded, or
+ * recorded on screens the app no longer has). It stays in the list so saved step indices keep their meaning.
+ */
+export const stepUnavailable = (s: TourStep): boolean => !!s.video && !publishedVideo(GETTING_STARTED_SLUG);
+
 /** The step to show after the last one of the list when the user has no workstation yet. */
 export const WORKSTATION_OFFER = {
-  label: 'Add a workstation',
-  to: '/workstations?add=1',
-  text: 'You have no workstation yet, and agents need one to run. Add one now: the wizard installs everything for you.',
+  label: 'Add a computer',
+  to: '/settings/computers?add=1',
+  text: 'You have no computer yet, and your team needs one to work. Add one now: the wizard installs everything for you.',
 };

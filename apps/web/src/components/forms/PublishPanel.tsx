@@ -12,7 +12,7 @@ const WARNING_TEXT: Record<FormPublicationWarning, string> = {
   destination_missing:
     'A storage connection is missing or was removed. Choose one in the form settings and for each file field.',
   destination_offline:
-    "The workstation that holds a storage connection is offline. Clients can't send the form until it is back.",
+    "The computer that holds a storage connection is offline. Clients can't send the form until it is back.",
   unsupported_file_types:
     'A file field lists types public forms never accept (programs, macro documents, SVG). They are ignored.',
   connection_unhealthy: 'A storage connection needs attention (see Organization settings, Storage).',

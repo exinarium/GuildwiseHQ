@@ -39,10 +39,11 @@ describe('manualReviewAction (pure)', () => {
       previousRunId: null,
     });
   });
-  it('refuses closed, reviewed, not PR-only and an active run', () => {
+  it('refuses closed, not PR-only and an active run; a reviewed PR is only reviewed again on new commits', () => {
     expect(manualReviewAction({ ...base, closed: true, lastRun: null })).toEqual({ refused: 'closed' });
     expect(manualReviewAction({ ...base, reviewState: 'reviewed', lastRun: null })).toEqual({
-      refused: 'not_eligible',
+      kind: 'review_again',
+      previousRunId: null,
     });
     expect(manualReviewAction({ ...base, prOnly: false, lastRun: null })).toEqual({
       refused: 'not_eligible',

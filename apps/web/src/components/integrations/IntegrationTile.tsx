@@ -5,6 +5,8 @@ import {
   type IntegrationStatus,
   integrationCli,
   integrationScope,
+  RUNNER_COMMAND_HELP,
+  RUNNER_COMMAND_PLACEHOLDER,
 } from '@aom/shared';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -15,9 +17,24 @@ import {
   useRemoveIntegration,
   useTestIntegration,
 } from '../../api/queries/integrations.ts';
-import { blockReason, daysUntil, type PageCtx, scopeOf, tileId } from '../../lib/integrations.ts';
+import { useWorkstations } from '../../api/queries/workstations.ts';
+import {
+  blockReason,
+  daysUntil,
+  githubAccessLink,
+  githubAccessUnconfirmed,
+  githubConnectionOf,
+  type PageCtx,
+  scopeOf,
+  tileId,
+} from '../../lib/integrations.ts';
 import { copyText, newId } from '../../lib/secure.ts';
+import { serviceLink } from '../../lib/service-home.ts';
 import { formatDateTime } from '../../lib/time.ts';
+import { useAnswerWait } from '../../lib/useAnswerWait.ts';
+import { GitHubConfirmLine } from '../github/GitHubConfirmLine.tsx';
+import { WAIT_WORDS } from '../health/words.ts';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { Badge, Button, ConfirmDialog, ErrorBox, useToast } from '../ui.tsx';
 import { ConnectDialog, MethodSteps } from './ConnectDialog.tsx';
 
@@ -31,6 +48,21 @@ const TONE: Record<IntegrationState, 'green' | 'neutral' | 'amber' | 'red'> = {
   unavailable: 'neutral',
   not_needed: 'neutral',
 };
+
+/** The GitHub tile's "Choose where the team may work", linking to Settings > Code hosting (only this tile fetches). */
+function GitHubTileConfirm({ workstationId, host }: { workstationId: string; host: string }) {
+  const ws = useWorkstations();
+  const c = githubConnectionOf(
+    ws.data?.find((w) => w.id === workstationId),
+    host,
+  );
+  if (!githubAccessUnconfirmed(c)) return null;
+  return (
+    <p className="mt-2" data-testid="tile-github-confirm">
+      <GitHubConfirmLine to={githubAccessLink(workstationId)} />
+    </p>
+  );
+}
 
 /** One integration (or one instance of it) with its facts, actions and set-up help. */
 export function IntegrationTile({
@@ -61,6 +93,7 @@ export function IntegrationTile({
   const test = useTestIntegration(ctx.workstationId);
   const remove = useRemoveIntegration(ctx.workstationId);
   const action = useIntegrationRequest(ctx.workstationId, actionId);
+  const wait = useAnswerWait({ done: !!actionId && isRequestTerminal(action.data?.state) });
 
   const state: IntegrationState = status?.state ?? 'not_connected';
   const scope = scopeOf(kind, status);
@@ -79,6 +112,7 @@ export function IntegrationTile({
   const cli = integrationCli(
     kind,
     instance || (typeof kind.instances === 'object' ? (kind.instances.defaultInstance ?? '') : ''),
+    ctx.runner,
   );
 
   useEffect(() => {
@@ -92,7 +126,10 @@ export function IntegrationTile({
     const body = { requestId: newId(), kind: kind.id, instance };
     const m = what === 'test' ? test : remove;
     setActionKind(what);
-    m.mutate(body, { onSuccess: (r) => setActionId(r.id) });
+    // clear the old request in the same click: its end state must not end this wait
+    setActionId(null);
+    wait.start();
+    m.mutate(body, { onSuccess: (r) => setActionId(r.id), onError: wait.cancel });
   };
 
   const exp = status?.expiresAt;
@@ -100,7 +137,7 @@ export function IntegrationTile({
   const missing = new Set(status?.missingScopes ?? []);
   const scopes = [...new Set([...(status?.scopes ?? []), ...missing])];
   const heading = title ?? (instance && !isMcp ? `${kind.label} (${instance})` : kind.label);
-  const actionBusy = !!actionId && !isRequestTerminal(action.data?.state);
+  const actionBusy = wait.phase === 'waiting';
   const actionError = test.error ?? remove.error;
 
   const disabledBtn = (
@@ -203,6 +240,9 @@ export function IntegrationTile({
           </>
         )}
       </dl>
+      {kind.id === 'github' && connected && (
+        <GitHubTileConfirm workstationId={ctx.workstationId} host={instance} />
+      )}
       {status?.detail && state !== 'connected' && (
         <p className="mt-2 text-sm text-muted" data-testid="tile-detail">
           {status.detail}
@@ -228,8 +268,12 @@ export function IntegrationTile({
       )}
       {isSsh && (
         <p className="mt-2 text-sm">
-          <Link to="/workstations" className="text-brand-text underline" data-testid="ssh-manage">
-            Manage SSH keys on the Workstations page (Git hosts)
+          <Link
+            to={serviceLink(ctx.workstationId, 'ssh')}
+            className="text-brand-text underline"
+            data-testid="ssh-manage"
+          >
+            Manage SSH keys in Settings, Code hosting
           </Link>
         </p>
       )}
@@ -255,7 +299,14 @@ export function IntegrationTile({
           connected &&
           !isSsh &&
           disabledBtn('Remove', () => setRemoveOpen(true), { variant: 'danger-ghost' })}
-        {actionBusy && <span className="text-xs text-subtle">Checking with {kind.label}...</span>}
+        <WaitStatus
+          phase={wait.phase === 'answered' ? 'idle' : wait.phase}
+          label={actionKind === 'remove' ? WAIT_WORDS.removing : WAIT_WORDS.testing(kind.label)}
+          computer={ctx.workstationName}
+          onTryAgain={() => run(actionKind)}
+          className="text-xs"
+          data-testid="tile-action-status"
+        />
       </div>
       {block && (
         <p className="mt-2 text-xs text-muted" data-testid="tile-blocked">
@@ -306,17 +357,29 @@ export function IntegrationTile({
       </details>
       <details className="mt-2 text-sm" data-testid="tile-terminal">
         <summary className="cursor-pointer font-medium text-muted hover:text-fg">From a terminal</summary>
-        <div className="mt-2 flex items-center gap-2">
-          <code className="rounded bg-sunken px-2 py-1 font-mono text-xs break-all">{cli}</code>
-          <Button
-            size="sm"
-            onClick={async () => {
-              if (await copyText(cli)) toast.success('Command copied');
-            }}
-          >
-            Copy
-          </Button>
-        </div>
+        {cli.startsWith(RUNNER_COMMAND_PLACEHOLDER) ? (
+          // the command of that computer is not known yet: never show the placeholder
+          <p className="mt-2 text-xs" data-testid="tile-terminal-unknown">
+            The command shows here as soon as {ctx.workstationName} has connected.
+          </p>
+        ) : (
+          <div className="mt-2 flex items-center gap-2">
+            <code className="rounded bg-sunken px-2 py-1 font-mono text-xs break-all">{cli}</code>
+            <Button
+              size="sm"
+              onClick={async () => {
+                if (await copyText(cli)) toast.success('Command copied');
+              }}
+            >
+              Copy
+            </Button>
+          </div>
+        )}
+        {cli.startsWith(RUNNER_COMMAND_PLACEHOLDER) ? (
+          <p className="mt-1 text-xs text-subtle" data-testid="tile-terminal-help">
+            {RUNNER_COMMAND_HELP}
+          </p>
+        ) : null}
         <p className="mt-1 text-xs text-subtle">
           Run it on {ctx.workstationName}. This page updates within a few seconds.
         </p>

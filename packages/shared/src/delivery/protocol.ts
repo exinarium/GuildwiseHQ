@@ -350,10 +350,63 @@ export const DeployStatusParamsSchema = z.object({
 });
 /** `recipe.save` is two server calls: `begin` names the vault, `done` reports what the workstation wrote. */
 export const RecipeSaveParamsSchema = z.discriminatedUnion('phase', [
-  z.object({ phase: z.literal('begin'), project: z.string().min(2).max(10) }),
+  z.object({
+    phase: z.literal('begin'),
+    project: z.string().min(2).max(10),
+    /** Set by the runner (never the agent) when this computer has the maintenance permission on. */
+    maintenance: z.literal(true).optional(),
+  }),
   z.object({
     phase: z.literal('done'),
     project: z.string().min(2).max(10),
     inspected: RecipeInspectResultSchema,
+    maintenance: z.literal(true).optional(),
   }),
 ]);
+
+/** Announced by a runner that answers `recipe.files` (the text of `delivery/` for review on the Environments page). */
+export const RECIPE_FILES_CAPABILITY = 'recipe-files:1';
+/** The most text of one file `recipe.files` sends; a bigger file is listed without its content. */
+export const RECIPE_FILE_MAX_TEXT = 262_144;
+/** The most text `recipe.files` sends in total; later files are listed without their content. */
+export const RECIPE_FILES_MAX_TOTAL = 1_572_864;
+
+/**
+ * `recipe.files` (read-only): every file of `<folder>/delivery/` with its text, so the Owner can read what an approval of
+ * the recipe covers. A git vault is read at `commit` (the observed vault commit); a local vault is the folder as it is.
+ */
+export const RecipeFilesPayloadSchema = z.object({
+  projectId: z.uuid(),
+  vault: DeployVaultRefSchema,
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
+  /** The observed recipe hash the server asked for (the server compares; the runner ignores it). */
+  expectHash: z.string().length(64).optional(),
+});
+export type RecipeFilesPayload = z.infer<typeof RecipeFilesPayloadSchema>;
+
+export const RecipeFileTextSchema = z.object({
+  /** Relative to `delivery/`. */
+  path: z.string().max(300),
+  mode: z.enum(['755', '644']),
+  sha256: z.string().length(64),
+  size: z.number().int().min(0),
+  /** Absent when the file is not shown (`omitted` says why). */
+  content: z.string().max(RECIPE_FILE_MAX_TEXT).optional(),
+  omitted: z.enum(['secret', 'binary', 'too_big', 'total_limit']).optional(),
+});
+export type RecipeFileText = z.infer<typeof RecipeFileTextSchema>;
+
+export const RecipeFilesResultSchema = z.union([
+  z.object({
+    ok: z.literal(true),
+    vaultCommit: z.string().nullable(),
+    /** The bundle hash an approval of these files binds to. */
+    hash: z.string().length(64),
+    files: z.array(RecipeFileTextSchema).max(200),
+  }),
+  z.object({ ok: z.literal(false), error: z.string().max(500) }),
+]);
+export type RecipeFilesResult = z.infer<typeof RecipeFilesResultSchema>;

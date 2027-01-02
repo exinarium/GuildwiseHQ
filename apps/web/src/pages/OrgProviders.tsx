@@ -17,6 +17,7 @@ import {
   detailOf,
   draftProblem,
   emptyDraft,
+  endpointOf,
   parseModelIds,
   secretOf,
 } from '../components/providers/CredentialFields.tsx';
@@ -46,7 +47,7 @@ const SHARE_TEXT: Record<
   queued: { label: 'Sending', tone: 'neutral' },
   failed: { label: 'Failed', tone: 'red' },
   not_shared: { label: 'Not shared', tone: 'amber' },
-  too_old: { label: 'Update the runner', tone: 'amber' },
+  too_old: { label: 'Update the Guildwise app', tone: 'amber' },
 };
 
 const usd = (micros: number): string => formatMoney(micros, 'USD');
@@ -72,7 +73,7 @@ export function OrgProviders() {
     <div className="mx-auto flex max-w-5xl flex-col gap-4" data-testid="org-providers">
       <PageHeader
         title="Model providers"
-        sub="Keys your whole organization can use, with a monthly spend cap per provider. A workstation's own key overrides them and is not capped."
+        sub="Keys your whole organization can use, with a monthly spend cap per provider. A computer's own key overrides them and is not capped."
       />
       <OrgProvidersBody />
     </div>
@@ -85,9 +86,9 @@ export function OrgProvidersBody() {
   return (
     <div className="flex flex-col gap-4">
       <Callout tone="info">
-        A key is encrypted in your browser for each workstation's runner and kept only there. Guildwise's
-        servers store the encrypted copies and pass them on; they never see the key or your model traffic.
-        Revoking a key removes it from every workstation.
+        A key is encrypted in your browser for the Guildwise app on each computer and kept only there.
+        Guildwise's servers store the encrypted copies and pass them on; they never see the key or your model
+        traffic. Revoking a key removes it from every computer.
       </Callout>
       <ErrorBox error={list.error} onRetry={() => list.refetch()} />
       {list.isPending ? (
@@ -151,7 +152,7 @@ function ProviderCard({ p }: { p: OrgProvider }) {
           {p.configured && <WorkstationList p={p} />}
           {!p.configured && (
             <p className="text-muted" data-testid={`org-provider-empty-${p.provider}`}>
-              No organization key. Agents use a workstation's own key where it has one.
+              No organization key. Agents use a computer's own key where it has one.
             </p>
           )}
         </div>
@@ -171,7 +172,7 @@ function ProviderCard({ p }: { p: OrgProvider }) {
         open={revoke}
         onOpenChange={setRevoke}
         title={`Revoke the ${p.label} key?`}
-        description="Every workstation forgets the organization's key now. Agents that used it stop working until another key is set; a workstation's own key is not affected."
+        description="Every computer forgets the organization's key now. Agents that used it stop working until another key is set; a computer's own key is not affected."
         confirmLabel="Revoke key"
         pending={revokeKey.isPending}
         onConfirm={() =>
@@ -310,9 +311,9 @@ function WorkstationList({ p }: { p: OrgProvider }) {
   const holders = p.workstations.filter((w) => w.canShare);
   return (
     <div className="flex flex-col gap-1">
-      <p className="text-xs font-medium text-subtle">Workstations</p>
+      <p className="text-xs font-medium text-subtle">Computers</p>
       {p.workstations.length === 0 && (
-        <p className="text-muted">No workstations of the organization's members yet.</p>
+        <p className="text-muted">No computers of the organization's members yet.</p>
       )}
       <ul className="flex flex-col gap-1.5">
         {p.workstations.map((w) => (
@@ -332,7 +333,7 @@ function WorkstationList({ p }: { p: OrgProvider }) {
               {w.overriddenByOwn && (
                 <Badge
                   tone="neutral"
-                  title="The owner of this workstation has a key of their own: it is used instead, and is not capped."
+                  title="The owner of this computer has a key of their own: it is used instead, and is not capped."
                 >
                   Own key in use
                 </Badge>
@@ -379,7 +380,7 @@ function WorkstationList({ p }: { p: OrgProvider }) {
           open
           onOpenChange={(o) => !o && setApproving(null)}
           title={`Share the ${p.label} key with ${approving.target.name}?`}
-          description={`${approving.source.name} will encrypt the key for ${approving.target.name}'s runner, identified by the key id ${approving.target.keyId ?? '?'}. Only share it if that is the workstation you mean.`}
+          description={`${approving.source.name} will encrypt the key for the Guildwise app on ${approving.target.name}, identified by the key id ${approving.target.keyId ?? '?'}. Only share it if that is the computer you mean.`}
           confirmLabel="Approve and share"
           tone="primary"
           onConfirm={() => {
@@ -420,13 +421,13 @@ function ShareAgainDialog({
   const share = useShareOrgProviderKey(p.provider);
   const toast = useToast();
   const target = toTarget(w);
-  const problem = draftProblem(p.provider, draft);
+  const problem = draftProblem(p.provider, draft, { orgSourced: true });
   return (
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
       title={`Share the ${p.label} key with ${w.name}`}
-      description="Enter the key again. It is encrypted in your browser for this workstation's runner."
+      description="Enter the key again. It is encrypted in your browser for the Guildwise app on this computer."
     >
       <div className="flex flex-col gap-3">
         <CredentialFields id={p.provider} draft={draft} onChange={setDraft} testPrefix="org-share" />
@@ -482,7 +483,7 @@ function SetKeyDialog({
   const [picked, setPicked] = useState<Set<string>>(() => new Set(targets.map((t) => t.workstationId)));
   const me = useMe();
   const set = useSetOrgProviderKey(p.provider);
-  const problem = draftProblem(p.provider, draft);
+  const problem = draftProblem(p.provider, draft, { orgSourced: true });
   const chosen = targets
     .filter((t) => picked.has(t.workstationId))
     .map(toTarget)
@@ -498,18 +499,18 @@ function SetKeyDialog({
       open
       onOpenChange={(o) => !o && onClose()}
       title={`${p.configured ? 'Replace' : 'Set'} the organization's ${p.label} key`}
-      description="The key is encrypted here, once for each workstation you pick. Workstations you leave out forget the old key."
+      description="The key is encrypted here, once for each computer you pick. Computers you leave out forget the old key."
       size="lg"
     >
       <div className="flex flex-col gap-3">
         <CredentialFields id={p.provider} draft={draft} onChange={setDraft} testPrefix="org-set" />
         <SecureContextNotice />
         <fieldset className="flex flex-col gap-1.5" data-testid="org-set-targets">
-          <legend className="text-sm font-medium text-fg">Workstations that get the key</legend>
+          <legend className="text-sm font-medium text-fg">Computers that get the key</legend>
           {targets.length === 0 && (
             <p className="text-sm text-muted">
-              No workstation of the organization's members can take an organization key yet (the runner needs
-              to be updated and connected once).
+              No computer of the organization's members can take an organization key yet (the Guildwise app
+              needs to be updated and connected once).
             </p>
           )}
           {targets.map((t) => (
@@ -539,7 +540,7 @@ function SetKeyDialog({
             disabled={!!problem || chosen.length === 0 || !me.data?.activeOrg || !canSealHere()}
             loading={set.isPending}
             data-testid="org-set-send"
-            title={problem ?? (chosen.length === 0 ? 'Pick at least one workstation' : undefined)}
+            title={problem ?? (chosen.length === 0 ? 'Pick at least one computer' : undefined)}
             onClick={() =>
               set.mutate(
                 {
@@ -549,17 +550,13 @@ function SetKeyDialog({
                   currentGeneration: p.generation,
                   models: parseModelIds(draft.models),
                   ...(detailOf(p.provider, draft) ? { detail: detailOf(p.provider, draft) } : {}),
-                  ...(draft.baseUrl.trim()
-                    ? { baseUrl: draft.baseUrl.trim() }
-                    : draft.fields.baseUrl?.trim()
-                      ? { baseUrl: draft.fields.baseUrl.trim() }
-                      : {}),
+                  ...(endpointOf(p.provider, draft) ? { baseUrl: endpointOf(p.provider, draft) } : {}),
                 },
                 { onSuccess: onDone },
               )
             }
           >
-            Send to {chosen.length} workstation{chosen.length === 1 ? '' : 's'}
+            Send to {chosen.length} computer{chosen.length === 1 ? '' : 's'}
           </Button>
         </div>
       </div>

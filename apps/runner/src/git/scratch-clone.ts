@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { git } from './git.ts';
+import { cleanEmptyRefs, git } from './git.ts';
 
 /**
  * quiet-approvals phase B, S7: conflict work without git writes in a main clone. The RUNNER makes a scratch clone in the
@@ -45,6 +45,8 @@ const SAFE = [
   '-c',
   'protocol.file.allow=always',
 ];
+/** The config overrides of every git command the runner runs against a box-made result (no hooks, no fsmonitor). */
+export const SAFE_GIT_ARGS: readonly string[] = SAFE;
 
 const ok = async (cwd: string, args: string[], timeoutMs?: number): Promise<void> => {
   const r = await git(cwd, args, timeoutMs ? { timeoutMs } : {});
@@ -72,6 +74,8 @@ export async function makeScratchClone(o: {
   const dir = join(o.requestDir, SCRATCH_CLONE_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   await ok(dir, ['init', '-q']);
+  // GWP-480: the source is the main clone; an empty ref file a sandbox left there breaks the fetch
+  cleanEmptyRefs(o.mainRepo);
   await ok(
     dir,
     [
@@ -182,7 +186,10 @@ Run git with \`git -C ${dir} <command>\` (for example \`git -C ${dir} status\`),
 
 Before the runner moves the branch it checks the resolution (guards, an offline install, the project's checks), which can
 take several minutes: give \`aom devops-done\` a Bash timeout of 15 minutes, as for \`aom handoff\`. If it was cut off
-anyway, run the same command again: it waits until the first one has finished.`;
+anyway, run the same command again: it waits until the first one has finished.
+
+The runner runs format and lint first. If it answers with format or lint findings, fix them on the same \`conflict/*\`
+branch and run \`aom devops-done\` again; if you cannot fix them, report \`Not resolved: <why>\`.`;
 }
 
 /**

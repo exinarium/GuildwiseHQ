@@ -42,7 +42,7 @@ export function Capabilities() {
       <EmptyState title="No organization" description="Join or create an organization to use capabilities." />
     );
   return (
-    <div className="mx-auto flex max-w-5xl flex-col">
+    <div className="mx-auto flex w-full min-w-0 max-w-5xl flex-col">
       <PageHeader
         title="Capabilities"
         sub={t.reword(

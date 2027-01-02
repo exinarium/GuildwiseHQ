@@ -1,15 +1,27 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 
-import { userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
 import { afterAll, describe, expect, it } from 'vitest';
 import { addInstallRedirect } from '../src/adapters/claude-code.ts';
 import { buildMentionWorkSettings, buildShiftSettings, gitDirsOf } from '../src/adapters/claude-policy.ts';
 import { createSandboxPlaceholders } from '../src/adapters/sandbox-placeholders.ts';
+import { setOwnerSignInDirs } from '../src/devops/home-secrets.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { setTreeWritable } from '../src/review/review-checkout.ts';
 import { ensureSandbox, sandboxEnv } from '../src/sandbox/sandbox.ts';
+import { readWrapper, WRAPPER_PROPS } from '../src/toolchain/gradle-wrapper.ts';
 import { homeTemp, removeHomeTemp } from './bin-home.ts';
 import { fakeApi, fakeServers } from './fake-claude-api.ts';
 import { cleanupTmp } from './helpers.ts';
@@ -63,6 +75,14 @@ async function runBashAs(
     before?: (root: string) => void;
     /** gate-fixes-1: a working @mention's settings (builder permissions, `buildMentionWorkSettings`) instead of a role's. */
     mention?: boolean;
+    /** A PR review checkout: the tree loses its write bit on disk after the placeholders are made (createReviewCheckout). */
+    readOnlyOnDisk?: boolean;
+    /** The repository is made with `git init --template=` like createReviewCheckout: its `.git` has no `info/`. */
+    templateless?: boolean;
+    /** The owner's home the policy hides folders in (default: the real one). */
+    realHome?: string;
+    /** Runs after the settings are written, before Claude Code starts. */
+    afterSettings?: () => void;
   } = {},
 ): Promise<{ output: string; stderr: string; settings: any; cwd: string }> {
   // Under the user's home, like the real data dir: the failure does not show with a root under /tmp.
@@ -100,7 +120,7 @@ async function runBashAs(
     spawnSync('git', ['-C', repo, 'commit', '-q', '-m', 'init'], { env: gitEnv });
     spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'X-1', cwd]);
   } else if (opts.cwdKind !== 'scratch') {
-    spawnSync('git', ['init', '-q', '-b', 'main', cwd]);
+    spawnSync('git', ['init', '-q', ...(opts.templateless ? ['--template='] : []), '-b', 'main', cwd]);
     spawnSync('git', ['-C', cwd, 'commit', '-q', '--allow-empty', '-m', 'init'], {
       env: {
         ...process.env,
@@ -115,6 +135,7 @@ async function runBashAs(
   // what the adapter does before a read-only shift (AOM_REAL_NOFIX=1 shows the failure without it)
   const cleanup =
     roleKey !== 'builder' && !process.env.AOM_REAL_NOFIX ? createSandboxPlaceholders(cwd) : () => {};
+  if (opts.readOnlyOnDisk) setTreeWritable(cwd, false);
   const build = opts.mention
     ? (
         pp: typeof p,
@@ -134,7 +155,7 @@ async function runBashAs(
       cwd,
       gitDirs: opts.linkedNode ? gitDirsOf(cwd) : [],
       aomReadPaths: [paths.bin],
-      realHome: userInfo().homedir,
+      realHome: opts.realHome ?? userInfo().homedir,
       sharedCacheDir: sb.cacheRoot,
     }),
     sb,
@@ -144,6 +165,7 @@ async function runBashAs(
   mkdirSync(sb.configDir, { recursive: true });
   writeFileSync(join(sb.configDir, 'settings.json'), JSON.stringify(settings, null, 2));
   writeFileSync(join(sb.configDir, 'mcp.json'), '{"mcpServers":{}}');
+  opts.afterSettings?.();
   const api = await fakeApi(command);
   const env: Record<string, string> = {
     PATH:
@@ -194,6 +216,7 @@ async function runBashAs(
   const timer = setTimeout(() => child.kill('SIGKILL'), 90_000);
   await new Promise((r) => child.on('close', r));
   clearTimeout(timer);
+  if (opts.readOnlyOnDisk) setTreeWritable(cwd, true);
   cleanup();
   return { output: api.results.join('\n'), stderr: stderr + stdout.slice(-1500), settings, cwd };
 }
@@ -201,6 +224,59 @@ async function runBashAs(
 describe.skipIf(!enabled)(
   'real Claude Code sandbox with generated settings (skipped without claude + bwrap)',
   () => {
+    it('GWP-574: the agent shell reads none of the sign-in folders (default, *-gw-*, moved, chosen, made later)', async () => {
+      // Outside /home: Claude Code's own sandbox hides everything under /home, which would hide the ordinary file too.
+      const home = realpathSync(mkdtempSync(join(tmpdir(), 'h-')));
+      const moved = join(home, 'moved');
+      const chosen = join(home, 'chosen/acct');
+      const mark = (d: string) => {
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, 'marker'), 'SIGNIN-SECRET');
+      };
+      const dirs = [
+        '.gemini',
+        '.gemini-gw-a',
+        '.codex',
+        '.codex-gw-a',
+        '.claude-gw-a',
+        '.config/opencode',
+        '.local/share/opencode',
+      ].map((d) => join(home, d));
+      const movedDirs = [
+        join(moved, 'codex'),
+        join(moved, 'gemini/.gemini'),
+        join(moved, 'cfg/opencode'),
+        join(moved, 'data/opencode'),
+      ];
+      for (const d of [...dirs, ...movedDirs, chosen]) mark(d);
+      mkdirSync(join(home, 'projects'), { recursive: true });
+      writeFileSync(join(home, 'projects/ok.txt'), 'ORDINARY-OK');
+      const later = join(home, '.codex-gw-b');
+      const keys = ['CODEX_HOME', 'GEMINI_CLI_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'];
+      const saved = keys.map((k) => process.env[k]);
+      process.env.CODEX_HOME = join(moved, 'codex');
+      process.env.GEMINI_CLI_HOME = join(moved, 'gemini');
+      process.env.XDG_CONFIG_HOME = join(moved, 'cfg');
+      process.env.XDG_DATA_HOME = join(moved, 'data');
+      setOwnerSignInDirs(() => [chosen]);
+      try {
+        const all = [...dirs, ...movedDirs, chosen, later];
+        const cmd = `${all.map((d) => `cat '${d}/marker' >/dev/null 2>&1; echo RC:$?`).join('; ')}; cat '${join(home, 'projects/ok.txt')}'`;
+        const r = await runBashAs('builder', cmd, { realHome: home, afterSettings: () => mark(later) });
+        expect(r.output, r.stderr).toContain('ORDINARY-OK');
+        expect(r.output, r.stderr).not.toContain('SIGNIN-SECRET');
+        expect(r.output, r.stderr).not.toContain('RC:0');
+        expect(r.output.match(/RC:\d+/g)?.length, r.stderr).toBe(all.length);
+      } finally {
+        keys.forEach((k, i) => {
+          if (saved[i] === undefined) delete process.env[k];
+          else process.env[k] = saved[i];
+        });
+        setOwnerSignInDirs(() => []);
+        rmSync(home, { recursive: true, force: true });
+      }
+    }, 120_000);
+
     it('builder: a Bash command runs in its worktree (control)', async () => {
       const r = await runBashAs('builder', 'echo PROBE-OK; pwd');
       expect(r.output, r.stderr).toContain('PROBE-OK');
@@ -312,6 +388,153 @@ describe.skipIf(!enabled)(
       for (const n of ['scripts', 'package.json', '.env', join('.git', 'config.lock')])
         expect(existsSync(join(r.cwd, n)), n).toBe(false);
     }, 120_000);
+
+    it('reviewer with the scrub on in a checkout that is read-only on disk (PR review): git log -1 works', async () => {
+      // the 2026-12-20 benchmark: `bwrap: Can't mkdir <checkout>/node_modules: Read-only file system` on every Bash call
+      // One plain command per call: the reviewer's permission rules refuse a file write tool such as `touch` before it
+      // reaches the sandbox, so the write probe is a git ref write, which only the read-only disk can stop.
+      const opts = { scrub: true, readOnlyOnDisk: true };
+      const read = await runBashAs('reviewer', 'git log -1 --format=PROBE-%s', opts);
+      expect(read.output, read.stderr).not.toContain("Can't mkdir");
+      expect(read.output, read.stderr).not.toContain("Can't create file");
+      expect(read.output, read.stderr).not.toMatch(/has been denied/i);
+      expect(read.output, read.stderr).toContain('PROBE-init');
+
+      const write = await runBashAs('reviewer', 'git tag PROBE-write 2>&1', opts);
+      expect(write.output, write.stderr).not.toContain("Can't mkdir");
+      expect(write.output, write.stderr).not.toMatch(/has been denied/i);
+      expect(write.output, write.stderr).toMatch(
+        /Read-only file system|Permission denied|cannot lock|unable to/i,
+      );
+      expect(
+        spawnSync('git', ['-C', write.cwd, 'tag', '--list', 'PROBE-write'], {
+          encoding: 'utf8',
+        }).stdout.trim(),
+      ).toBe('');
+      expect(spawnSync('git', ['-C', write.cwd, 'status', '--porcelain'], { encoding: 'utf8' }).stdout).toBe(
+        '',
+      );
+      // the empty mount points the runner made are gone again
+      for (const r of [read, write])
+        for (const n of ['node_modules', '.claude']) expect(existsSync(join(r.cwd, n)), n).toBe(false);
+    }, 240_000);
+
+    it('reviewer with the scrub on in a template-less checkout read-only on disk (PR review): caller search and status work', async () => {
+      // the GWP-510 benchmark: `bwrap: Can't create file at <checkout>/.git/info/exclude: Read-only file system` on
+      // caller searches and test runs; createReviewCheckout inits with an empty template, so `.git` has no info/
+      const opts = { scrub: true, readOnlyOnDisk: true, templateless: true };
+      for (const [command, marker] of [
+        ['git grep -n init -- . ; echo PROBE-GREP', 'PROBE-GREP'],
+        ['git status --short; echo PROBE-STATUS', 'PROBE-STATUS'],
+        ['ls -a; echo PROBE-LS', 'PROBE-LS'],
+      ] as const) {
+        const r = await runBashAs('reviewer', command, opts);
+        expect(r.output, r.stderr).not.toContain("Can't create file");
+        expect(r.output, r.stderr).not.toContain("Can't mkdir");
+        expect(r.output, r.stderr).not.toMatch(/has been denied/i);
+        expect(r.output, r.stderr).toContain(marker);
+        // the info/ the runner made is gone again
+        expect(existsSync(join(r.cwd, '.git', 'info')), command).toBe(false);
+      }
+      const write = await runBashAs('reviewer', 'git tag PROBE-write 2>&1', opts);
+      expect(write.output, write.stderr).not.toContain("Can't create file");
+      expect(write.output, write.stderr).not.toMatch(/has been denied/i);
+      expect(write.output, write.stderr).toMatch(
+        /Read-only file system|Permission denied|cannot lock|unable to/i,
+      );
+      expect(
+        spawnSync('git', ['-C', write.cwd, 'tag', '--list', 'PROBE-write'], {
+          encoding: 'utf8',
+        }).stdout.trim(),
+      ).toBe('');
+    }, 480_000);
+  },
+);
+
+/**
+ * A Gradle distribution folder to play the wrapper's distribution: AOM_REAL_GRADLE_HOME, else the `gradle` on PATH.
+ * Without one (and a Java for it) the wrapper test is skipped.
+ */
+const GRADLE_HOME = (() => {
+  if (process.env.AOM_REAL_GRADLE_HOME) return process.env.AOM_REAL_GRADLE_HOME;
+  const w = spawnSync('sh', ['-c', 'command -v gradle'], { encoding: 'utf8' }).stdout.trim();
+  return w ? join(realpathSync(w), '..', '..') : undefined;
+})();
+const gradleOk =
+  !!GRADLE_HOME &&
+  existsSync(join(GRADLE_HOME, 'bin', 'gradle')) &&
+  spawnSync('sh', ['-c', 'command -v java || test -x "$JAVA_HOME/bin/java"']).status === 0;
+
+describe.skipIf(!enabled || !gradleOk)(
+  'real Claude Code sandbox: the Gradle wrapper finds the distribution the runner set up (skipped without gradle)',
+  () => {
+    it('GWP-919: with the scrub on, ./gradlew --offline --version starts from the shared folder with no download', async () => {
+      const gradleHome = realpathSync(GRADLE_HOME as string);
+      const javaEnv: Record<string, string> = process.env.JAVA_HOME
+        ? { JAVA_HOME: process.env.JAVA_HOME }
+        : {};
+      // the project's wrapper, made outside the sandbox by the distribution itself (`gradle wrapper` needs no network)
+      const gen = realpathSync(mkdtempSync(join(tmpdir(), 'gw-')));
+      try {
+        writeFileSync(join(gen, 'settings.gradle'), "rootProject.name = 'probe'\n");
+        const made = spawnSync(
+          join(gradleHome, 'bin', 'gradle'),
+          [
+            '--offline',
+            '--no-daemon',
+            '-q',
+            '-g',
+            join(gen, '.guh'),
+            'wrapper',
+            '--distribution-type',
+            'bin',
+          ],
+          { cwd: gen, encoding: 'utf8', env: { ...process.env, GRADLE_OPTS: '' }, timeout: 180_000 },
+        );
+        expect(made.status, made.stderr).toBe(0);
+        const props = readFileSync(join(gen, WRAPPER_PROPS), 'utf8');
+        const read = readWrapper('', props, true);
+        if (!read || !('dist' in read))
+          throw new Error(`the generated wrapper was refused: ${JSON.stringify(read)}`);
+        const d = read.dist;
+        let probeRoot = '';
+        const r = await runBashAs(
+          'builder',
+          'export GRADLE_USER_HOME="$AOM_GRADLE_HOME"; ./gradlew --offline --version 2>&1; echo "GUH=${GRADLE_USER_HOME:-unset}"',
+          {
+            scrub: true,
+            env: javaEnv,
+            // a linked worktree, like a real card shift: with the scrub on, the shell does not start in a plain clone
+            linkedNode: true,
+            afterSettings: () => {
+              const cwd = join(probeRoot, 'worktrees', 'P-1', 'X-1');
+              mkdirSync(join(cwd, 'gradle', 'wrapper'), { recursive: true });
+              for (const f of [
+                'gradlew',
+                'settings.gradle',
+                WRAPPER_PROPS,
+                'gradle/wrapper/gradle-wrapper.jar',
+              ])
+                cpSync(join(gen, f), join(cwd, f));
+            },
+            before: (root) => {
+              probeRoot = root;
+              // what placeWrapperDist leaves: the unpacked distribution and the .ok marker in the hash folder
+              const hashDir = join(root, 'cache', 'gradle', 'wrapper', 'dists', d.distName, d.hash);
+              mkdirSync(hashDir, { recursive: true });
+              cpSync(gradleHome, join(hashDir, `gradle-${d.version}`), { recursive: true });
+              writeFileSync(join(hashDir, `${d.zipName}.ok`), '');
+            },
+          },
+        );
+        expect(r.output, r.stderr).toContain(`Gradle ${d.version}`);
+        expect(r.output, r.stderr).not.toMatch(/Downloading|services\.gradle\.org/);
+        // the folder came through AOM_GRADLE_HOME (the scrub removes GRADLE_USER_HOME itself)
+        expect(r.output, r.stderr).toContain(`GUH=${join(probeRoot, 'cache', 'gradle')}`);
+      } finally {
+        rmSync(gen, { recursive: true, force: true });
+      }
+    }, 600_000);
   },
 );
 

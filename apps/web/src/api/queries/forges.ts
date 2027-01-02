@@ -5,9 +5,14 @@ import {
   type ForgeRepoList,
   ForgeRepoListSchema,
   type GitAccessMethod,
+  type GitHubAccessPayload,
+  type GitHubAccessRequestDto,
+  GitHubAccessStatusDtoSchema,
   type GitSshPayload,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { CHECK_POLL_MS, useAnswerWait, useWaitTimeout, type WaitPhase } from '../../lib/useAnswerWait.ts';
 import { get, patch, post } from '../client.ts';
 
 /** "Check again": the workstation re-reads its git logins and reports them (the Workstations list refreshes). */
@@ -43,7 +48,49 @@ export function useRepoPicker(workstationId: string | undefined, provider: Conne
     queryFn: () => get(`/workstations/${workstationId}/git/repos/${requestId}`, ForgeRepoListSchema),
     refetchInterval: (q) => (q.state.data && q.state.data.state !== 'pending' ? false : 1500),
   });
-  return { start, result: poll.data ?? start.data };
+  const result = poll.data ?? start.data;
+  const [clicks, setClicks] = useState(0);
+  const [lastSearch, setLastSearch] = useState<string | undefined>(undefined);
+  const waiting = start.isPending || result?.state === 'pending';
+  // A list that arrives after the time-out still shows: the poll keeps going while the request is pending.
+  const late = useWaitTimeout(waiting ? (requestId ?? `post:${clicks}`) : null);
+  const phase: WaitPhase = waiting ? (late ? 'no_answer' : 'waiting') : result ? 'answered' : 'idle';
+  const ask = (search?: string) => {
+    setClicks((n) => n + 1);
+    setLastSearch(search);
+    start.mutate(search);
+  };
+  return { start, result, phase, ask, retry: () => ask(lastSearch) };
+}
+
+/**
+ * A wait for the workstation's next git report (a "Check again", an SSH action, a GitHub access change): answered when
+ * the report stamp `git.checkedAt` changed since the click. Reads the Workstations list again while it waits.
+ */
+export function useGitReportWait(stamp: string | null | undefined, done?: boolean) {
+  const qc = useQueryClient();
+  return useAnswerWait({
+    stamp: stamp ?? null,
+    ...(done !== undefined ? { done } : {}),
+    poll: () => qc.invalidateQueries({ queryKey: ['workstations'] }),
+  });
+}
+
+/**
+ * Where one GitHub access change is (pending, done, refused with a reason code, expired), read every CHECK_POLL_MS
+ * until it ends. No command id (an older server) reads nothing; a 404 or any error stops reading, so the wait goes on
+ * with the report stamp alone.
+ */
+export function useGitHubAccessStatus(workstationId: string, commandId: string | null) {
+  return useQuery({
+    enabled: !!commandId,
+    queryKey: ['github-access-status', workstationId, commandId],
+    queryFn: () =>
+      get(`/workstations/${workstationId}/github-access/${commandId}`, GitHubAccessStatusDtoSchema),
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.error || (q.state.data && q.state.data.state !== 'pending') ? false : CHECK_POLL_MS,
+  });
 }
 
 /** The owner picks (or clears) the git provider of a repository. */
@@ -171,6 +218,24 @@ export function usePrepareRelease(projectId: string) {
         setTimeout(() => qc.invalidateQueries({ queryKey: ['desk'] }), ms);
         setTimeout(() => qc.invalidateQueries({ queryKey: ['project', projectId] }), ms);
       }
+    },
+  });
+}
+
+/**
+ * GitHub (GWP-247): where the team may work and the default owner, changed on the workstation that holds the sign-in.
+ * The answer is its next report, so the Workstations list is refreshed a few times.
+ */
+export function useSetGitHubAccess() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { workstationId: string } & GitHubAccessPayload): Promise<GitHubAccessRequestDto> => {
+      const { workstationId, ...body } = v;
+      return post<GitHubAccessRequestDto>(`/workstations/${workstationId}/github-access`, body);
+    },
+    onSuccess: () => {
+      for (const ms of [1500, 4000, 8000])
+        setTimeout(() => qc.invalidateQueries({ queryKey: ['workstations'] }), ms);
     },
   });
 }

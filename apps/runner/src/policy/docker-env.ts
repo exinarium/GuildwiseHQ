@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { delimiter, join } from 'node:path';
 import { adminCommand } from '../setup/admin-command.ts';
+import { cliHint } from './local-command.ts';
 import type { Policy } from './schema.ts';
 import { writeFileAtomic } from './store.ts';
 
@@ -62,6 +63,27 @@ export function daemonSocket(
   if (policy.docker === 'rootless') return uid === null ? null : `/run/user/${uid}/docker.sock`;
   if (policy.docker === 'shared') return policy.dockerHost ? strip(policy.dockerHost) : null;
   if (policy.docker === 'host') return policy.dockerHost ? strip(policy.dockerHost) : '/var/run/docker.sock';
+  return null;
+}
+
+/** Why DevOps has no Docker here, in plain words; null when it has. */
+export const DOCKER_CEILING_OFF_REASON =
+  'Docker is off on this computer (the limit set in Approvals on this computer, "The most DevOps may get")';
+/** The computer was set up without Docker on purpose: never worded as a missing daemon. */
+export const DOCKER_SET_UP_WITHOUT_REASON = 'this computer was set up without Docker (Docker mode "none")';
+export const DOCKER_NO_DAEMON_REASON = 'no Docker daemon was found on this computer';
+
+/**
+ * Why Docker cannot be used on this computer: the ceiling is off, the computer was set up without Docker (mode "none"),
+ * or a mode that expects a daemon names no socket. Null when a daemon socket is known.
+ */
+export function dockerUnavailableFor(
+  policy: Pick<Policy, 'docker'> & Partial<Pick<Policy, 'dockerHost'>> & { ceiling: { docker: boolean } },
+  uid: number | null,
+): string | null {
+  if (!policy.ceiling.docker) return DOCKER_CEILING_OFF_REASON;
+  if (policy.docker === 'none') return DOCKER_SET_UP_WITHOUT_REASON;
+  if (!daemonSocket(policy, uid)) return DOCKER_NO_DAEMON_REASON;
   return null;
 }
 
@@ -236,5 +258,5 @@ export function writeDockerChoice(
 /** A notice when the sealed mode differs from the one last accepted; null otherwise. */
 export function dockerChoiceNotice(rec: DockerChoice | null, p: DockerFields): string | null {
   if (!rec || rec.docker === p.docker) return null;
-  return `the Docker choice changed from ${rec.docker} to ${p.docker} since ${rec.by} on ${rec.at}, without a change accepted in setup; check it, then run guildwise-runner setup to confirm it`;
+  return `the Docker choice changed from ${rec.docker} to ${p.docker} since ${rec.by} on ${rec.at}, without a change accepted in setup; check it, then run ${cliHint('setup')} to confirm it`;
 }

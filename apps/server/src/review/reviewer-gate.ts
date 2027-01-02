@@ -1,6 +1,7 @@
-import { PR_REVIEW_CAPABILITY, type ReviewerTokenState } from '@aom/shared';
+import { configuredForPrReview, PR_REVIEW_CAPABILITY, type ReviewerTokenState } from '@aom/shared';
 import { listReviewEligiblePrs, type ReviewEligiblePr } from '../commands/pr-only.ts';
 import { type Queryable, rows } from '../db/sql.ts';
+import { parseStoredPrReviewSettings } from './repo-settings.ts';
 
 /**
  * Whether a PR-only repository may get reviewer runs: at least one active workstation of an active project member
@@ -34,9 +35,19 @@ async function gateRows(db: Queryable, projectRepoId: string): Promise<GateRow[]
 }
 
 export async function reviewerGate(db: Queryable, projectRepoId: string): Promise<ReviewerGate> {
-  const repo = await rows(db, 'SELECT pr_only, removed_at FROM project_repos WHERE id = $1', [projectRepoId]);
+  const repo = await rows(
+    db,
+    'SELECT pr_only, pr_review_settings, removed_at FROM project_repos WHERE id = $1',
+    [projectRepoId],
+  );
   const r = repo[0];
-  if (!r || !r.pr_only || r.removed_at) return { state: 'not_pr_only' };
+  // PR-only, or PR review settings that turn on the pull request or merge trigger
+  if (
+    !r ||
+    r.removed_at ||
+    !configuredForPrReview(r.pr_only === true, parseStoredPrReviewSettings(r.pr_review_settings))
+  )
+    return { state: 'not_pr_only' };
   const list = await gateRows(db, projectRepoId);
   const ready = list.filter((g) => g.reviewer_token === true && !g.reviewer_token_problem);
   if (ready.length > 0) return { state: 'ready', workstationIds: ready.map((g) => g.workstation_id) };

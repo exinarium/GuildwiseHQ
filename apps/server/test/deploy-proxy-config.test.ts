@@ -2,6 +2,13 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { RELAY_BODY_HARD_MAX_BYTES, STORAGE_MAX_FILE_BYTES } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import {
+  APP_CASE_TOKENS,
+  URL_APP_CASES,
+  URL_PARITY_CASES,
+  URL_PROXY_OVER_CASES,
+  URL_READABLE,
+} from './fixtures/redact-url-cases.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
 const read = (p: string): string => readFileSync(resolve(root, p), 'utf8');
@@ -119,6 +126,12 @@ describe('deploy/Caddyfile log filter', () => {
       '/api/auth/password-reset/FAKE',
       '/reset-password/FAKE',
       '/verify-email/FAKE',
+      '/x?sig=FAKE',
+      '/x?a=1&exp=FAKE',
+      '/install/FAKEINSTALLTOKEN1/install.sh',
+      '/x?pairing-code=FAKE',
+      '/x?%73ig=FAKE',
+      '/x?next=%2Fy%3Fexp%3DFAKE',
     ];
     for (const s of samples) {
       expect(redactUrl(s)).not.toContain('FAKE');
@@ -172,6 +185,51 @@ describe('deploy/Caddyfile log filter', () => {
       expect(f(u)).toBe(u);
     }
   });
+
+  it('gives exactly the redactUrl result for every case in the shared list', async () => {
+    const { redactUrl } = await import('../src/app.ts');
+    const f = uriRule();
+    for (const [input, out] of URL_PARITY_CASES) {
+      expect(out).not.toContain('FAKE');
+      expect(redactUrl(input), input).toBe(out);
+      expect(f(input), input).toBe(out);
+    }
+  });
+
+  it('redacts more than redactUrl only in the documented places', async () => {
+    const { redactUrl } = await import('../src/app.ts');
+    const f = uriRule();
+    for (const [input, proxy, app] of URL_PROXY_OVER_CASES) {
+      expect(f(input), input).toBe(proxy);
+      expect(redactUrl(input), input).toBe(app);
+      expect(proxy).not.toContain('FAKE');
+    }
+  });
+
+  it('leaves every readable URL of the shared list unchanged', () => {
+    const f = uriRule();
+    for (const u of URL_READABLE) expect(f(u), u).toBe(u);
+  });
+
+  it('removes every fake token of the redactUrl cases', () => {
+    const f = uriRule();
+    for (const [input] of URL_APP_CASES) {
+      const out = f(input);
+      expect(out, input).not.toContain('FAKE');
+      for (const form of APP_CASE_TOKENS) expect(out, input).not.toContain(form);
+    }
+  });
+
+  it('matches the query secret keys with the same text as redactUrl', async () => {
+    const { QUERY_SECRET_KEY } = await import('../src/app.ts');
+    const m = code.match(/request>uri regexp "([^"]+)"/)!;
+    expect(m[1]).toContain(`|${QUERY_SECRET_KEY}[^&#]*|`);
+  });
+
+  it('documents the same uri rule in the self-hosting access log example', () => {
+    const line = (src: string): string => src.match(/^\s*(request>uri regexp .*)$/m)![1]!.trim();
+    expect(line(read('docs/SELF-HOSTING.md'))).toBe(line(code));
+  });
 });
 
 describe('deploy/Caddyfile body limits', () => {
@@ -211,6 +269,39 @@ describe('deploy/Caddyfile body limits', () => {
     expect(code).toContain('Strict-Transport-Security "max-age=31536000; includeSubDomains"');
     expect(code).toContain('reverse_proxy video-worker:{$AOM_VIDEO_WORKER_PORT:4610}');
     expect(code).toContain('health_uri /api/health');
+  });
+
+  it('adds no HSTS for this machine, so the app max-age=0 reaches the browser', () => {
+    const matcher = blockAfter(code, '@public {');
+    expect(matcher).toContain('not host localhost 127.0.0.1 ::1');
+    const line = matcher.split('\n').find((l) => l.trim().startsWith('not header_regexp Host '));
+    expect(line).toBeDefined();
+    const source = String(line).trim().slice('not header_regexp Host '.length);
+    expect(source.startsWith('(?i)')).toBe(true);
+    const re = new RegExp(source.slice('(?i)'.length), 'i');
+    for (const host of [
+      'localhost',
+      'localhost:443',
+      'LOCALHOST',
+      'localhost.',
+      'gw.localhost',
+      'gw.localhost:4443',
+      'a.b.localhost',
+      '127.0.0.1',
+      '127.1.2.3:4443',
+    ])
+      expect(re.test(host), host).toBe(true);
+    for (const host of [
+      'localhost.example.com',
+      'notlocalhost',
+      'notlocalhost.com',
+      '127.0.0.1.example.com',
+      '128.0.0.1',
+      'guildwise.example.com',
+      'example.com:443',
+    ])
+      expect(re.test(host), host).toBe(false);
+    expect(code).toContain('header @public Strict-Transport-Security "max-age=31536000; includeSubDomains"');
   });
 });
 

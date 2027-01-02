@@ -1,0 +1,22 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 1,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-04",
+  "sample": 3,
+  "runId": "63401487-9edd-4052-b096-17fee3a4a37f",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

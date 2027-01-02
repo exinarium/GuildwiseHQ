@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: "Open Vaults in the sidebar. The organization vault holds your organization's knowledge and your interests. A project can have a vault of its own.",
+        text: "Open Vaults from Settings, under More pages. The organization vault holds your organization's knowledge and your interests. A project can have a vault of its own.",
       },
     ],
   },

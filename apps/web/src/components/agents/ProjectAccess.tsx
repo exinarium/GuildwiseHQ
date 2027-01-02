@@ -75,8 +75,8 @@ export function ProjectAccessEditor({
       />
       <p className="text-xs text-subtle">
         {any
-          ? 'Any current or future project of the organization that the owner of its workstation can open.'
-          : 'Only these projects. The agent also needs its workstation owner to be on the project.'}{' '}
+          ? 'Any current or future project of the organization that the owner of its computer can open.'
+          : 'Only these projects. The agent also needs its computer owner to be on the project.'}{' '}
         Star the projects it should work first.
         <HelpHint article="agents#focus" label="About focus">
           The starred projects are the agent's focus: it picks cards from them first and turns to the others

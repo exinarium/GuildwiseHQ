@@ -136,7 +136,7 @@ describe('ChatPanel', () => {
     await user.type(screen.getByLabelText('Message'), 'anyone?');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     act(() => socket.handle({ type: 'chat.error', threadId: THREAD, reason: 'workstation_offline' }));
-    expect(screen.getByTestId('chat-error')).toHaveTextContent('workstation is not connected');
+    expect(screen.getByTestId('chat-error')).toHaveTextContent('computer is not connected');
     expect(screen.getByTestId('chat-error')).toHaveTextContent('Nothing is queued');
     expect(screen.getByLabelText('Message')).toBeEnabled();
     // The undelivered message is not shown as sent; its text is back in the box.

@@ -254,6 +254,7 @@ export function MoveWizard({
                 projectId={projectId}
                 hosting="ssh"
                 workstationId={workstationId}
+                workstationName={from.workstationName ?? undefined}
                 targetId={to.id}
                 report={report}
                 suggestedName={to.name}
@@ -507,6 +508,7 @@ function LiveStep({
               projectId={projectId}
               hosting="ssh"
               workstationId={move.workstationId}
+              workstationName={s.workstations.find((w) => w.id === move.workstationId)?.name}
               targetId={move.toTargetId}
               report={report}
               suggestedName={to?.name ?? 'server'}

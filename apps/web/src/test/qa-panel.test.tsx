@@ -8,6 +8,7 @@ import { ManualQaPanel } from '../components/ManualQaPanel.tsx';
 import { QaDeskItem } from '../components/QaDeskItem.tsx';
 import { QaPanel } from '../components/QaPanel.tsx';
 import { countSteps, parseQaSteps } from '../lib/qaSteps.ts';
+import { clientWithMe } from './ceo-fixtures.tsx';
 
 const CARD = '0192f3a0-0000-7000-8000-0000000000c1';
 const ME = '0192f3a0-0000-7000-8000-0000000000a1';
@@ -44,7 +45,10 @@ const qa = (over: Partial<CardQa> = {}): CardQa => ({
 });
 
 function wrap(ui: React.ReactElement) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const qc = clientWithMe(
+    null,
+    new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }),
+  );
   return render(
     <QueryClientProvider client={qc}>
       <MemoryRouter>{ui}</MemoryRouter>
@@ -210,7 +214,7 @@ describe('QA desk item', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect((fetchMock.mock.calls[0] as [string])[0]).toBe(`/api/cards/${CARD}/qa/pass`);
     await user.click(screen.getByTestId('qa-desk-fail'));
-    expect(screen.getByTestId('qa-desk-send-back')).toBeDisabled();
+    expect(screen.getByTestId('qa-desk-send-back')).toBeEnabled(); // the comment is optional
     await user.type(screen.getByTestId('qa-desk-note'), 'broken');
     await user.click(screen.getByTestId('qa-desk-send-back'));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));

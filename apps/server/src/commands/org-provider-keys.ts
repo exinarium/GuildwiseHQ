@@ -5,6 +5,7 @@ import {
   formatMoney,
   isOrgManager,
   type KeyUseReport,
+  normalizeGatewayBaseUrl,
   ORG_KEY_PROVIDERS,
   type OrgProvider,
   type OrgProvidersResponse,
@@ -57,25 +58,30 @@ function assertProvider(provider: string): asserts provider is ProviderKeyId {
   if (!isProvider(provider)) throw badRequest('unknown_provider', 'unknown provider');
 }
 
-/** Refuses an endpoint that carries credentials, a query or a non-http scheme (it is shown to admins and logged). */
-function checkBaseUrl(provider: ProviderKeyId, raw: string | undefined): string | null {
+/**
+ * Refuses an endpoint that carries credentials, a query or a non-http scheme (it is shown to admins and logged). A gateway's URL
+ * loses a trailing /v1 (Claude Code adds /v1/messages itself); an OpenAI-compatible endpoint keeps it.
+ */
+export function checkBaseUrl(provider: ProviderKeyId, raw: string | undefined): string | null {
   const needs = provider === 'openai-compatible' || provider === 'gateway';
   if (!raw?.trim()) {
     if (needs && provider === 'openai-compatible')
       throw badRequest('base_url_required', 'enter the endpoint (base URL)');
     return null;
   }
+  let url: string;
   try {
     const u = new URL(raw.trim());
     if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('scheme');
     if (u.username || u.password || u.search || u.hash) throw new Error('parts');
-    return u.toString().replace(/\/+$/, '');
+    url = u.toString().replace(/\/+$/, '');
   } catch {
     throw badRequest(
       'invalid_base_url',
       'the endpoint must be a plain http:// or https:// URL without credentials or query',
     );
   }
+  return provider === 'gateway' ? normalizeGatewayBaseUrl(url).url : url;
 }
 
 /** The workstations a key of this organization may be sealed to: active workstations of its active members, serving it. */
@@ -99,7 +105,7 @@ type Target = Awaited<ReturnType<typeof targetWorkstations>>[number];
 
 async function targetOf(db: Queryable, orgId: string, workstationId: string): Promise<Target> {
   const t = (await targetWorkstations(db, orgId)).find((x) => x.id === workstationId);
-  if (!t) throw notFound('workstation not found in this organization');
+  if (!t) throw notFound('computer not found in this organization');
   return t;
 }
 
@@ -107,12 +113,12 @@ function assertSealableTo(t: Target, keyId: string): void {
   if (!t.supported)
     throw unprocessable(
       'runner_too_old',
-      `update the runner on ${t.name} to share organization keys with it`,
+      `update the Guildwise app on ${t.name} to share organization keys with it`,
     );
   if (!t.key_id || t.key_id !== keyId)
     throw conflict(
       'sudo_key_changed',
-      `the runner key of ${t.name} changed: reload the page and enter the key again`,
+      `the key of the Guildwise app on ${t.name} changed: reload the page and enter the key again`,
     );
 }
 
@@ -325,10 +331,9 @@ export async function setOrgProviderKey(
     const wanted = new Set<string>();
     for (const s of req.shares) {
       const t = targets.find((x) => x.id === s.workstationId);
-      if (!t) throw notFound('workstation not found in this organization');
+      if (!t) throw notFound('computer not found in this organization');
       assertSealableTo(t, s.keyId);
-      if (wanted.has(s.workstationId))
-        throw badRequest('duplicate_workstation', 'a workstation appears twice');
+      if (wanted.has(s.workstationId)) throw badRequest('duplicate_workstation', 'a computer appears twice');
       wanted.add(s.workstationId);
     }
     // Replacing means replacing everywhere: a workstation that held the old key and is not in the new set forgets it.
@@ -486,7 +491,7 @@ export async function reshareOrgProviderKey(
     if (!target.supported || !target.key_id || !target.public_key)
       throw unprocessable(
         'runner_too_old',
-        `update the runner on ${target.name} to share organization keys with it`,
+        `update the Guildwise app on ${target.name} to share organization keys with it`,
       );
     await enqueueRunnerCommand(
       tx,
@@ -583,7 +588,7 @@ export async function applyOrgKeyResult(
       provider,
       workstationId,
       stored ? 'stored' : 'failed',
-      stored ? null : (parsed?.error ?? 'the workstation could not store the key').slice(0, 300),
+      stored ? null : (parsed?.error ?? 'the computer could not store the key').slice(0, 300),
       ctx.clock.now(),
       commandId,
     ],
@@ -827,7 +832,7 @@ export async function evaluateProviderCap(
                   : `The organization's ${label} key has used ${pct}% of its monthly cap`,
               body:
                 level === 'paused'
-                  ? `${money(st.spendMicros)} of the ${money(cap)} cap is spent this month. Agents and sessions that would use the organization's ${label} key do not start, and running ones on that key are stopped; work on a workstation's own key goes on. Raise the cap or override it for this month under Settings > Model providers, or it resets on ${resets}.${unknown}`
+                  ? `${money(st.spendMicros)} of the ${money(cap)} cap is spent this month. Agents and sessions that would use the organization's ${label} key do not start, and running ones on that key are stopped; work on a computer's own key goes on. Raise the cap or override it for this month under Settings > Model providers, or it resets on ${resets}.${unknown}`
                   : `${money(st.spendMicros)} of the ${money(cap)} cap is spent this month. At 100% runs on the organization's ${label} key are stopped and do not start. It resets on ${resets}.${unknown}`,
               options: [],
               blocking: false,

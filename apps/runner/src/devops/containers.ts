@@ -1,9 +1,11 @@
 import {
+  CARD_LABEL,
   KEEP_REASON_LABEL,
   KEEP_REJECTED_LABEL,
   KEEP_UNTIL_LABEL,
   LABEL,
   REQUEST_LABEL,
+  SHIFT_LABEL,
 } from '../box/docker-proxy.js';
 
 /**
@@ -105,6 +107,9 @@ async function list(api: DockerCall, query: string): Promise<ListedContainer[]> 
   return r.json.map(toListed).filter((x): x is ListedContainer => !!x);
 }
 
+/** All containers matching a `/containers/json` query; throws when the daemon cannot list them. */
+export const listContainers = list;
+
 /** The container's valid keep (both labels, a date, a reason), or null. Expiry is not checked here. */
 export function keepOf(c: ListedContainer): { until: number; reason: string } | null {
   const u = c.labels[KEEP_UNTIL_LABEL];
@@ -156,6 +161,9 @@ async function removeOne(
     return { ...base, ok: false, error: msg };
   }
 }
+
+/** The one remove routine (stop t=10, then DELETE force&v; 404/409 = already gone). Never throws. */
+export const removeContainer = removeOne;
 
 async function removeNetworks(api: DockerCall, requestId: string, o: TeardownOpts): Promise<void> {
   try {
@@ -258,7 +266,26 @@ export async function requestContainers(
   return { kept: kept.slice(0, 50), removing: removing.slice(0, 50) };
 }
 
-export type FindingWhy = 'unlabelled' | 'request_ended' | 'keep_expired';
+export type FindingWhy = 'unlabelled' | 'request_ended' | 'keep_expired' | 'run_env_ended';
+
+/** What the server says about run environments (by id) and the run environment of DevOps requests (by request id). */
+export interface RunEnvStates {
+  envs: Record<string, { state: string; cardRef?: string | null } | null>;
+  requests: Record<string, { envId: string; state: string; cardRef?: string | null } | null>;
+}
+
+/** The run (test) environments of this runner, for the hygiene scan. */
+export interface HygieneRunEnvs {
+  /** The run environment a container belongs to (a record the runner keeps, or its own run labels); null: none. */
+  envOf(c: ListedContainer): { envId: string; cardRef?: string } | null;
+  /** The environments that are live here right now (read again before each removal). */
+  liveEnvIds(): ReadonlySet<string>;
+  /** The server's answer; throws or answers {} when it cannot (then nothing is removed). */
+  states(envIds: string[], requestIds: string[]): Promise<RunEnvStates>;
+}
+
+/** Only these (or no environment at all) let hygiene remove an environment's containers; any other state is live. */
+const RUN_ENDED_STATES = new Set(['stopped', 'failed']);
 
 export interface ContainerFinding {
   id: string;
@@ -274,8 +301,19 @@ export interface ContainerFinding {
 
 export interface HygieneContainers {
   skipped?: string;
-  removed: Array<{ id: string; name: string; image: string; requestId?: string; reason: string }>;
+  removed: Array<{
+    id: string;
+    name: string;
+    image: string;
+    requestId?: string;
+    reason: string;
+    envId?: string;
+    cardRef?: string;
+    ports?: string[];
+  }>;
   findings: ContainerFinding[];
+  /** Leftover test containers removed under the maintenance permission (absent when it is off). */
+  maintenance?: { removed: MaintenanceRemoval[]; refused?: string };
 }
 
 const SHOWN_LABEL = /^(guildwise\.|com\.docker\.compose\.(project|service)$)/;
@@ -293,11 +331,19 @@ export async function scanContainers(
     runOwnedPorts: ReadonlySet<number>;
     /** Request ids → status on the server; absent or null when unknown (a failed ask answers {}). */
     requestStates: (ids: string[]) => Promise<Record<string, string | null>>;
+    /** GWP-277: containers of ended run (test) environments. Absent: not looked at. */
+    runEnvs?: HygieneRunEnvs;
   },
 ): Promise<HygieneContainers> {
   const out: HygieneContainers = { removed: [], findings: [] };
-  const all = await list(api, 'all=true');
+  let all = await list(api, 'all=true');
   const now = o.now();
+  let runFailed: Array<{ c: ListedContainer; detail: string }> = [];
+  if (o.runEnvs) {
+    const swept = await sweepRunEnvContainers(api, all, o.runEnvs, o, out);
+    all = swept.rest;
+    runFailed = swept.failed;
+  }
   const ids = [
     ...new Set(
       all
@@ -335,6 +381,7 @@ export async function scanContainers(
       .filter((x): x is string => !!x)
       .map(Number);
 
+  for (const f of runFailed) find(f.c, 'run_env_ended', f.detail);
   for (const c of all) {
     const runner = c.labels[LABEL];
     if (runner !== undefined && runner !== o.instance) continue;
@@ -369,4 +416,248 @@ export async function scanContainers(
     find(c, 'unlabelled', `no DevOps request label, ${Math.floor(age / 86_400_000)} days old`);
   }
   return out;
+}
+
+/** Under the maintenance permission a leftover test container must be at least this old (a paused request keeps its own). */
+export const MAINTENANCE_LEFTOVER_MIN_AGE_MS = 6 * 60 * 60 * 1000;
+
+export const MAINTENANCE_SWITCHED_OFF = 'maintenance permission switched off';
+
+export interface MaintenanceSweepOpts extends TeardownOpts {
+  orgId: string;
+  /** Requests worked by a shift that is running here right now (NOT the ones held for approval). */
+  inUseRequestIds: ReadonlySet<string>;
+  /** Shifts running here right now: a container labelled with one of them is in use. */
+  runningShiftIds: ReadonlySet<string>;
+  /** Host ports of the run manager's live environments. */
+  runOwnedPorts: ReadonlySet<number>;
+  runEnvs?: Pick<HygieneRunEnvs, 'envOf' | 'liveEnvIds'>;
+  /** The server: which of these request and environment ids belong to `orgId` on this workstation. Throws: nothing is removed. */
+  scope: (requestIds: string[], envIds: string[]) => Promise<{ requests: string[]; envs: string[] }>;
+  /** The grant check, asked again right before each removal (switching off takes effect at once). */
+  allowed: () => boolean;
+  dryRun?: boolean;
+}
+
+export interface MaintenanceRemoval {
+  id: string;
+  name: string;
+  image: string;
+  ageDays: number;
+  requestId?: string;
+  envId?: string;
+  cardRef?: string;
+  ok: boolean;
+  error?: string;
+}
+
+export interface MaintenanceSweep {
+  removed: MaintenanceRemoval[];
+  kept: Array<{ name: string; why: string }>;
+  /** Set when nothing (more) was removed: the server could not be asked, or the permission was switched off. */
+  refused?: string;
+}
+
+/**
+ * Under the maintenance permission (kind `test.container.cleanup`): removes the leftover test containers of ONE
+ * organization on this computer, also those the routine hygiene keeps because their request still looks open. A
+ * container goes only when all hold: made by this runner; a test container (a DevOps request or a run environment; never
+ * an agent box or a project service); the server confirms it belongs to `orgId`; no running shift here uses it; no valid
+ * keep; older than six hours; and the permission is still on right before it is removed. Named volumes and images are
+ * never removed. Never throws.
+ */
+export async function maintenanceContainerSweep(
+  api: DockerCall,
+  o: MaintenanceSweepOpts,
+): Promise<MaintenanceSweep> {
+  const out: MaintenanceSweep = { removed: [], kept: [] };
+  if (!o.allowed()) return { ...out, refused: MAINTENANCE_SWITCHED_OFF };
+  let all: ListedContainer[];
+  try {
+    all = await list(api, filterQuery([`${LABEL}=${o.instance}`]));
+  } catch (e) {
+    return {
+      ...out,
+      refused: `the containers could not be listed: ${e instanceof Error ? e.message : String(e)}`,
+    };
+  }
+  type Cand = { c: ListedContainer; requestId?: string; envId?: string; cardRef?: string };
+  const cands: Cand[] = [];
+  const perRequest = new Map<string, number>();
+  for (const c of all) {
+    if (c.labels[LABEL] !== o.instance) continue;
+    if (c.labels['guildwise.project'] || c.labels['guildwise.role']) continue;
+    const requestId = c.labels[REQUEST_LABEL] || undefined;
+    if (requestId) perRequest.set(requestId, (perRequest.get(requestId) ?? 0) + 1);
+    const env = o.runEnvs?.envOf(c) ?? null;
+    if (!requestId && !env) continue;
+    cands.push({
+      c,
+      ...(requestId ? { requestId } : {}),
+      ...(env ? { envId: env.envId, ...(env.cardRef ? { cardRef: env.cardRef } : {}) } : {}),
+    });
+  }
+  if (cands.length === 0) return out;
+  const requestIds = [...new Set(cands.flatMap((x) => (x.requestId ? [x.requestId] : [])))].slice(0, 200);
+  const envIds = [...new Set(cands.flatMap((x) => (x.envId ? [x.envId] : [])))].slice(0, 200);
+  let scope: { requests: Set<string>; envs: Set<string> };
+  try {
+    const s = await o.scope(requestIds, envIds);
+    scope = { requests: new Set(s.requests), envs: new Set(s.envs) };
+  } catch (e) {
+    o.log.warn(
+      `maintenance: the server could not say which test containers belong to the organization: ${String(e)}`,
+    );
+    return { ...out, refused: 'the server could not say which test containers belong to this organization' };
+  }
+  const hostPorts = (c: ListedContainer): number[] =>
+    c.ports
+      .map((p) => /(?:^|:)(\d+)->/.exec(p)?.[1])
+      .filter((x): x is string => !!x)
+      .map(Number);
+  const removedPerRequest = new Map<string, number>();
+  for (const x of cands) {
+    const { c } = x;
+    const keep = (why: string) => out.kept.push({ name: c.name, why });
+    // every id the container carries must be this organization's (unknown or another organization: never)
+    if ((x.requestId && !scope.requests.has(x.requestId)) || (x.envId && !scope.envs.has(x.envId))) continue;
+    if (x.requestId && o.inUseRequestIds.has(x.requestId)) {
+      keep('its request is being worked on here');
+      continue;
+    }
+    const shift = c.labels[SHIFT_LABEL];
+    if (shift && o.runningShiftIds.has(shift)) {
+      keep('a running shift uses it');
+      continue;
+    }
+    if (hostPorts(c).some((p) => o.runOwnedPorts.has(p))) {
+      keep('a live test environment uses its port');
+      continue;
+    }
+    const k = keepOf(c);
+    const now = o.now();
+    if (k && k.until > now) {
+      keep(`kept until ${new Date(k.until).toISOString()}: ${k.reason}`);
+      continue;
+    }
+    const age = now - c.createdAt;
+    if (!c.createdAt || age < MAINTENANCE_LEFTOVER_MIN_AGE_MS) {
+      keep('less than six hours old');
+      continue;
+    }
+    if (x.envId && o.runEnvs?.liveEnvIds().has(x.envId)) {
+      keep('its test environment is running');
+      continue;
+    }
+    const ageDays = Math.floor(age / 86_400_000);
+    const base = {
+      id: c.id,
+      name: c.name,
+      image: c.image,
+      ageDays,
+      ...(x.requestId ? { requestId: x.requestId } : {}),
+      ...(x.envId ? { envId: x.envId } : {}),
+      ...(x.cardRef ? { cardRef: x.cardRef.slice(0, 40) } : {}),
+    };
+    if (o.dryRun) {
+      out.removed.push({ ...base, ok: true });
+      continue;
+    }
+    // the permission is read again right before each removal: switched off, nothing more goes
+    if (!o.allowed()) {
+      out.refused = MAINTENANCE_SWITCHED_OFF;
+      break;
+    }
+    const r = await removeOne(api, c, x.requestId, 'maintenance permission: leftover test container', o);
+    out.removed.push(r.ok ? { ...base, ok: true } : { ...base, ok: false, error: r.error ?? 'failed' });
+    if (r.ok && x.requestId)
+      removedPerRequest.set(x.requestId, (removedPerRequest.get(x.requestId) ?? 0) + 1);
+  }
+  for (const [requestId, n] of removedPerRequest)
+    if (n === perRequest.get(requestId)) await removeNetworks(api, requestId, o);
+  return out;
+}
+
+/**
+ * GWP-277: containers of run (test) environments. A container whose environment the server reports stopped, failed
+ * (also failed-to-stop) or unknown is removed with its anonymous volumes, unless the environment is live here. A live
+ * environment's containers are never touched; when the server cannot be asked nothing is removed. Containers of a
+ * DevOps request that served a run environment follow that environment (its keep ends with it). Returns the containers
+ * the regular scan still looks at, and the removals that failed.
+ */
+async function sweepRunEnvContainers(
+  api: DockerCall,
+  all: ListedContainer[],
+  runEnvs: HygieneRunEnvs,
+  o: TeardownOpts & { activeRequestIds: ReadonlySet<string> },
+  out: HygieneContainers,
+): Promise<{ rest: ListedContainer[]; failed: Array<{ c: ListedContainer; detail: string }> }> {
+  type Cand = { c: ListedContainer; envId?: string; cardRef?: string; requestId?: string };
+  const cands: Cand[] = [];
+  const rest: ListedContainer[] = [];
+  const failed: Array<{ c: ListedContainer; detail: string }> = [];
+  for (const c of all) {
+    const runner = c.labels[LABEL];
+    if (runner !== undefined && runner !== o.instance) {
+      rest.push(c);
+      continue;
+    }
+    const requestId = runner === o.instance ? c.labels[REQUEST_LABEL] : undefined;
+    if (requestId && o.activeRequestIds.has(requestId)) {
+      rest.push(c);
+      continue;
+    }
+    const env = runEnvs.envOf(c);
+    if (env) cands.push({ c, envId: env.envId, ...(env.cardRef ? { cardRef: env.cardRef } : {}) });
+    else if (requestId) cands.push({ c, requestId });
+    else rest.push(c);
+  }
+  if (cands.length === 0) return { rest, failed };
+  const envIds = [...new Set(cands.flatMap((x) => (x.envId ? [x.envId] : [])))].slice(0, 200);
+  const requestIds = [...new Set(cands.flatMap((x) => (x.requestId ? [x.requestId] : [])))].slice(0, 200);
+  let states: RunEnvStates | null = null;
+  try {
+    states = await runEnvs.states(envIds, requestIds);
+  } catch (e) {
+    o.log.warn(`hygiene: the server could not say which test environments ended: ${String(e)}`);
+  }
+  for (const x of cands) {
+    let envId = x.envId;
+    let st: { state: string; cardRef?: string | null } | null | undefined;
+    if (x.envId) st = states?.envs?.[x.envId];
+    else if (x.requestId) {
+      const r = states?.requests?.[x.requestId];
+      if (!r) {
+        // no run environment behind the request (or unknown): the request rules decide, as before
+        rest.push(x.c);
+        continue;
+      }
+      envId = r.envId;
+      st = r;
+    }
+    // undefined: the server did not answer for it; never remove it as a test environment's (the old rules apply)
+    if (st === undefined || !envId) {
+      rest.push(x.c);
+      continue;
+    }
+    const ended = st === null || RUN_ENDED_STATES.has(st.state);
+    if (!ended || runEnvs.liveEnvIds().has(envId)) continue;
+    const what = st === null ? 'gone' : st.state;
+    const cardRef = st?.cardRef ?? x.cardRef ?? x.c.labels[CARD_LABEL];
+    const requestId = x.c.labels[LABEL] === o.instance ? x.c.labels[REQUEST_LABEL] : undefined;
+    const r = await removeOne(api, x.c, requestId, `hygiene: test environment ${what}`, o);
+    if (r.ok) {
+      out.removed.push({
+        id: r.id,
+        name: r.name,
+        image: r.image,
+        ...(requestId ? { requestId } : {}),
+        reason: r.reason,
+        envId,
+        ...(cardRef ? { cardRef: cardRef.slice(0, 40) } : {}),
+        ports: x.c.ports.slice(0, 20).map((p) => p.slice(0, 60)),
+      });
+    } else failed.push({ c: x.c, detail: `test environment ${what}; remove failed: ${r.error}` });
+  }
+  return { rest, failed };
 }

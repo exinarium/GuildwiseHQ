@@ -8,6 +8,7 @@ import {
   streamId,
 } from '@aom/shared';
 import type { Who } from '../auth/org-context.ts';
+import { ceoHomeLostEvents } from '../ceo/provision.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -24,7 +25,7 @@ import { unlinkWorkstationIn } from './workstations.ts';
 const RETIRED_NOTE = 'The DevOps engineer was retired; the request failed.';
 
 const ref = (a: Row): RetireAgentRef => ({ id: a.id, name: a.name, roleKey: a.role_key });
-const notKnown = () => notFound('workstation not found in this organization', 'workstation_not_found');
+const notKnown = () => notFound('computer not found in this organization', 'workstation_not_found');
 
 /**
  * Who is in a shift right now on the workstation or among its agents (any status of the shift but `ended`). Other
@@ -71,7 +72,7 @@ async function agentsOn(db: Queryable, workstationId: string, lock: boolean): Pr
 /** What retiring would do, without writing anything. */
 export async function retirePreview(ctx: Ctx, who: Who, workstationId: string): Promise<RetirePreview> {
   if (!isOrgManager({ orgRole: who.role }))
-    throw forbidden('only the organization Owner and Admins can retire a workstation');
+    throw forbidden('only the organization Owner and Admins can retire a computer');
   const src = await loadSourceWorkstation(ctx.pool, who.orgId, workstationId);
   if (!src) throw notKnown();
   const ws = await one(ctx.pool, 'SELECT user_id FROM workstations WHERE id=$1', [workstationId]);
@@ -118,7 +119,7 @@ export async function retireWorkstation(
   req: RetireWorkstationRequest,
 ): Promise<RetireWorkstationResponse> {
   if (!isOrgManager({ orgRole: who.role }))
-    throw forbidden('only the organization Owner and Admins can retire a workstation');
+    throw forbidden('only the organization Owner and Admins can retire a computer');
   return withAppendTx(ctx.pool, async (tx) => {
     const ws = await one(tx, 'SELECT * FROM workstations WHERE id=$1 FOR UPDATE', [workstationId]);
     const src = ws ? await loadSourceWorkstation(tx, who.orgId, workstationId) : undefined;
@@ -163,7 +164,7 @@ export async function retireWorkstation(
       throw new HttpError(
         400,
         'handover_required',
-        'choose what happens to its agents: move them to another workstation or mark them as needing a new home',
+        'choose what happens to its agents: move them to another computer or mark them as needing a new home',
       );
     const handover: 'move' | 'needs_rehome' | 'none' =
       toHandOver.length > 0 ? (req.handover ?? 'none') : 'none';
@@ -202,6 +203,13 @@ export async function retireWorkstation(
       scope: orgScope(a.org_id),
     });
 
+    // The CEO without a target follows the rule of a removed computer: the Owner's only other serving computer, else no
+    // home (said as removed). Simulation organizations keep the plain no-home event.
+    const ceoLost = async (a: Row): Promise<AppendInput[]> => {
+      const lost = await ceoHomeLostEvents(tx, ctx, workstationId, by.actor, { agentIds: [a.id] });
+      return lost.length > 0 ? lost : [noHomeEvent(a)];
+    };
+
     if (handover === 'move') {
       const target = await one(
         tx,
@@ -211,7 +219,7 @@ export async function retireWorkstation(
       );
       if (!target || !target.in_org) throw notKnown();
       if (target.id === workstationId)
-        throw conflict('same_workstation', 'pick another workstation than the one you are retiring');
+        throw conflict('same_workstation', 'pick another computer than the one you are retiring');
       const failed: Array<{ id: string; name: string; code: string; message: string }> = [];
       const collect = (a: Row, e: unknown) => {
         if (!(e instanceof HttpError)) throw e;
@@ -247,7 +255,7 @@ export async function retireWorkstation(
           a.org_id === who.orgId &&
           (target.user_id === who.userId || target.simulation_org_id === a.org_id);
         if (!ownerTarget) {
-          events.push(noHomeEvent(a));
+          events.push(...(await ceoLost(a)));
           continue;
         }
         try {
@@ -298,7 +306,7 @@ export async function retireWorkstation(
         events.push(needsRehomeEvent(a));
         needsRehome.push(a);
       }
-      for (const a of ceos) events.push(noHomeEvent(a));
+      for (const a of ceos) events.push(...(await ceoLost(a)));
     }
 
     // Open cards whose worktree was here restart from the base branch on any workstation.
@@ -316,7 +324,7 @@ export async function retireWorkstation(
           c,
           { kind: 'system' },
           'system',
-          `${me?.display_name ?? 'An administrator'} retired ${ws.name}: the ${c.stage} stage restarts from the base branch on any workstation.`,
+          `${me?.display_name ?? 'An administrator'} retired ${ws.name}: the ${c.stage} stage restarts from the base branch on any computer.`,
         ),
       );
     }

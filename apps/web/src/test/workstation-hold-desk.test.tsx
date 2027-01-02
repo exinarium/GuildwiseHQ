@@ -2,10 +2,9 @@ import type { DeskItemDto } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Server } from 'lucide-react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { SidebarBody } from '../components/shell/Sidebar.tsx';
+import { MorePagesPanel } from '../components/settings/MorePagesPanel.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { WorkstationHoldDeskItem } from '../components/WorkstationHoldDeskItem.tsx';
 
@@ -106,11 +105,13 @@ describe('the hold Desk item', () => {
     expect(screen.getByTestId('hold-summary').textContent).toBe('DevOps: install the toolchain');
     const card = within(screen.getByTestId('hold-for')).getByRole('link', { name: 'TOY-4' });
     expect(card.getAttribute('href')).toBe(`/cards/${CARD}`);
-    expect(screen.getByTestId('hold-workstation').getAttribute('href')).toBe(`/workstations?open=${WS}`);
+    expect(screen.getByTestId('hold-workstation').getAttribute('href')).toBe(
+      `/settings/computers?open=${WS}`,
+    );
     expect(screen.getByTestId('hold-age').textContent).toBe('waiting 3 h');
     expect(screen.getByTestId('hold-approve-command-text').textContent).toBe(`${CLI} approve abcdef1234`);
     expect(screen.getByTestId('hold-open-approvals').getAttribute('href')).toBe(
-      `/workstations/${WS}/approvals`,
+      `/settings/computers/${WS}/approvals`,
     );
   });
 
@@ -201,7 +202,7 @@ describe('the hold Desk item', () => {
 
   it('when the refusal cannot be relayed (offline), the dialog gives the local deny command and posts nothing', async () => {
     show(hold({ online: false, canRelayDeny: false }));
-    expect(screen.getByTestId('hold-offline').textContent).toContain('Workstation offline');
+    expect(screen.getByTestId('hold-offline').textContent).toContain('Computer offline');
     await userEvent.click(screen.getByTestId('hold-deny'));
     expect((await screen.findByTestId('hold-deny-command-text')).textContent).toBe(`${CLI} deny abcdef1234`);
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
@@ -216,40 +217,54 @@ describe('the hold Desk item', () => {
   });
 });
 
-describe('the Workstations nav badge', () => {
-  const nav = (count: number | undefined) =>
-    render(
+describe('the Computers badge (holds) on Settings > More pages', () => {
+  const panel = (count: number | undefined) => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const u = String(url);
+        const body =
+          u === '/api/auth/me'
+            ? { user: { id: 'u' }, activeOrg: { id: 'o', role: 'owner', features: {} } }
+            : u.startsWith('/api/desk')
+              ? { items: [], counts: { open: 0, blocking: 0, urgent: 0, workstationHolds: count } }
+              : u.startsWith('/api/projects')
+                ? { projects: [] }
+                : {};
+        return new Response(JSON.stringify(body), { status: 200 });
+      }),
+    );
+    return render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MemoryRouter>
-          <SidebarBody
-            sections={[
-              {
-                label: 'Setup',
-                items: [{ id: 'workstations', label: 'Workstations', to: '/workstations', icon: Server }],
-              },
-            ]}
-            footer={[]}
-            counts={{ open: 0, blocking: 0, workstationHolds: count }}
-            project={null}
-            projects={[]}
-            user={{ name: 'U', email: 'u@example.test', roleLabel: 'Owner' }}
-            onSignOut={() => undefined}
-          />
+          <MorePagesPanel />
         </MemoryRouter>
       </QueryClientProvider>,
     );
+  };
+  afterEach(() => vi.unstubAllGlobals());
 
-  it('shows the number of holds waiting on the Workstations link', () => {
-    nav(3);
-    expect(screen.getByTestId('workstations-badge').textContent).toBe('3');
-    expect(screen.getByRole('link', { name: /Workstations, 3 waiting for approval/ })).toBeTruthy();
+  it('shows the number of holds waiting on the Computers link', async () => {
+    panel(3);
+    const link = await screen.findByTestId('settings-link-workstations');
+    expect(link).toHaveAttribute('href', '/settings/computers');
+    expect(link).toHaveTextContent(/^Computers/);
+    expect((await within(link).findByTestId('workstations-badge')).textContent).toBe('3');
+    expect(within(link).getByTestId('workstations-badge')).toHaveAttribute(
+      'title',
+      '3 waiting for your approval',
+    );
   });
 
-  it('is hidden at 0 and when the count is absent', () => {
-    const first = nav(0);
+  it('is hidden at 0 and when the count is absent', async () => {
+    const first = panel(0);
+    await screen.findByTestId('settings-link-workstations');
+    await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('workstations-badge')).toBeNull();
     first.unmount();
-    nav(undefined);
+    panel(undefined);
+    await screen.findByTestId('settings-link-workstations');
+    await new Promise((r) => setTimeout(r, 20));
     expect(screen.queryByTestId('workstations-badge')).toBeNull();
   });
 });

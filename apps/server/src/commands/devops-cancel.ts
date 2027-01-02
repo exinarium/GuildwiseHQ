@@ -28,8 +28,10 @@ const PLACE: Record<DevOpsCancelSource, string> = {
   desk: 'from the Desk',
   list: 'from the DevOps requests list',
   approvals: 'from the Approvals page',
-  workstation: 'on the workstation with guildwise-runner deny',
+  workstation: 'on the computer with the deny command of the Guildwise app',
   devops: 'by the DevOps engineer',
+  ceo: 'by Ada, who filed it',
+  system: 'by the server',
 };
 
 /** The sentence the request thread and the card show. */
@@ -60,7 +62,7 @@ async function loadForAction(tx: Tx, user: AuthSession['user'], id: string): Pro
   if (r.ws_user_id !== user.id && !isOrgManager({ orgRole: role })) {
     if (role)
       throw forbidden(
-        "only the workstation's user or an Owner or Admin can cancel or retry this DevOps request",
+        "only the computer's user or an Owner or Admin can cancel or retry this DevOps request",
       );
     throw notFound('request not found');
   }
@@ -83,6 +85,8 @@ export async function cancelDevopsRequestIn(
     notifyRunner?: boolean;
     /** The reporting shift closed the request itself: it ends on its own (no ShiftEnded, no stop). */
     keepShiftId?: string;
+    /** False: the card thread gets no line of its own (the caller already said why). */
+    cardNote?: boolean;
   } = {},
 ): Promise<void> {
   const sentence = cancelledSentence(by, source, opts.reason, opts.note);
@@ -105,7 +109,7 @@ export async function cancelDevopsRequestIn(
     },
     threadMessage(r.thread_id, r.org_id, { kind: 'system' }, 'system', sentence),
   ];
-  if (r.card_id) {
+  if (r.card_id && opts.cardNote !== false) {
     const card = await one(tx, 'SELECT id, org_id, project_id FROM cards WHERE id=$1', [r.card_id]);
     if (card)
       events.push(
@@ -229,7 +233,7 @@ export async function cancelDevOpsRequest(
   return {
     request: detail.request,
     changed: message === null,
-    message: message ?? 'Cancelled. The workstation drops it.',
+    message: message ?? 'Cancelled. The computer drops it.',
   };
 }
 

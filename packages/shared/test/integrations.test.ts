@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CommandPayloadSchemas,
   checkIntegrationRequest,
+  connectCommand,
   connectSteps,
   ENVELOPE_COMMANDS,
   HelloSchema,
@@ -85,6 +86,14 @@ describe('integration registry', () => {
     ).toBeNull();
   });
 
+  it('the Connect Claude Code window says it plainly: one person, own sign-in for about a year', () => {
+    const m = integrationKind('claude-code')?.methods.find((x) => x.id === 'setup_token');
+    expect(m?.warning).toBe(
+      'A Claude subscription is for one person. This computer gets its own sign-in that lasts about a year.',
+    );
+    expect(m?.warning).not.toMatch(/token mode|refresh token|~\/\.claude/);
+  });
+
   it('knows where a credential lives', () => {
     const claude = integrationKind('claude-code');
     const gh = integrationKind('github');
@@ -93,7 +102,36 @@ describe('integration registry', () => {
     expect(integrationScope(claude, 'default_login')).toBe('machine');
     expect(integrationScope(gh, 'token')).toBe('machine');
     expect(integrationCli(gh, 'github.example.com')).toBe(
-      'guildwise-runner git-connect github --host github.example.com',
+      '<runner command> git-connect github --host github.example.com',
+    );
+    expect(integrationCli(gh, 'github.example.com', { shortCli: 'guildwise-runner-uat' })).toBe(
+      'guildwise-runner-uat git-connect github --host github.example.com',
+    );
+    const full = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner';
+    expect(integrationCli(gh, 'github.example.com', { cli: full })).toBe(
+      `${full} git-connect github --host github.example.com`,
+    );
+    // a command that is not the runner's stays as it is
+    const codex = integrationKind('codex');
+    if (codex) expect(integrationCli(codex, '', { shortCli: 'guildwise-runner' })).toBe(codex.cli);
+  });
+
+  it('every runner command of the registry is a template, so it is always shown with that workstation command', () => {
+    for (const k of INTEGRATION_KINDS) {
+      expect(k.cli, k.id).not.toMatch(/^guildwise-runner\b/);
+      expect(integrationCli(k, 'x', { shortCli: 'guildwise-runner-uat' }), k.id).not.toContain('{runner}');
+    }
+    const jira = integrationKind('jira');
+    if (jira)
+      expect(integrationCli(jira, '', { shortCli: 'guildwise-runner-uat' })).toBe(
+        'guildwise-runner-uat jira-connect',
+      );
+  });
+
+  it('builds the forge connect command for that workstation, never a bare program name', () => {
+    expect(connectCommand('github')).toBe('<runner command> git-connect github');
+    expect(connectCommand('azure-devops', { shortCli: 'guildwise-runner' })).toBe(
+      'guildwise-runner git-connect azure-devops --organization <your-organization>',
     );
   });
 

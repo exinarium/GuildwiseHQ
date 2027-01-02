@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GitRefSchema } from '../safe.ts';
 import { Position, StepIdSchema } from './step-base.ts';
 
 // ---------------------------------------------------------------------------------------------------- durations
@@ -124,6 +125,30 @@ export const JourneyWebhookCallStepSchema = z.object({
   body: z.string().max(20_000).default(''),
 });
 export type JourneyWebhookCallStep = z.infer<typeof JourneyWebhookCallStepSchema>;
+
+/**
+ * "Review on GitHub": reviews a change and posts the result as a comment review (or a commit comment for a merge without
+ * a pull request). Advisory: it ends `done` whatever the findings, and `failed` only when the review could not run or
+ * could not be posted.
+ */
+export const JourneyPrReviewSourceSchema = z.discriminatedUnion('from', [
+  /** The change of the card the last workflow step ended with: its pull request, or its merge commit. */
+  z.object({ from: z.literal('previous_card') }),
+  /** The latest merge on `branch` of the repository `repoId` (head^1..head). A template may hold nulls. */
+  z.object({
+    from: z.literal('branch'),
+    repoId: z.string().uuid().nullable().default(null),
+    branch: GitRefSchema.nullable().default(null),
+  }),
+]);
+export type JourneyPrReviewSource = z.infer<typeof JourneyPrReviewSourceSchema>;
+
+export const JourneyPrReviewStepSchema = z.object({
+  ...StepBase,
+  kind: z.literal('pr_review'),
+  source: JourneyPrReviewSourceSchema.default({ from: 'previous_card' }),
+});
+export type JourneyPrReviewStep = z.infer<typeof JourneyPrReviewStepSchema>;
 
 // ------------------------------------------------------------------------------------------------ date waits
 

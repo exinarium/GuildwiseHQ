@@ -19,6 +19,7 @@ import {
 import { gateCommand } from '../src/policy/gate.ts';
 import { heldDeployTargetId } from '../src/policy/grants.ts';
 import { capDetail, HeldStore } from '../src/policy/held.ts';
+import { resetCliHint } from '../src/policy/local-command.ts';
 import { PasskeyStore } from '../src/policy/passkey-store.ts';
 import { PolicyStore } from '../src/policy/store.ts';
 import { FIXTURES } from './minisign-helper.ts';
@@ -155,14 +156,14 @@ describe('held items and `guildwise-runner approve|deny` (R18-S)', () => {
     const a = t.approvals.hold({ decision: d, commandId: 'a', replay: { type: 'command', body: {} } });
     deny(t.cli, a.id);
     await t.approvals.tick();
-    expect(t.refused).toEqual([`${a.id}:denied on the workstation`]);
+    expect(t.refused).toEqual([`${a.id}:denied on the computer`]);
     const late = new Approvals({
       ...(t.approvals as unknown as { deps: ConstructorParameters<typeof Approvals>[0] }).deps,
       now: () => Date.now() + 25 * 3_600_000,
     });
     const b = t.approvals.hold({ decision: d, commandId: 'b', replay: { type: 'command', body: {} } });
     await late.tick();
-    expect(t.refused.at(-1)).toBe(`${b.id}:not approved on the workstation within 24 hours`);
+    expect(t.refused.at(-1)).toBe(`${b.id}:not approved on the computer within 24 hours`);
     expect(t.executed).toEqual([]);
   });
 
@@ -437,13 +438,18 @@ describe('local grants are written only by the CLI (R18-S)', () => {
       { orgId: ORG, orgName: 'Acme', role: 'owner', devopsAgentId: AGENT },
       { orgId: OTHER, orgName: 'Beta', role: 'member' },
     ];
-    devopsList(t.cli);
+    resetCliHint('guildwise-runner-uat');
+    try {
+      devopsList(t.cli);
+    } finally {
+      resetCliHint();
+    }
     const text = t.out.join('\n');
     expect(text).toContain(`Acme  organization ${ORG}  (the server says you are owner)`);
     expect(text).toContain(`DevOps engineer: agent ${AGENT}`);
-    expect(text).toContain(`to grant: guildwise-runner devops grant ${ORG} --agent ${AGENT}`);
+    expect(text).toContain(`to grant: guildwise-runner-uat devops grant ${ORG} --agent ${AGENT}`);
     expect(text).toContain(`Beta  organization ${OTHER}`);
-    expect(text).toContain('none on this workstation yet');
+    expect(text).toContain('none on this computer yet');
     t.out.length = 0;
     devopsGrant(t.cli, ORG);
     expect(t.store.get().devops.agents).toEqual({ [ORG]: AGENT });
@@ -538,7 +544,7 @@ describe('a refusal relayed from the web (A24)', () => {
     const a = hold(t, 'a');
     const r = await t.approvals.onRemoteDeny(a.id);
     expect(r).toEqual({ ok: true });
-    expect(t.refused).toEqual([`${a.id}:denied on the workstation`]);
+    expect(t.refused).toEqual([`${a.id}:denied on the computer`]);
     expect(t.executed).toEqual([]);
     expect(t.held.list()).toHaveLength(0);
     expect(t.sent.at(-1)).toEqual({ items: [] });

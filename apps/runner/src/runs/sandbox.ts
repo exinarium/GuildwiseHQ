@@ -1,13 +1,36 @@
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { delimiter, join, resolve as resolvePath, sep } from 'node:path';
 import {
   containerRuntimeMasks,
   DEVOPS_INHERITED_ENV,
-  HOME_SECRETS,
+  homeSecretsOf,
   onPath,
 } from '../adapters/claude-policy.ts';
+import {
+  macHiddenReadPatterns,
+  probeMacRunBox,
+  realOrSelf,
+  resolvedMounts,
+  SANDBOX_EXEC,
+} from '../box/macos-launch.ts';
+import {
+  MAC_CONTAINER_SOCKET_DIRS,
+  MAC_RESOLVER_SOCKET,
+  type MacScopedProfileInput,
+  macScopedProfile,
+} from '../box/macos-profile.ts';
 import { resolverMount } from '../box/resolver.ts';
+import type { Mount } from '../sandbox/harness-sandbox.ts';
 import { checkEnvVar, ENV_ALLOW, SECRETISH } from '../toolchain/registry.ts';
 import { HOST_IDENTITY_ENV, HOST_LOCALE_CA_ENV, HOST_PROXY_ENV } from './sandbox-env.ts';
 
@@ -61,6 +84,8 @@ export interface SandboxSpec {
   systemMasks?: string[];
   /** A unit run's private test root: `host` (inside `runTmp`) bound read-write at `inside`. */
   testRoot?: { host: string; inside: string };
+  /** Owner-chosen sign-in folders (account folders from the configuration): unreadable like the credential folders. */
+  signInDirs?: string[];
 }
 
 /** The variable a unit run reads its test root from (the runner tests' `test/tmp-root.ts`). */
@@ -74,7 +99,7 @@ export const CHECK_TEST_ROOT_NAME = 'check-test-root';
  * (a symlinked or missing data dir): bwrap could not create the mount point on the read-only root.
  */
 export function checkTestRootInside(
-  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks'>,
+  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks' | 'signInDirs'>,
 ): string | undefined {
   try {
     if (lstatSync(spec.runnerRoot).isSymbolicLink()) return undefined;
@@ -94,13 +119,13 @@ export const userSecretsDir = (realHome: string): string => join(realHome, '.mic
 
 /** Directories and files that stay out of reach, skipping the ones that do not exist (bwrap cannot create them). */
 export function maskedPaths(
-  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks'>,
+  spec: Pick<SandboxSpec, 'runnerRoot' | 'realHome' | 'uid' | 'extraMasked' | 'systemMasks' | 'signInDirs'>,
 ): string[] {
   const uid = spec.uid ?? process.getuid?.();
   const all = existingReal([
     ...(spec.extraMasked ?? []),
     spec.runnerRoot,
-    ...HOME_SECRETS.map((p) => join(spec.realHome, p)),
+    ...homeSecretsOf(spec.realHome, spec.signInDirs),
     ...(spec.systemMasks ?? containerRuntimeMasks()),
     ...(uid !== undefined ? [`/run/user/${uid}`] : []),
   ]);
@@ -166,7 +191,7 @@ function bwrapSetup(spec: SandboxSpec): { args: string[]; warning?: string } {
     const uid = spec.uid ?? process.getuid?.();
     const otherMasked = existingReal([
       spec.runnerRoot,
-      ...HOME_SECRETS.map((p) => join(spec.realHome, p)),
+      ...homeSecretsOf(spec.realHome, spec.signInDirs),
       ...(uid !== undefined ? [`/run/user/${uid}`] : []),
     ]);
     const m = resolverMount(spec.resolvConf ?? '/etc/resolv.conf', systemMasked, otherMasked);
@@ -277,9 +302,101 @@ const run = (cmd: string, args: string[], timeoutMs = 8000): Promise<boolean> =>
     }
   });
 
+/**
+ * The Seatbelt counterpart of `bwrapSetup` (macOS): the same `SandboxSpec`, as input of the one macOS profile generator.
+ * The masked paths become hidden reads (not masks, so the worktrees and the cache below the runner root open again as the
+ * Linux re-binds do); the clones' git dirs are readable and never writable; the run tmp dir, the worktrees, the cache and a
+ * unit run's test root are the only writable folders. Nothing is bound over `/tmp`: HOME and TMPDIR point into the real run
+ * tmp dir. `none` gives loopback only; container sockets are never reachable. Every path is resolved (Seatbelt checks the
+ * resolved path: `/tmp` is `/private/tmp`). `realpath` and `exists` are test hooks.
+ */
+export function macRunProfileInput(
+  spec: SandboxSpec,
+  o: { realpath?: (p: string) => string; exists?: (p: string) => boolean } = {},
+): MacScopedProfileInput {
+  const rp = o.realpath ?? realpathSync;
+  const exists = o.exists ?? existsSync;
+  const real = (p: string): string => realOrSelf(p, rp);
+  const home = real(spec.realHome);
+  const masks = maskedPaths(spec);
+  const safe = (spec.readOnly ?? []).filter((r) => !masks.some((m) => m === r || m.startsWith(`${r}${sep}`)));
+  const readable = [...(spec.gitDirs ?? []), ...safe].filter((p) => exists(p)).map(real);
+  const writable = [
+    spec.runTmp,
+    ...spec.worktrees,
+    spec.cacheRoot,
+    ...(spec.testRoot ? [spec.testRoot.host] : []),
+  ].map(real);
+  const { mounts, fileDests } = resolvedMounts(
+    [
+      ...readable.map((dest): Mount => ({ kind: 'ro-bind', dest })),
+      ...writable.map((dest): Mount => ({ kind: 'bind', dest })),
+    ],
+    rp,
+  );
+  const containers = [
+    ...(spec.systemMasks ?? containerRuntimeMasks()),
+    '/var/run/docker.sock',
+    ...MAC_CONTAINER_SOCKET_DIRS.map((d) => join(spec.realHome, d)),
+  ];
+  const denied = [...new Set(containers.flatMap((p) => [p, real(p)]))];
+  return {
+    mounts,
+    fileDests,
+    hiddenReads: [...new Set(masks.map(real))],
+    hiddenReadPatterns: macHiddenReadPatterns(home),
+    home,
+    execAnywhere: true,
+    network:
+      spec.network === 'none'
+        ? { ip: 'loopback', unixSocketDirs: [...new Set(writable)], deniedSockets: denied }
+        : {
+            ip: 'host',
+            unixSocketDirs: [...new Set(writable)],
+            unixSockets: [MAC_RESOLVER_SOCKET],
+            deniedSockets: denied,
+          },
+  };
+}
+
+/**
+ * `sandbox-exec -f <profile> cmd...`: the run profile is written to `profileDir` (`<runner root>/run-boxes`, hidden from
+ * every box, so no boxed process can read or rewrite a profile a later launch uses; never the run tmp dir, which the box
+ * can write), named by its content. `sandbox-exec` confines itself and then execs the command: the pid, the process group
+ * and the start time stay the command's.
+ */
+export function seatbeltCommand(
+  spec: SandboxSpec,
+  argv: string[],
+  profileDir: string,
+  o: { realpath?: (p: string) => string; exists?: (p: string) => boolean } = {},
+): { cmd: string; args: string[]; profileFile: string } {
+  const text = macScopedProfile(macRunProfileInput(spec, o));
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  const file = join(profileDir, `run-${createHash('sha256').update(text).digest('hex').slice(0, 16)}.sb`);
+  if (!existsSync(file)) {
+    const part = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
+    writeFileSync(part, text, { mode: 0o600 });
+    renameSync(part, file);
+  }
+  return { cmd: SANDBOX_EXEC, args: ['-f', file, ...argv], profileFile: file };
+}
+
+/** The box a computer gives runs: bubblewrap on Linux, Seatbelt (`sandbox-exec`) on macOS. */
+export type RunBox = 'bwrap' | 'seatbelt';
+
+/** Why no run box can start on Linux (the text the owner has always seen there). */
+export const LINUX_NO_BOX =
+  'the private space for services (bubblewrap) is not available on this computer: install bubblewrap (`apt install bubblewrap`), or allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)';
+
+/** The owner's own opt-out, named in every refusal. */
+const OPT_OUT_HINT =
+  'or allow runs outside it in the settings of the Guildwise app (`"sandbox": "best_effort"` with `allowUnsandboxed`)';
+
 /** What this machine can do for services. Probed once per process (`probe*` are injectable for tests). */
 export class ServiceLauncher {
   private bwrap: Promise<boolean> | undefined;
+  private seatbelt: Promise<{ ok: boolean; reason: string }> | undefined;
   private scope: Promise<boolean> | undefined;
   private netns: Promise<boolean> | undefined;
 
@@ -288,6 +405,8 @@ export class ServiceLauncher {
       platform?: NodeJS.Platform;
       pathVar?: string;
       probeBwrap?: () => Promise<boolean>;
+      /** darwin: a real trial of the run profile (default `probeMacRunBox`). */
+      probeSeatbelt?: () => Promise<{ ok: boolean; reason: string }>;
       probeScope?: () => Promise<boolean>;
       probeNetns?: () => Promise<boolean>;
       /** `AOM_RUN_NO_SCOPE=1` turns the systemd scope off. */
@@ -295,10 +414,41 @@ export class ServiceLauncher {
     } = {},
   ) {}
 
+  private get platform(): NodeJS.Platform {
+    return this.opts.platform ?? process.platform;
+  }
+
+  /** The box this computer gives runs, or null (probed once per process). */
+  async box(): Promise<RunBox | null> {
+    if (this.platform === 'linux') return (await this.bwrapAvailable()) ? 'bwrap' : null;
+    if (this.platform === 'darwin') return (await this.seatbeltProbe()).ok ? 'seatbelt' : null;
+    return null;
+  }
+
+  /** Can a process be started in a run box here (bubblewrap on Linux, Seatbelt on macOS)? */
+  async sandboxAvailable(): Promise<boolean> {
+    return (await this.box()) !== null;
+  }
+
+  /** Why no run box can start here, in words for the owner. Never names bubblewrap or apt off Linux. */
+  async unavailableReason(): Promise<string> {
+    if (this.platform === 'linux') return LINUX_NO_BOX;
+    if (this.platform === 'darwin')
+      return `the private space for services (macOS Seatbelt) cannot start on this computer: ${(await this.seatbeltProbe()).reason}; ${OPT_OUT_HINT}`;
+    return `the private space for services is not available on ${this.platform}; ${OPT_OUT_HINT}`;
+  }
+
+  private seatbeltProbe(): Promise<{ ok: boolean; reason: string }> {
+    this.seatbelt ??= this.opts.probeSeatbelt
+      ? this.opts.probeSeatbelt()
+      : Promise.resolve(probeMacRunBox(this.platform));
+    return this.seatbelt;
+  }
+
   /** Can a process be started under bubblewrap here (a trial run with the real profile's flags)? */
-  sandboxAvailable(): Promise<boolean> {
+  private bwrapAvailable(): Promise<boolean> {
     this.bwrap ??= (async () => {
-      if ((this.opts.platform ?? process.platform) !== 'linux') return false;
+      if (this.platform !== 'linux') return false;
       if (this.opts.probeBwrap) return this.opts.probeBwrap();
       if (!onPath('bwrap', this.opts.pathVar ?? process.env.PATH ?? '')) return false;
       return run('bwrap', [
@@ -322,7 +472,8 @@ export class ServiceLauncher {
    */
   networkIsolationAvailable(): Promise<boolean> {
     this.netns ??= (async () => {
-      if (!(await this.sandboxAvailable())) return false;
+      // Seatbelt has no network stack of its own for a process: only bubblewrap isolates the network
+      if ((await this.box()) !== 'bwrap') return false;
       if (this.opts.probeNetns) return this.opts.probeNetns();
       return run('bwrap', [
         '--ro-bind',

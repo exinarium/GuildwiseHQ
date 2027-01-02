@@ -3,7 +3,7 @@ import { settingsHashOf } from '../src/commands/runs.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q as rawQ } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
-import { createWorld, ok, until, type World } from './helpers/world.ts';
+import { createWorld, ok, type World } from './helpers/world.ts';
 
 // rows as loose records (the tests read columns by name)
 const q = async (sql: string, params?: unknown[]): Promise<any[]> => (await rawQ(sql, params)) as any[];
@@ -164,7 +164,7 @@ describe('a failed environment stays visible', () => {
     await call('POST', `/api/runs/${env.id}/stop`, undefined, 202);
   });
 
-  it('Try again starts the same selection anew and dismisses the failed one', async () => {
+  it('Try again starts the same selection anew and keeps the failed one as an earlier try', async () => {
     await q('UPDATE project_repos SET working_branch=$2 WHERE id=$1', [w.repoId, 'main']);
     const { environment: env } = await start({ sources: [{ repoId: w.repoId, branch: 'main' }] });
     await status(env.id, 'failed', { error: 'boom', endReason: 'failed' });
@@ -173,15 +173,52 @@ describe('a failed environment stays visible', () => {
     expect(again.environment.sources).toEqual(env.sources);
     expect(again.environment.state).toBe('requested');
     expect(again.environment.workstationId).toBe(env.workstationId);
-    await until(
-      async () => (await envRow(env.id)).dismissed_at !== null,
-      5000,
-      'the old one to be dismissed',
-    );
+    const old = await envRow(env.id);
+    expect(old.dismissed_at).toBeNull();
+    expect(old.branch_key).toBe((await envRow(again.environment.id)).branch_key);
     const ids = (await list()).map((e) => e.id);
-    expect(ids).toContain(again.environment.id);
-    expect(ids).not.toContain(env.id);
+    // the live try comes first, the failed one stays (the web shows it among the earlier tries)
+    expect(ids[0]).toBe(again.environment.id);
+    expect(ids).toContain(env.id);
     await call('POST', `/api/runs/${again.environment.id}/stop`, undefined, 202);
+  });
+
+  it('dismisses a group of ended tries at once and only those', async () => {
+    const failed = async () => {
+      const e = (await start()).environment;
+      await status(e.id, 'failed', { error: 'boom', endReason: 'failed' });
+      return e;
+    };
+    const a = await failed();
+    const b = await failed();
+    const other = await failed();
+    const live = (await start()).environment;
+    await status(live.id, 'starting');
+    // a live id in the batch: nothing is dismissed
+    await call('POST', '/api/runs/dismiss', { ids: [a.id, live.id] }, 409);
+    expect((await envRow(a.id)).dismissed_at).toBeNull();
+    const res = await call('POST', '/api/runs/dismiss', { ids: [a.id, b.id] });
+    expect(res.ids.sort()).toEqual([a.id, b.id].sort());
+    const ids = (await list()).map((e) => e.id);
+    expect(ids).not.toContain(a.id);
+    expect(ids).not.toContain(b.id);
+    expect(ids).toContain(other.id);
+    expect(ids).toContain(live.id);
+    await call('POST', '/api/runs/dismiss', { ids: [] }, 400);
+    await call('POST', `/api/runs/${live.id}/stop`, undefined, 202);
+  });
+
+  it('keeps the part the runner refused for lack of Docker', async () => {
+    const { environment: env } = await start();
+    await status(env.id, 'failed', {
+      error: 'docker refused',
+      endReason: 'failed',
+      docker: { allowed: false, off: ['project'] },
+      dockerRefused: { kind: 'service', name: 'db' },
+    });
+    const dto = (await list()).find((e) => e.id === env.id);
+    expect(dto.dockerRefused).toEqual({ kind: 'service', name: 'db' });
+    expect(dto.dockerUse).toEqual([]);
   });
 });
 

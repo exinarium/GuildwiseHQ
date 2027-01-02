@@ -1,6 +1,7 @@
 import type { CardDetailResponse } from '@aom/shared';
 import { Link } from 'react-router';
 import { formatDateTime } from '../lib/time.ts';
+import { CiComparisonBlock } from './CiComparisonBlock.tsx';
 import { Badge, Panel } from './ui.tsx';
 
 type Testing = NonNullable<CardDetailResponse['testing']>;
@@ -41,6 +42,7 @@ export function EvidencePanel({
                   ))}
                 </ul>
               )}
+              <CiComparisonBlock comparison={r.ciComparison} testId="evidence-ci-comparison" />
               {r.evidence.outputExcerpt && (
                 <pre className="mt-1 max-h-48 overflow-auto rounded bg-sunken p-2 font-mono text-xs">
                   {r.evidence.outputExcerpt}
@@ -116,7 +118,7 @@ export function TestingLinks({
                 : 'result not arrived yet'}
             </>
           ) : (
-            'No DevOps engineer was on the workstation, so nobody was asked to run them.'
+            'No DevOps engineer was on the computer, so nobody was asked to run them.'
           )}
         </p>
       ))}

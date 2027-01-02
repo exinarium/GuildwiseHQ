@@ -1,13 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, storagePath } from '../support/api.ts';
-import { pool, q, waitFor } from '../support/db.ts';
+import { pool, q, TEST_OR_LATER, waitFor, waitForCardsInStage } from '../support/db.ts';
 import { MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { runMail } from '../support/mail.ts';
 import { startRunner, stopRunnerAndWait } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 
 // M2: decision desk, questions and ledger. Runs after core-loop, which leaves the runner killed and the server
-// clock one hour ahead; the builders Ada and Grace and the reviewer Linus are still hired.
+// clock one hour ahead; one builder (core-loop AC8 fired the other) and the reviewer Linus are still hired.
 test.describe.configure({ mode: 'serial' });
 test.use({ storageState: storagePath('member') });
 
@@ -95,19 +96,22 @@ test('AC1: a blocking question parks the card in Blocked, frees the builder, and
   );
 
   await page.goto('/desk');
-  const item = deskItem(`Mock question for ${first.ref}?`);
-  await expect(item).toBeVisible();
+  await expect(page.getByTestId('desk-counts')).toContainText('waiting');
+  const item = await openDeskItem(page, `Mock question for ${first.ref}?`);
   await expect(item.getByTestId('asked-by')).toContainText('builder');
-  await expect(item.getByTestId('asked-by')).toContainText(/Ada|Grace/);
+  await expect(item.getByTestId('asked-by')).toContainText(/Alan|Grace/);
   await expect(item.getByTestId('item-card')).toContainText(first.ref);
   await expect(item.getByTestId('item-doing')).toContainText('mock build');
   await expect(item.getByRole('radio', { name: /yes/ })).toBeChecked(); // the recommended default is preselected
   await expect(item.getByRole('radio', { name: /no/ })).not.toBeChecked();
-  await expect(item.getByText('Recommended')).toBeVisible();
+  await expect(item.getByText('Recommended', { exact: true })).toBeVisible(); // the badge on the choice
+  // the one-line recommendation (GWP-607), by whichever builder asked
+  await expect(item.getByText(/Recommended by (Alan|Grace): yes\./)).toBeVisible();
   await expect(item.getByText('Blocking', { exact: true })).toBeVisible();
   await expect(item.getByTestId('affected-count')).toContainText('Affects 1 card');
   await expect(item.getByTestId('urgent-badge')).toBeVisible();
   await expect(item.getByTestId('desk-kind')).toHaveText('Question'); // a human label, not the raw kind
+  await expect(item.getByTestId('desk-level')).toHaveAttribute('data-level', 'routine');
   await expect(page.getByTestId('desk-badge')).toBeVisible();
   await page.screenshot({ path: shotPath('desk.png'), fullPage: true });
 
@@ -126,9 +130,10 @@ test('AC1: a blocking question parks the card in Blocked, frees the builder, and
 
 test('AC2: answering writes QuestionAnswered + LedgerEntryAdded, unblocks the card, and the next shift prompt has the answer', async () => {
   await page.goto('/desk');
-  const ref = (await q<any>(`SELECT ref FROM cards WHERE status='blocked' ORDER BY number LIMIT 1`))[0]
-    .ref as string;
-  const item = deskItem(`Mock question for ${ref}?`);
+  const ref = (
+    await q<any>(`SELECT ref FROM cards WHERE status='blocked' AND ref LIKE 'TOY-%' ORDER BY number LIMIT 1`)
+  )[0].ref as string;
+  const item = await openDeskItem(page, `Mock question for ${ref}?`);
   await item.getByRole('button', { name: 'Answer' }).click();
   await expect(item).toHaveCount(0); // gone from the open list once answered
 
@@ -170,10 +175,13 @@ test('AC2: answering writes QuestionAnswered + LedgerEntryAdded, unblocks the ca
     page.getByTestId('ledger-entry').filter({ hasText: `Mock question for ${ref}?` }),
   ).toBeVisible();
   await expect(page.getByTestId('ledger-entry').first()).toHaveAttribute('data-scope', 'decision');
-  // Answered items stay visible as closed.
-  await page.goto('/desk');
-  await page.getByText(/Answered and closed/).click();
-  await expect(page.getByTestId('desk-closed')).toContainText(`Mock question for ${ref}?`);
+  // Answered items are in History, with the device the decision was made on (this browser is a computer).
+  await page.goto('/desk/history');
+  await expect(page.getByRole('heading', { name: 'What you decided' })).toBeVisible();
+  const decided = page.getByTestId('desk-history').locator('li', { hasText: `Mock question for ${ref}?` });
+  await expect(decided).toBeVisible();
+  await expect(decided).toContainText('yes');
+  await expect(decided.getByTestId('desk-history-device')).toContainText('on your computer');
 });
 
 test('AC3: a standing order added on the desk is in the instructions of the next shift of every agent', async () => {
@@ -187,12 +195,9 @@ test('AC3: a standing order added on the desk is in the instructions of the next
 
   const a = await createCard('Standing order A');
   const b = await createCard('Standing order B');
-  await waitFor(
-    'both cards reach test',
-    () => q(`SELECT ref FROM cards WHERE ref = ANY($1) AND stage='test'`, [[a.ref, b.ref]]),
-    (r) => r.length === 2,
-    120_000,
-  );
+  // The one builder and the reviewer may still be busy with the cards of AC1, AC2 and core-loop's AC7b: wait while
+  // the cards still move, under one limit.
+  await waitForCardsInStage('both cards reach test or later', [a.ref, b.ref], TEST_OR_LATER);
   // Every agent that worked a shift after the order was added got it, whatever its role.
   const agents = await q<any>(
     `SELECT DISTINCT s.agent_id, ag.name, ag.role_key FROM shifts s JOIN agents ag ON ag.id=s.agent_id
@@ -227,7 +232,7 @@ test('AC4: asking something the ledger already answers shows the matches on the 
     90_000,
   );
   await page.goto('/desk');
-  const item = deskItem(`Mock question for ${c.ref}?`);
+  const item = await openDeskItem(page, `Mock question for ${c.ref}?`);
   await expect(item.getByTestId('dedup-entries')).toContainText('The ledger already has similar entries');
   await expect(item.getByTestId('dedup-entries')).toContainText('Mock question for');
   const raised = await q<any>(
@@ -237,7 +242,7 @@ test('AC4: asking something the ledger already answers shows the matches on the 
   expect(raised[0]?.ids.length).toBeGreaterThan(0);
 });
 
-test('AC5: the desk is sorted pinned, blocking, affected-card count, then age; urgent items carry a badge', async () => {
+test('AC5: the waiting group is sorted pinned, blocking, affected-card count, then age; urgent items carry a badge', async () => {
   // P: older, 1 card. X: younger but holds up a dependent card, so it affects 2 and sorts first.
   const p = await createCard('Sort P', { build: ['question', 'ok'] });
   await waitFor(
@@ -258,30 +263,34 @@ test('AC5: the desk is sorted pinned, blocking, affected-card count, then age; u
 
   await page.goto('/desk');
   const list = page.getByTestId('desk-list');
-  await expect(deskItem(`Mock question for ${x.ref}?`)).toBeVisible();
+  await expect(list.getByRole('button', { name: `Mock question for ${x.ref}?`, exact: true })).toBeVisible();
   // A floor report can land on the desk whenever the wall clock is past 08:00 on the jumped test clock: it is a heads-up, not
   // urgent, and sorts after everything that is. These checks are about the urgent items.
-  const urgent = list.getByRole('article').filter({ has: page.getByTestId('urgent-badge') });
-  const titles = await urgent.getByRole('heading', { level: 2 }).allInnerTexts();
+  // The list shows "Waiting on you" first and the notices (FYI, such as an urgent "Ada is offline") after it, by design:
+  // the order is checked inside the waiting group.
+  const rows = page.getByTestId('desk-waiting').locator('[data-testid^="desk-card-"]');
+  const urgent = rows.filter({ has: page.getByText('Urgent', { exact: true }) });
+  const titles = await urgent.getByTestId('desk-row-title').allInnerTexts();
   const idx = (ref: string) => titles.indexOf(`Mock question for ${ref}?`);
   expect(idx(x.ref), titles.join(' | ')).toBeGreaterThanOrEqual(0);
   expect(idx(x.ref)).toBeLessThan(idx(p.ref)); // bigger blast radius first
-  await expect(deskItem(`Mock question for ${x.ref}?`).getByTestId('affected-count')).toContainText(
-    'Affects 2 cards',
-  );
-  // Every blocking item carries the badge, and all of them are ahead of anything non-blocking.
+  const xItem = await openDeskItem(page, `Mock question for ${x.ref}?`);
+  await expect(xItem.getByTestId('affected-count')).toContainText('Affects 2 cards');
+  await expect(xItem.getByTestId('urgent-badge')).toBeVisible();
+  // Every urgent row of the waiting group is ahead of any row that is not.
   const urgentCount = await urgent.count();
-  const articles = list.getByRole('article');
   for (let i = 0; i < urgentCount; i++)
-    await expect(articles.nth(i).getByTestId('urgent-badge')).toBeVisible();
+    await expect(rows.nth(i).getByText('Urgent', { exact: true })).toBeVisible();
   // Same order as the API.
   const apiItems = (await (await api.get('/api/desk')).json()).items as Array<{
     title: string;
     urgent: boolean;
+    attention: string;
   }>;
-  const apiUrgent = apiItems.filter((i) => i.urgent);
+  const apiWaiting = apiItems.filter((i) => i.attention !== 'fyi');
+  const apiUrgent = apiWaiting.filter((i) => i.urgent);
   expect(apiUrgent.map((i) => i.title)).toEqual(titles);
-  expect(apiItems.slice(0, apiUrgent.length)).toEqual(apiUrgent);
+  expect(apiWaiting.slice(0, apiUrgent.length)).toEqual(apiUrgent);
   await page.screenshot({ path: shotPath('desk-sorted.png'), fullPage: true });
 });
 
@@ -314,9 +323,11 @@ test('AC6: owner_only - a member sees the item read-only and cannot answer; no n
     await p.goto('/login');
     await p.getByLabel('Email').fill(OTHER.email);
     await p.getByLabel('Password').fill(OTHER.password);
-    await p.getByRole('button', { name: 'Sign in' }).click();
-    await expect(p.getByRole('navigation', { name: 'Main' })).toBeVisible();
+    await p.getByRole('button', { name: 'Sign in', exact: true }).click();
+    // OTHER's own organization has no project: sign-in lands on the bare setup page, so open the Desk directly
+    await p.waitForURL((u) => u.pathname !== '/login');
     await p.goto('/desk');
+    await p.getByTestId('desk-list').getByRole('button', { name: item.title, exact: true }).click();
     const card = p.getByRole('article', { name: item.title });
     await expect(card).toBeVisible();
     await expect(card.getByTestId('read-only')).toBeVisible();
@@ -330,6 +341,38 @@ test('AC6: owner_only - a member sees the item read-only and cannot answer; no n
   }
   // No email goes out for urgent items: nothing was mailed to the member about the desk.
   expect((await runMail(MEMBER.email)).filter((m) => /desk/i.test(m.subject))).toHaveLength(0);
+});
+
+test('one item at a time: Next and Previous move between open items; answering one opens the next', async () => {
+  await page.goto('/desk');
+  const rows = page.getByTestId('desk-list').locator('[data-testid^="desk-card-"]');
+  await expect.poll(() => rows.count()).toBeGreaterThanOrEqual(2);
+  // exactly one item is open in the pane, the first by default
+  await expect(page.locator('article[data-testid^="desk-item-"]')).toHaveCount(1);
+  const ids = await rows.evaluateAll((els) =>
+    els.map((e) => (e.getAttribute('data-testid') as string).replace('desk-card-', '')),
+  );
+  await expect(page.getByTestId('desk-position')).toBeVisible();
+  await page.getByTestId('desk-next').click();
+  await expect(page).toHaveURL(new RegExp(`/desk/${ids[1]}$`));
+  await expect(page.getByTestId(`desk-item-${ids[1]}`)).toBeVisible();
+  await expect(page.getByTestId(`desk-item-${ids[0]}`)).toHaveCount(0);
+  await page.getByTestId('desk-previous').click();
+  await expect(page).toHaveURL(new RegExp(`/desk/${ids[0]}$`));
+  await expect(page.getByTestId(`desk-item-${ids[0]}`)).toBeVisible();
+
+  // answer the first open question: the next open item opens (the one now at that place)
+  const apiItems = (await (await api.get('/api/desk')).json()).items as Array<{ id: string; kind: string }>;
+  const target = apiItems.find((i) => i.kind === 'question');
+  expect(target, 'a question is open').toBeTruthy();
+  await page.goto(`/desk/${target?.id}`);
+  const item = page.getByTestId(`desk-item-${target?.id}`);
+  await expect(item).toBeVisible();
+  await item.getByRole('button', { name: 'Answer' }).click();
+  await expect(item).toHaveCount(0);
+  await expect(page).toHaveURL(/\/desk\/[0-9a-f-]{36}$/);
+  await expect(page).not.toHaveURL(new RegExp(`${target?.id}`));
+  await expect(page.locator('article[data-testid^="desk-item-"]')).toHaveCount(1);
 });
 
 test('GWP-97: every open item has attention; waiting items say what they hold; counts.open is the waiting count', async () => {
@@ -361,7 +404,7 @@ test('cleanup: answer what is left so the next spec starts from an idle fleet', 
   }
   await waitFor(
     'no blocked cards left',
-    () => q(`SELECT 1 FROM cards WHERE status='blocked'`),
+    () => q(`SELECT 1 FROM cards WHERE status='blocked' AND ref LIKE 'TOY-%'`),
     (r) => r.length === 0,
     30_000,
   );

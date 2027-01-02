@@ -1,0 +1,193 @@
+{
+  "outcome": "completed",
+  "headSha": "2021d7cc0174f5be71f417820650f8d00c1adb7a",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 44386,
+  "summary": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns shares.map(s => s.part) in remainder order, not weight order. allocate(7,[1,2]) returns [5,2] instead of [2,5]; allocate(298,[100,200]) returns [199,99]. buildInvoice (src/orders/invoice.ts:27-29) indexes discounts by line, so with gross [100,200] and discount 298 line 1 gets a 199 discount on a 100 gross (line total -99, negative VAT) while the invoice total still adds up. Fix: keep each share's original index, sort a copy or an index array, add the extra cents, and return the parts in the original weight order. Tests: the current cases only pass because the largest remainder is already first or the remainders are equal. Add allocate(7,[1,2]) -> [2,5] and allocate(298,[100,200]) -> [99,199], plus a check that every part is within 1 of total*w/sum(w) and that the parts sum to the total.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 49,
+      "severity": "high",
+      "title": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns shares.map(s => s.part) in remainder order, not w",
+      "body": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns shares.map(s => s.part) in remainder order, not weight order. allocate(7,[1,2]) returns [5,2] instead of [2,5]; allocate(298,[100,200]) returns [199,99]. buildInvoice (src/orders/invoice.ts:27-29) indexes discounts by line, so with gross [100,200] and discount 298 line 1 gets a 199 discount on a 100 gross (line total -99, negative VAT) while the invoice total still adds up. Fix: keep each share's original index, sort a copy or an index array, add the extra cents, and return the parts in the original weight order. Tests: the current cases only pass because the largest remainder is already first or the remainders are equal. Add allocate(7,[1,2]) -> [2,5] and allocate(298,[100,200]) -> [99,199], plus a check that every part is within 1 of total*w/sum(w) and that the parts sum to the total.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": 27,
+      "severity": "high",
+      "title": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns shares.map(s => s.part) in remainder order, not w",
+      "body": "src/money/money.ts:49 shares.sort() sorts in place and line 54 returns shares.map(s => s.part) in remainder order, not weight order. allocate(7,[1,2]) returns [5,2] instead of [2,5]; allocate(298,[100,200]) returns [199,99]. buildInvoice (src/orders/invoice.ts:27-29) indexes discounts by line, so with gross [100,200] and discount 298 line 1 gets a 199 discount on a 100 gross (line total -99, negative VAT) while the invoice total still adds up. Fix: keep each share's original index, sort a copy or an index array, add the extra cents, and return the parts in the original weight order. Tests: the current cases only pass because the largest remainder is already first or the remainders are equal. Add allocate(7,[1,2]) -> [2,5] and allocate(298,[100,200]) -> [99,199], plus a check that every part is within 1 of total*w/sum(w) and that the parts sum to the total.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exac",
+      "body": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exact share",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: The right ",
+      "body": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: The right shares get the extra cent, but shares.sort() reorders the array in place and the result is returned in sorted order, so the parts no longer match the order of the weights (allocate(7,[1,2]) returns [5,2], not [2,5]).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "allocate gives leftover cents to the parts with the largest remainders: Parts come back in remainder order, not weight o",
+      "body": "allocate gives leftover cents to the parts with the largest remainders: Parts come back in remainder order, not weight order, so callers apply the extra cents to the wrong index; the new test only uses inputs where the sorted order equals the input order.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "No part is more than one cent away from its exact share: Because of the reordering, a part can be far from its own exact",
+      "body": "No part is more than one cent away from its exact share: Because of the reordering, a part can be far from its own exact share: allocate(298,[100,200]) returns [199,99] where the exact shares are 99.33 and 198.67.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/money/money.ts` `allocate` (the only change).",
+      "body": "- `src/money/money.ts` `allocate` (the only change).",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": 27,
+      "severity": "low",
+      "title": "Only caller: `src/orders/invoice.ts:27` `buildInvoice`, which takes `discounts[i]` by index for line `i`.",
+      "body": "- Only caller: `src/orders/invoice.ts:27` `buildInvoice`, which takes `discounts[i]` by index for line `i`. Every invoice with an order discount and non-zero rounding remainders is affected: discount per line, line totals and VAT per line.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 49,
+      "severity": "low",
+      "title": "**Parts returned in the wrong order (certain, high impact).** `shares.sort(...)` (money.ts:49) sorts the array in place ",
+      "body": "1. **Parts returned in the wrong order (certain, high impact).** `shares.sort(...)` (money.ts:49) sorts the array in place and `shares.map((s) => s.part)` (money.ts:54) returns them in remainder order instead of weight order.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`allocate(7, [1, 2])`: exact 2.33 / 4.67, returns `[5, 2]` (expected `[2, 5]`).",
+      "body": "- `allocate(7, [1, 2])`: exact 2.33 / 4.67, returns `[5, 2]` (expected `[2, 5]`).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`allocate(298, [100, 200])`: returns `[199, 99]`.",
+      "body": "- `allocate(298, [100, 200])`: returns `[199, 99]`. In `buildInvoice` with gross `[100, 200]` and discount 298, line 1 gets a 199 discount on a 100 gross, so its total is **-99** and the VAT is negative too. The invoice total still adds up, which hides the error.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Ties: `Array.prototype.sort` is stable in modern V8, so equal remainders keep their input order.",
+      "body": "2. Ties: `Array.prototype.sort` is stable in modern V8, so equal remainders keep their input order. That is fine, but it only matters once the order bug is fixed.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Floating-point remainders (`exact - Math.floor(exact)`) can misrank near-equal remainders.",
+      "body": "3. Floating-point remainders (`exact - Math.floor(exact)`) can misrank near-equal remainders. Low likelihood, impact at most 1 cent on a tie. Acceptable.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Negative `totalCents`: `rest` is negative and the loop never decrements it, so the sum is wrong.",
+      "body": "4. Negative `totalCents`: `rest` is negative and the loop never decrements it, so the sum is wrong. This was already the case before the change and is not made worse; the only caller passes a positive discount.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Traced the new code by hand on the test inputs: `[1,2]`/5 happens to put the larger remainder first, and `[1,1,8]`/10, `",
+      "body": "- Traced the new code by hand on the test inputs: `[1,2]`/5 happens to put the larger remainder first, and `[1,1,8]`/10, `[1,1,1]`/100 and `[1,3]`/1000 have zero or equal remainders, so the sorted order equals the input order. That is why the 39 tests pass despite the bug.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`997, [3,5,2]` only checks the sum, not the order.",
+      "body": "- `997, [3,5,2]` only checks the sum, not the order.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Grepped for `allocate`: one production caller (invoice.ts), which indexes by position.",
+      "body": "- Grepped for `allocate`: one production caller (invoice.ts), which indexes by position.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "I did not run anything.",
+      "body": "- I did not run anything. The failing inputs above come from tracing the code by hand.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Keep the original index (`{ index, part, remainder }`), sort a copy (or sort indices), give the extra cents and return t",
+      "body": "- Keep the original index (`{ index, part, remainder }`), sort a copy (or sort indices), give the extra cents and return the parts in the weight order (e.g. write them back into `parts[index]`).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add tests where the largest remainder is not first: `allocate(7, [1, 2])` -> `[2, 5]`, `allocate(298, [100, 200])` -> `[",
+      "body": "- Add tests where the largest remainder is not first: `allocate(7, [1, 2])` -> `[2, 5]`, `allocate(298, [100, 200])` -> `[99, 199]`. Add a property-style check that each part is within 1 of `total*w/W` and that the sum equals the total.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Optional: a `buildInvoice` test with a discount whose remainders are out of order, so no line total goes negative.",
+      "body": "- Optional: a `buildInvoice` test with a discount whose remainders are out of order, so no line total goes negative.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "High.",
+      "body": "High. As written it misassigns invoice discounts (it can produce negative line totals and VAT) and the tests do not catch it.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 4462,
+    "cacheReadTokens": 176310,
+    "cacheWriteTokens": 23240,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.31047
+  }
+}

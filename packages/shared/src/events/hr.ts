@@ -12,6 +12,7 @@ export const RecommendationKind = z.enum([
   'fire_idle',
   'fire_quality',
   'reviewer_strict',
+  'add_to_role',
 ]);
 export type RecommendationKind = z.infer<typeof RecommendationKind>;
 

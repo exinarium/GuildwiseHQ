@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { InvolvementLevel, SwitchValue } from '../ceo/involvement-schema.ts';
 import {
   LOCAL_STEP_KINDS,
   localCliOk,
@@ -6,6 +7,7 @@ import {
   PAGE_ONLY_STEP_KINDS,
   PASSKEY_APPROVABLE_KINDS,
   PasskeyAlgSchema,
+  SHORT_CLI_RE,
   urlHasPassword,
 } from '../security/index.ts';
 
@@ -82,6 +84,8 @@ export const HeldItemSchema = z.object({
             id: z.string().max(64),
             kind: z.string().max(60),
             summary: z.string().max(500),
+            /** The server command this member holds, when it came from one (for example the setup's env check). */
+            commandId: z.string().max(80).optional().catch(undefined),
             /** The DevOps request of a member that is a held DevOps shift start (so the web app can offer Cancel). */
             requestId: z.uuid().optional().catch(undefined),
           }),
@@ -160,6 +164,17 @@ export const SetupOffersWireSchema = z.object({
         role: z.string().regex(/^[^\p{Cc}\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]{1,40}$/u),
         devopsAgentId: z.uuid().optional(),
         devopsAgentName: PlainNameSchema.optional(),
+        /**
+         * The involvement question: the stored level, and whether nobody has answered it yet (Owner only). Also the
+         * organisation's effective switch 7 (DevOps outside the sandbox), read only: a later computer uses it only to
+         * decide whether to offer "Start without asking"; nothing here sets anything on the computer.
+         */
+        involvement: z
+          .object({ level: InvolvementLevel, ask: z.boolean(), devopsOutside: SwitchValue.optional() })
+          .optional()
+          .catch(undefined),
+        /** The name the organization gave its CEO; absent: none (shown as Ada). Additive: a bad value is dropped, not the offer. */
+        ceoName: PlainNameSchema.optional().catch(undefined),
       }),
     )
     .max(500),
@@ -183,7 +198,13 @@ export type SetupOffersWire = z.infer<typeof SetupOffersWireSchema>;
 
 /** `hello.local` (additive): how this runner's local commands start, and its approvals page port or why it did not start. */
 export const HelloLocalSchema = z.object({
-  cli: z.string().max(400).refine(localCliOk, 'not a local CLI'),
+  /** The full form (`sudo -u <runner user> -H <home>/.local/bin/guildwise-runner`): an older server accepts only this. */
+  cli: z.string().max(400).refine(localCliOk, 'not a local CLI').optional(),
+  /**
+   * The per-runner short command (`guildwise-runner[-<instance>]`), present only when the runner found the installer's
+   * root-owned command for its user in /usr/local/bin. Additive: a bad value is dropped, not the whole hello.
+   */
+  shortCli: z.string().regex(SHORT_CLI_RE).optional().catch(undefined),
   windowPort: z.number().int().min(1024).max(65535).optional(),
   windowError: z.string().max(200).optional(),
 });

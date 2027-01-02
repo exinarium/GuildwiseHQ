@@ -14,7 +14,7 @@ export async function postCommitStatus(input: {
 }): Promise<RepoCommitStatusResult> {
   const { payload, remoteUrl } = input;
   if (!remoteUrl)
-    return { ok: false, code: 'no_clone', error: 'this workstation has no clone of the repository' };
+    return { ok: false, code: 'no_clone', error: 'this computer has no clone of the repository' };
   const hit = forgeForUrl(input.forgeEnv, remoteUrl, payload.forge);
   if (!hit?.forge.setCommitStatus)
     return {

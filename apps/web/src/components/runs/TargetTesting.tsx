@@ -117,7 +117,7 @@ export function TargetTesting({
           label="Test accounts (names)"
           value={names}
           placeholder="TEST_USER_EMAIL TEST_USER_PASSWORD"
-          hint="The tester gets these as a private file on its workstation. Set the values below."
+          hint="The tester gets these as a private file on its computer. Set the values below."
           onChange={(e) => setNames(e.target.value)}
         />
         {problem && (
@@ -155,7 +155,7 @@ function TargetSecretValues({
   const [ws, setWs] = useState(mine[0]?.id ?? '');
   const [values, setValues] = useState<Record<string, string>>({});
   if (mine.length === 0)
-    return <p className="mt-2 text-xs text-subtle">You have no workstation to hold the test accounts on.</p>;
+    return <p className="mt-2 text-xs text-subtle">You have no computer to hold the test accounts on.</p>;
   const held = (name: string) =>
     (status.data?.secrets ?? []).find(
       (s) => s.workstationId === ws && s.targetId === target.id && s.name === name,
@@ -167,12 +167,12 @@ function TargetSecretValues({
     >
       <p className="text-xs font-medium text-muted">Test account values</p>
       <Callout tone="info">
-        A value is encrypted in your browser for the runner of the workstation you choose and kept only there.
-        Guildwise never sees it, and it is hidden from everything the tester attaches to a card.
+        A value is encrypted in your browser for the Guildwise app on the computer you choose and kept only
+        there. Guildwise never sees it, and it is hidden from everything the tester attaches to a card.
       </Callout>
       <SecureContextNotice />
       {mine.length > 1 && (
-        <Select label="On workstation" value={ws} onChange={(e) => setWs(e.target.value)}>
+        <Select label="On computer" value={ws} onChange={(e) => setWs(e.target.value)}>
           {mine.map((w) => (
             <option key={w.id} value={w.id}>
               {w.name}
@@ -190,7 +190,7 @@ function TargetSecretValues({
                 type="password"
                 autoComplete="off"
                 value={values[name] ?? ''}
-                placeholder={h ? 'set: type to replace' : 'not set on this workstation'}
+                placeholder={h ? 'set: type to replace' : 'not set on this computer'}
                 hint={h ? `Set ${formatDateTime(h.setAt)}` : undefined}
                 data-testid={`secret-${name}`}
                 onChange={(e) => setValues((cur) => ({ ...cur, [name]: e.target.value }))}
@@ -206,7 +206,7 @@ function TargetSecretValues({
                   {
                     onSuccess: () => {
                       setValues((cur) => ({ ...cur, [name]: '' }));
-                      toast.success(`${name} sent to the workstation`);
+                      toast.success(`${name} sent to the computer`);
                     },
                   },
                 )

@@ -1,5 +1,14 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { detectAndroid, platformPackage } from './android.ts';
+import {
+  GRADLE_WRAPPER_TOOL_ID,
+  hasWrapperParams,
+  refusedOf,
+  wrapperParams,
+  wrappersOf,
+} from './gradle-wrapper.ts';
+import { PNPM_VERSION } from './pins.ts';
 import {
   chromiumBuildFor,
   detectPlaywright,
@@ -7,6 +16,7 @@ import {
   playwrightChromiumUserInstall,
   playwrightVersionFor,
 } from './playwright.ts';
+import { pnpmInstallVersion, pnpmMinVersion, pnpmRefusal, pnpmVulnerable } from './pnpm.ts';
 import {
   androidCmdlineUserInstall,
   bunUserInstall,
@@ -16,6 +26,7 @@ import {
   jdkUserInstall,
   mavenUserInstall,
   nodeUserInstall,
+  pnpmUserInstall,
   pythonUserInstall,
   rustUserInstall,
   uvToolUserInstall,
@@ -171,17 +182,29 @@ const dotnetMaui: StackSpec = {
     const sdk = dotnetSdkMajor(repo, tfms);
     const restore = dotnetRestoreTarget(repo);
     const api = tfms.map(androidApiOfTfm).find((a) => a !== undefined);
+    const evidence = projects.find((p) => /UseMaui/i.test(repo.read(p) ?? '')) ?? (projects[0] as string);
+    // Which platform workloads the target frameworks ask for; `tfms` lists nothing when they come from a property.
+    const wantsAndroid = has(/-android/i) || tfms.length === 0;
     return {
       id: 'dotnet-maui',
       name: '.NET MAUI',
-      evidence: projects.find((p) => /UseMaui/i.test(repo.read(p) ?? '')) ?? (projects[0] as string),
+      evidence,
       params: {
         ...(sdk ? { sdkMajor: sdk } : {}),
         ...dotnetNeedParams(repo, tfms),
         ...(restore ? { restore } : {}),
-        ...(api ? { androidApi: api } : {}),
-        // Which platform workloads the target frameworks ask for; `tfms` lists nothing when they come from a property.
-        ...(has(/-android/i) || tfms.length === 0 ? { android: '1' } : {}),
+        // The build-tools .NET for Android uses by default (`AndroidSdkBuildToolsVersion`) is `<API>.0.0`.
+        ...(api ? { androidApi: api, androidApiFrom: evidence, buildTools: `${api}.0.0` } : {}),
+        ...(wantsAndroid && !api
+          ? {
+              androidApiUnread: `${evidence}: ${
+                tfms.length
+                  ? `the Android target framework (${tfms.find((t) => /-android/i.test(t))}) names no API level`
+                  : 'the Android target framework comes from a property'
+              }`,
+            }
+          : {}),
+        ...(wantsAndroid ? { android: '1' } : {}),
         ...(has(/-ios/i) ? { ios: '1' } : {}),
         ...(has(/-maccatalyst/i) ? { maccatalyst: '1' } : {}),
         ...(has(/-windows10/i) ? { windows: '1' } : {}),
@@ -208,26 +231,22 @@ const ANDROID_SDK_TOOLS = [
   'android-build-tools',
 ];
 
-/** A native Android project (Gradle with the Android plugin, or an AndroidManifest). */
+/**
+ * A native Android project: a Gradle module applying the Android plugin (directly or through the version catalog) or
+ * with `src/main/AndroidManifest.xml`, at the root or in a subfolder (`android.ts`).
+ */
 const android: StackSpec = {
   id: 'android',
   name: 'Android',
   detect: (repo) => {
-    const manifest = findFiles(repo, /(^|\/)AndroidManifest\.xml$/i)[0];
-    const gradleFiles = findFiles(repo, /(^|\/)build\.gradle(\.kts)?$/i);
-    const text = readAll(repo, gradleFiles);
-    const isAndroid = /com\.android\.(application|library)|id\(["']com\.android/.test(text);
-    if (!isAndroid && !(manifest && gradleFiles.length)) return null;
-    const api = /compileSdk(?:Version)?\s*(?:=\s*)?(\d+)/.exec(text)?.[1];
-    const bt = /buildToolsVersion\s*(?:=\s*)?["']([\d.]+)["']/.exec(text)?.[1];
-    return {
-      id: 'android',
-      name: 'Android',
-      evidence: gradleFiles[0] ?? (manifest as string),
-      params: { ...(api ? { androidApi: api } : {}), ...(bt ? { buildTools: bt } : {}) },
-    };
+    const d = detectAndroid(repo);
+    return d && { ...d, params: { ...d.params, ...wrapperParams(repo) } };
   },
-  tools: () => ['jdk', ...ANDROID_SDK_TOOLS],
+  tools: (d) => [
+    'jdk',
+    ...(hasWrapperParams(d.params) ? [GRADLE_WRAPPER_TOOL_ID] : []),
+    ...ANDROID_SDK_TOOLS,
+  ],
 };
 
 const NODE_LOCKS: Array<[string, string]> = [
@@ -268,7 +287,7 @@ const node: StackSpec = {
   detect: (repo) => {
     if (!rootFile(repo, 'package.json')) return null;
     const params: Params = {};
-    let pkg: { packageManager?: string; engines?: { node?: string } } = {};
+    let pkg: { packageManager?: string; engines?: { node?: string }; scripts?: Record<string, unknown> } = {};
     try {
       pkg = JSON.parse(repo.read('package.json') ?? '{}');
     } catch {
@@ -285,7 +304,21 @@ const node: StackSpec = {
       params.nodeVersion = pin;
       params.nodeMajor = pin.split('.')[0];
     }
+    const build = pkg.scripts?.build;
+    if (typeof build === 'string' && build.trim()) params.buildScript = '1';
     return { id: 'node', name: 'Node.js', evidence: 'package.json', params };
+  },
+  build: (d) => {
+    if (!d.params.buildScript) return [];
+    const pm = d.params.pm ?? 'npm';
+    return [
+      {
+        name: `${pm} run build`,
+        cmd: pm,
+        args: ['run', 'build'],
+        after: ['node', ...(pm === 'npm' ? [] : [`node-${pm}`])],
+      },
+    ];
   },
   tools: (d) => ['node', ...(d.params.pm === 'npm' ? [] : [`node-${d.params.pm}`])],
   deps: (d) => {
@@ -305,6 +338,7 @@ const node: StackSpec = {
 const playwright: StackSpec = {
   id: 'playwright',
   name: 'Playwright (E2E)',
+  role: 'support',
   detect: detectPlaywright,
   tools: () => ['playwright-chromium'],
 };
@@ -369,6 +403,7 @@ const python: StackSpec = {
 const docker: StackSpec = {
   id: 'docker',
   name: 'Docker',
+  role: 'support',
   detect: (repo) => {
     const f = findFiles(
       repo,
@@ -452,10 +487,19 @@ const gradle: StackSpec = {
       id: 'gradle',
       name: 'Java (Gradle)',
       evidence: f,
-      params: { ...(j ? { javaMajor: j } : {}), ...(rootFile(repo, 'gradlew') ? { wrapper: '1' } : {}) },
+      params: {
+        ...(j ? { javaMajor: j } : {}),
+        ...(rootFile(repo, 'gradlew') ? { wrapper: '1' } : {}),
+        ...wrapperParams(repo),
+      },
     };
   },
-  tools: (d) => ['jdk', ...(d.params.wrapper ? [] : ['gradle'])],
+  // A wrapper brings its own Gradle: the runner sets up the distribution it names instead of the pinned Gradle.
+  tools: (d) => [
+    'jdk',
+    ...(d.params.wrapper ? [] : ['gradle']),
+    ...(hasWrapperParams(d.params) ? [GRADLE_WRAPPER_TOOL_ID] : []),
+  ],
 };
 
 const ruby: StackSpec = {
@@ -515,6 +559,25 @@ const VER = /(\d+(?:\.\d+){0,3})/;
  * (`nodeUserInstall`), so it keeps the Node.js found on PATH.
  */
 export const ownNode = (p: Params, platform: Platform): boolean => !!p.nodeVersion && platform !== 'win32';
+
+/**
+ * The params a tool's checks read for a version a starter pins (the project's "Install the tools" step, before the
+ * repository has files). Node.js: exactly that version of Guildwise's own Node.js (`nodeExact`), so a system Node.js does
+ * not count and the install takes that release, not the newest of the major.
+ */
+export const pinParams = (toolId: string, version: string | undefined): Params => {
+  if (!version) return {};
+  switch (toolId) {
+    case 'node':
+      return { nodeVersion: version, nodeMajor: version.split('.')[0], nodeExact: '1' };
+    case 'python':
+      return { pythonVersion: version.split('.').slice(0, 2).join('.') };
+    case 'dotnet-sdk':
+      return { sdkMajor: version.split('.')[0] };
+    default:
+      return {};
+  }
+};
 
 /** The npm that goes with the accepted Node.js: Guildwise's own by absolute path when Node is pinned, else PATH's. */
 export const nodeNpm = (p: Params, platform: Platform): string =>
@@ -619,9 +682,13 @@ const sdkHas = (platform: Platform, pkgName: string): Check[] => [
   ),
 ];
 
-/** The API level the project targets (its own setting, else a current default) and the build-tools that go with it. */
-const androidApi = (p: Params): string => p.androidApi ?? '34';
-const androidBuildTools = (p: Params): string => p.buildTools ?? `${androidApi(p)}.0.0`;
+/**
+ * The SDK packages the project asks for (`platforms;android-37.2`, `build-tools;36.0.0`). Never a default: without the
+ * value the `undetermined` hooks stop the tool before its checks and recipes run, and the table's own texts (read
+ * without a project) say `unknown`, which names no real package.
+ */
+const androidPlatform = (p: Params): string => platformPackage(p.androidApi ?? 'unknown');
+const androidBuildTools = (p: Params): string => `build-tools;${p.buildTools ?? 'unknown'}`;
 
 const ANDROID_TOOLS: ToolSpec[] = [
   {
@@ -647,17 +714,40 @@ const ANDROID_TOOLS: ToolSpec[] = [
     id: 'android-platform',
     name: 'Android SDK platform',
     after: ['android-cmdline-tools'],
-    checks: (p, platform) => sdkHas(platform, `platforms;android-${androidApi(p)}`),
-    recipes: (p, platform) => ({ any: sdkInstall(platform, `platforms;android-${androidApi(p)}`) }),
-    manual: (p) => `sdkmanager "platforms;android-${androidApi(p)}"`,
+    checks: (p, platform) => sdkHas(platform, androidPlatform(p)),
+    recipes: (p, platform) => ({ any: sdkInstall(platform, androidPlatform(p)) }),
+    manual: (p) => `sdkmanager "${androidPlatform(p)}"`,
+    // No default level: an unreadable compileSdk is a failed check that names the file, never a guess.
+    undetermined: (p) =>
+      p.androidApi && !p.androidApiUnread
+        ? null
+        : {
+            status: 'failed',
+            detail: `Android API level unknown: ${p.androidApiUnread ?? 'no compileSdk found'} could not be read${
+              p.androidApi
+                ? `; ${platformPackage(p.androidApi)} read${p.androidApiFrom ? ` from ${p.androidApiFrom}` : ''}`
+                : ''
+            }`,
+            fix: 'Set compileSdk to a number or release(N) { minorApiLevel = M } in that build script (or a [versions] entry of gradle/libs.versions.toml), or install the platform yourself: sdkmanager "platforms;android-<level>", then check again.',
+          },
   },
   {
     id: 'android-build-tools',
     name: 'Android build-tools',
     after: ['android-cmdline-tools'],
-    checks: (p, platform) => sdkHas(platform, `build-tools;${androidBuildTools(p)}`),
-    recipes: (p, platform) => ({ any: sdkInstall(platform, `build-tools;${androidBuildTools(p)}`) }),
-    manual: (p) => `sdkmanager "build-tools;${androidBuildTools(p)}"`,
+    checks: (p, platform) => sdkHas(platform, androidBuildTools(p)),
+    recipes: (p, platform) => ({ any: sdkInstall(platform, androidBuildTools(p)) }),
+    manual: (p) => `sdkmanager "${androidBuildTools(p)}"`,
+    // No buildToolsVersion: the Android Gradle plugin brings its own default, which no file in the repository names.
+    undetermined: (p) =>
+      p.buildTools
+        ? null
+        : {
+            status: 'skipped',
+            detail: `buildToolsVersion is not set${p.androidApiFrom ? ` in ${p.androidApiFrom}` : ''}: the Android Gradle plugin${
+              p.agpVersion ? ` ${p.agpVersion}` : ''
+            } uses its default build-tools`,
+          },
   },
 ];
 
@@ -741,7 +831,10 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         name: 'pnpm',
         after: ['node'],
         checks: () => [one('pnpm', ['--version'], VER)],
-        minVersion: (p) => p.pmVersion,
+        // GHSA-jg5c-8mvg-5wph: a vulnerable pin is raised, and a vulnerable pnpm found counts as missing
+        minVersion: (p) => pnpmMinVersion(p.pmVersion),
+        refuseVersion: (v) => (pnpmVulnerable(v) ? pnpmRefusal(v) : null),
+        // where the checked download has no build (Windows, pnpm before 11): npm, at a version that is not vulnerable
         recipes: (p, platform) => ({
           any: [
             {
@@ -751,12 +844,14 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
                 '-g',
                 '--prefix',
                 toolchainsRoot(),
-                p.pmVersion ? `pnpm@${p.pmVersion}` : 'pnpm',
+                `pnpm@${pnpmInstallVersion(p.pmVersion).version}`,
               ],
             },
           ],
         }),
-        manual: () => 'npm install -g pnpm (or corepack enable)',
+        userInstall: pnpmUserInstall,
+        versionPinned: true,
+        manual: () => `Install pnpm ${PNPM_VERSION} or newer (npm install -g pnpm@${PNPM_VERSION})`,
       },
       {
         id: 'node-yarn',
@@ -941,6 +1036,36 @@ export const TOOLS: Record<string, ToolSpec> = Object.fromEntries(
         userInstall: gradleUserInstall,
         versionPinned: true,
         manual: () => 'Install Gradle (https://gradle.org) or add a wrapper to the repository',
+      },
+      {
+        // GRADLE_WRAPPER_TOOL_ID, written out: gradle-wrapper.ts reaches this table through android.ts -> detect.ts, so
+        // its constant is not yet set while the table is built
+        id: 'gradle-wrapper',
+        name: 'Gradle wrapper distribution',
+        // Never run: the probe verifies the runner's copy against its record instead (ensure.ts), and nothing of the
+        // repository is run. Listed so every tool names what proves it, as the table requires.
+        checks: () => [one('gradle', ['--version'], VER)],
+        recipes: () => ({}),
+        // the resolver is built per machine in pickResolver (it needs the runner's Gradle cache)
+        manual: (p) =>
+          `Nothing to install by hand: run the Development environment check on this computer; the runner puts ${
+            wrappersOf(p)
+              .map((d) => d.distName)
+              .join(', ') || 'the Gradle distribution the wrapper names'
+          } into its Gradle cache`,
+        undetermined: (p) => {
+          const refused = refusedOf(p);
+          return refused.length
+            ? {
+                status: 'failed',
+                detail: refused
+                  .map((r) => r.reason)
+                  .join('; ')
+                  .slice(0, 600),
+                fix: 'Set distributionUrl in gradle/wrapper/gradle-wrapper.properties to https\\://services.gradle.org/distributions/gradle-<version>-bin.zip (or -all.zip) and keep the default distributionBase and zipStoreBase, then check again.',
+              }
+            : null;
+        },
       },
       {
         id: 'ruby',

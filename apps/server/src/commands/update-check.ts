@@ -30,11 +30,11 @@ export async function requestUpdateCheck(
     `SELECT connected FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!w) throw notFound('workstation not found');
+  if (!w) throw notFound('computer not found');
   if (!w.connected)
     throw conflict(
       'workstation_offline',
-      'This workstation is offline. Its runner can only be asked while connected.',
+      'This computer is offline. The Guildwise app on it can only be asked while it is connected.',
     );
   const caps = await one<{ capabilities: string[] }>(
     ctx.pool,
@@ -44,7 +44,7 @@ export async function requestUpdateCheck(
   if (!(caps?.capabilities ?? []).includes(RUNNER_UPDATE_CHECK_CAPABILITY))
     throw conflict(
       'update_check_unsupported',
-      'This runner is too old to check on request. It checks for updates by itself once a day.',
+      'This Guildwise app is too old to check on request. It checks for updates by itself once a day.',
     );
   const now = ctx.clock.now();
   // Claim the slot atomically: a second request inside the minute finds the first one's timestamp.
@@ -86,7 +86,7 @@ export async function applyUpdateCheckResult(
       : {
           outcome: 'failed',
           version: null,
-          detail: (error ?? 'the runner gave no usable answer').slice(0, 300),
+          detail: (error ?? 'the Guildwise app gave no usable answer').slice(0, 300),
         };
   await exec(
     ctx.pool,

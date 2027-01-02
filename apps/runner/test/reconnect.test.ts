@@ -215,6 +215,36 @@ describe('connection', () => {
     }
   });
 
+  it('a blocked event loop does not drop a healthy connection; the frames sent meanwhile are processed', async () => {
+    const server = await FakeServer.start({ heartbeatSec: 1 });
+    const lines: string[] = [];
+    const rec = (l: string) => lines.push(l);
+    const client = newClient(server, new Outbox(join(tmp(), 'o')), server.token, {
+      livenessMs: 1500,
+      log: { info: rec, warn: rec, error: rec },
+    });
+    const received: string[] = [];
+    client.on('message', (m) => received.push(m.type));
+    client.start();
+    try {
+      await waitUntil(() => client.isReady, 5000, 'ready');
+      server.send('chat.cancel', { chatId: 'c1' });
+      const end = Date.now() + 2500;
+      while (Date.now() < end) {
+        // the runner is busy: nothing is read from the socket
+      }
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(client.isReady).toBe(true);
+      expect(server.connections).toBe(1);
+      expect(received).toContain('chat.cancel');
+      expect(lines.some((l) => /the runner was busy for \d+ ms/.test(l))).toBe(true);
+      expect(lines.some((l) => l.includes('dropping the connection'))).toBe(false);
+    } finally {
+      await client.stop();
+      await server.close();
+    }
+  });
+
   it('a wrong token is fatal (4401) and not retried', async () => {
     const server = await FakeServer.start();
     const client = newClient(server, new Outbox(join(tmp(), 'o')), 'aomr_wrong');

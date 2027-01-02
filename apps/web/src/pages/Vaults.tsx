@@ -93,7 +93,7 @@ export function Vaults() {
         open={registering}
         onOpenChange={setRegistering}
         title={t.reword('Register a vault')}
-        description="Give the git URL of an existing repository. Agents never see credentials: the workstation uses its own git access."
+        description="Give the git URL of an existing repository. Agents never see credentials: the computer uses its own git access."
       >
         <RegisterVault
           canOrg={canOrgVault}
@@ -167,7 +167,7 @@ function VaultCard({ vault, projectKey }: { vault: VaultDto; projectKey?: string
       {vault.storage === 'local' ? (
         <Callout tone="warning">
           {t.reword(
-            'This vault is a folder on one workstation. It is not synced and has no copy anywhere else: back it up yourself (it may sit in OneDrive or iCloud), or register a git repository to keep it in sync (its content stays). The map of your code that your agents use is kept here too, and can be rebuilt.',
+            'This vault is a folder on one computer. It is not synced and has no copy anywhere else: back it up yourself (it may sit in OneDrive or iCloud), or register a git repository to keep it in sync (its content stays). The map of your code that your agents use is kept here too, and can be rebuilt.',
           )}
         </Callout>
       ) : (
@@ -220,8 +220,8 @@ function VaultCard({ vault, projectKey }: { vault: VaultDto; projectKey?: string
         {vault.workstations.length === 0 && (
           <li className="pt-3 text-subtle">
             {vault.storage === 'local'
-              ? 'The folder is created on the workstation that holds it.'
-              : t.reword('Add a workstation to sync this vault.')}
+              ? 'The folder is created on the computer that holds it.'
+              : t.reword('Add a computer to sync this vault.')}
           </li>
         )}
         {vault.workstations.map((w) => (

@@ -37,7 +37,7 @@ describe('a self-hosted upgrade with the default settings', () => {
     const mails: MailMessage[] = [];
     // every pairing also mails its owner (release-readiness O3); this test counts the refusal notices only
     t.app.ctx.mailer = {
-      send: async (m) => void (m.subject === 'A new workstation was added to your account' || mails.push(m)),
+      send: async (m) => void (m.subject === 'A new computer was added to your account' || mails.push(m)),
       close: () => {},
     };
     const base = `http://127.0.0.1:${(t.app.server.address() as AddressInfo).port}`;

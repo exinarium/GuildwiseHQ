@@ -2,7 +2,16 @@ import { z } from 'zod';
 import { AccountKeySchema } from '../claude/accounts.ts';
 import { defineEvent, Id, Stage, Usage } from './define.ts';
 
-export const ShiftKind = z.enum(['card', 'chat', 'question', 'devops', 'ba_task', 'ceo', 'release_prep']);
+export const ShiftKind = z.enum([
+  'card',
+  'chat',
+  'question',
+  'devops',
+  'ba_task',
+  'ceo',
+  'release_prep',
+  'consult',
+]);
 export type ShiftKind = z.infer<typeof ShiftKind>;
 
 export const ShiftEndOutcome = z.enum([
@@ -48,6 +57,8 @@ export const shiftEvents = [
       accountKey: AccountKeySchema.optional(),
       /** A CEO chat turn: `owner` (the Owner's message) or `order` (an Owner-authorized standing order); absent otherwise. */
       mode: z.enum(['owner', 'order']).optional(),
+      /** A consult shift: the consultation it answers. */
+      consultationId: Id.optional(),
       /** Additive: set from the runner's `shift.started`; the server learns the worktree path here. */
       worktree: z
         .object({
@@ -61,6 +72,10 @@ export const shiftEvents = [
         .optional(),
     }),
   ),
+  /** The effort a shift was started with: the `agent.effort` of the shift.start the server sent (absent there: no event). */
+  defineEvent('ShiftEffortRecorded', z.object({ shiftId: Id, effort: z.string().min(1).max(40) })),
+  /** The model a shift was started with: the `agent.model` of the shift.start the server sent (absent there: no event). */
+  defineEvent('ShiftModelRecorded', z.object({ shiftId: Id, model: z.string().min(1).max(200) })),
   /**
    * The runner reported the usage of a shift the server had already ended without it (crashed, lost, timed out): the
    * tokens and the price are filled in afterwards. Recorded once, only when the shift was priced at zero.
@@ -102,6 +117,12 @@ export const shiftEvents = [
       guardViolations: z.array(GuardViolation).default([]),
       /** Outcome `rejected`: why the runner turned the shift away (`reason: detail`). */
       rejectionReason: z.string().max(600).optional(),
+      /** Outcome `rejected`: the runner's structured reason (`ShiftRejectReason`). A string, so a reason added later
+       *  still replays. */
+      rejectionCode: z.string().max(60).optional(),
+      /** Outcome `rejected`: the capacity limit that turned the shift away (`shifts`, `disk`, or `unreported` for a busy
+       *  from a runner that does not name it). Absent: not a limit. */
+      rejectionLimit: z.string().max(40).optional(),
     }),
   ),
 ] as const;

@@ -1,0 +1,68 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 16,
+  "extraFindingsAtOrAboveBlocking": 3,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "edge-02",
+  "sample": 3,
+  "runId": "9827d08d-54a2-4405-9c76-6d3d0b9b6a33",
+  "decision": "changes",
+  "risk": "medium",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/catalog.test.ts",
+      "line": 52,
+      "severity": "high",
+      "title": "Off-by-one in src/catalog/search.ts:23: results.slice(options.page * pageSize, (options.page + 1) * pageSize) is zero-ba"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "searchProducts accepts page and pageSize; page 1 is the first page"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "searchProducts accepts page and pageSize; page 1 is the first page: Options are accepted, but page 1 slices items pageSi"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

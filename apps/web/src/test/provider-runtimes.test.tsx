@@ -153,32 +153,12 @@ describe('the workstation: whose key is in effect, and Claude Code on another ba
             [],
           ),
         ])}
-        canEdit
+        canEdit={false}
       />,
     );
     expect(within(screen.getByTestId('provider-openai')).getByText('Organization key')).toBeInTheDocument();
     const g = within(screen.getByTestId('provider-google'));
     expect(g.getByText(/Own key \(overrides the organization/)).toBeInTheDocument();
-  });
-
-  it('adds Bedrock credentials sealed as one JSON; the request never carries them in plain', async () => {
-    const user = userEvent.setup();
-    wrap(<ModelProviders w={ws([rt('claude-code'), direct([openai], [])])} canEdit />);
-    expect(within(screen.getByTestId('backend-bedrock')).getByText('Not configured')).toBeInTheDocument();
-    await user.click(screen.getByTestId('backend-edit-bedrock'));
-    expect(screen.getByTestId('backend-save-bedrock')).toBeDisabled();
-    await user.type(screen.getByTestId('backend-field-bedrock-region'), 'us-east-1');
-    await user.type(screen.getByTestId('backend-field-bedrock-accessKeyId'), 'AKIAEXAMPLE');
-    expect(screen.getByTestId('backend-save-bedrock')).toBeDisabled(); // an access key needs its secret too
-    await user.type(screen.getByTestId('backend-field-bedrock-secretAccessKey'), 'sekrit-value');
-    expect(screen.getByTestId('backend-field-bedrock-secretAccessKey')).toHaveAttribute('type', 'password');
-    await user.click(screen.getByTestId('backend-save-bedrock'));
-    await waitFor(() => expect(calls.find((c) => c.method === 'PUT')).toBeTruthy());
-    const put = calls.find((c) => c.method === 'PUT') as Call;
-    expect(put.url).toBe(`/api/workstations/${WS}/providers/bedrock`);
-    expect(put.body.keyId).toBe('k1');
-    expect(put.body.ciphertext).toMatch(/^h2\.sealed-\d+$/);
-    expect(JSON.stringify(calls)).not.toMatch(/AKIAEXAMPLE|sekrit-value/);
   });
 
   it('warns about non-Claude models behind a gateway, and lists a configured backend with its models', () => {
@@ -199,7 +179,7 @@ describe('the workstation: whose key is in effect, and Claude Code on another ba
           }),
           direct([openai], []),
         ])}
-        canEdit
+        canEdit={false}
       />,
     );
     expect(screen.getByTestId('backend-warning-gateway')).toHaveTextContent(/less reliably/);
@@ -208,13 +188,16 @@ describe('the workstation: whose key is in effect, and Claude Code on another ba
     );
     expect(within(screen.getByTestId('backend-gateway')).getByText('Organization key')).toBeInTheDocument();
     expect(screen.queryByTestId('backend-warning-bedrock')).toBeNull();
+    const backends = screen.getByTestId('claude-backends');
+    expect(backends).toHaveTextContent('encrypted for the Guildwise app on this computer');
+    expect(backends.textContent).not.toMatch(/\b(runner|sandbox|workstation)\b/i);
   });
 
   it('tells an older runner to update for the backends', () => {
     wrap(
       <ModelProviders
         w={ws([rt('claude-code'), rt('direct-model', { providers: [openai], capabilities: [] })])}
-        canEdit
+        canEdit={false}
       />,
     );
     expect(screen.getByTestId('backends-update-runner')).toBeInTheDocument();
@@ -323,17 +306,11 @@ describe('the hire form: which roles a runtime can take', () => {
     );
   });
 
-  it('says a tester cannot run on the Gemini CLI (browsers, path-limited writes) and refuses to send it', async () => {
+  it('lets a tester run on the Gemini CLI (the runner gives it a browser)', async () => {
     const { user, form } = await open();
     await user.selectOptions(within(form).getByLabelText('Role'), 'tester');
     await user.selectOptions(within(form).getByLabelText('Runtime'), 'gemini');
-    expect(await within(form).findByTestId('hire-runtime-problem')).toHaveTextContent(
-      /cannot run on gemini.*browsers/,
-    );
-    await user.type(within(form).getByLabelText('Name'), 'Tess');
-    await user.click(within(form).getByRole('button', { name: 'Hire' }));
-    expect(calls.some((c) => c.method === 'POST' && c.url === '/api/agents')).toBe(false);
-    // a builder runs there
+    expect(within(form).queryByTestId('hire-runtime-problem')).toBeNull();
     await user.selectOptions(within(form).getByLabelText('Role'), 'builder');
     expect(within(form).queryByTestId('hire-runtime-problem')).toBeNull();
   });

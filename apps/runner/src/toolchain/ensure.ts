@@ -23,6 +23,7 @@ import { canonicalJson, sha256Hex } from '../policy/deploy-pin.ts';
 import { actionHash, type HeldAction } from '../policy/held.ts';
 import { allowScriptsHint, planInstall } from '../policy/installs.ts';
 import { redact } from '../secrets/redact.ts';
+import type { EnsureCtx, ToolManager } from '../toolbox/manager.ts';
 import { detectStacks, viewOf } from './detect.ts';
 import {
   type DotnetSelection,
@@ -32,6 +33,13 @@ import {
   shortPath,
 } from './dotnet.ts';
 import type { Executor } from './exec.ts';
+import {
+  GRADLE_WRAPPER_TOOL_ID,
+  gradleWrapperUserInstall,
+  mergeWrapperList,
+  probeWrappers,
+  type WrapperHome,
+} from './gradle-wrapper.ts';
 import { type DetectedManager, detectManagers, noManagerAdvice } from './managers.ts';
 import {
   chromiumBuildFor,
@@ -44,7 +52,7 @@ import {
   playwrightVersionFor,
 } from './playwright.ts';
 import { dotnetUserInstall, rustEnv } from './sources.ts';
-import { DOCKER_BY_INSTALLER, ownNode, pkg, STACKS, TOOLS } from './stacks.ts';
+import { DOCKER_BY_INSTALLER, ownNode, pinParams, pkg, STACKS, TOOLS } from './stacks.ts';
 import type { Check, DepStep, Detection, Params, Platform, Step, ToolSpec } from './types.ts';
 import {
   createUserInstaller,
@@ -111,6 +119,11 @@ export interface EnsureDeps {
    */
   dotnet?: () => DotnetSelection;
   /**
+   * The agents' Gradle cache and the runner-owned record of the wrapper distributions set up there (`gradle-wrapper.ts`).
+   * Absent: a wrapper's distribution is reported as not set up and is not fetched.
+   */
+  gradleWrapper?: WrapperHome;
+  /**
    * R18-S: the repository may run its install scripts (policy.json `installScripts`, by normalized remote URL). Absent or
    * false: only the script-free install modes run (`policy/installs.ts`); every other install is refused.
    */
@@ -141,6 +154,8 @@ export interface EnsureDeps {
    * whose version is fixed in code). Still filtered by `onlyTools`.
    */
   extraTools?: readonly string[];
+  /** The version each extra tool must have (a starter's pins, tool id -> version); see `pinParams`. */
+  extraToolVersions?: Readonly<Record<string, string>>;
   /**
    * tool-pin-lib (B1): the executor of the project's own dependency steps (the deps box: every tool folder read-only, the
    * clone writable, a home of that repository's own). Default: `exec`.
@@ -151,6 +166,11 @@ export interface EnsureDeps {
    * user install runs, and each tool says so. Default true.
    */
   allowInstalls?: boolean;
+  /**
+   * The tool manager and what it needs to decide (the organization's policy and the project). Absent (an older server
+   * sent no policy, or no manager): a tool is installed exactly as before.
+   */
+  toolManager?: { manager: ToolManager; ctx: EnsureCtx };
   /** tool-pin-lib S6: why a user-space install (unboxed) may not run now (an approved outside run is active), or null. */
   userInstallBlocked?: () => string | null;
   /**
@@ -306,6 +326,11 @@ export async function planEnvironment(p: EnvEnsurePayload, deps: EnsureDeps): Pr
   const installer = deps.userInstaller ?? createUserInstaller();
   for (const t of det.need.values()) {
     const { spec, params } = t;
+    const undetermined = spec.undetermined?.(params);
+    if (undetermined) {
+      if (undetermined.status === 'failed') problems.push(`${spec.name}: ${undetermined.detail}`);
+      continue;
+    }
     if (deps.allowInstalls === false) {
       problems.push(`${spec.name}: ${TOOL_FOLDER_CHANGED}`);
       continue;
@@ -515,6 +540,83 @@ function makeLog(deps: EnsureDeps): { log: (line: string) => void; logTail: stri
 type Run = { name: string; localPath: string; detections: Detection[]; remote: string; projectPath: string };
 type Tables = { stacks: typeof STACKS; tools: Record<string, ToolSpec> };
 
+/**
+ * The tools the detected stacks need (tool id -> spec, merged params, first stack). Two detections asking for different
+ * versions of one tool: the higher one wins. Adds to `into` when given.
+ */
+function toolNeeds(
+  detections: Detection[],
+  tables: Tables,
+  platform: Platform,
+  onlyTools?: readonly string[],
+  into: Map<string, { spec: ToolSpec; params: Params; stack: string }> = new Map(),
+) {
+  for (const d of detections) {
+    const stack = tables.stacks.find((s) => s.id === d.id);
+    for (const toolId of stack?.tools(d, platform) ?? []) {
+      const spec = tables.tools[toolId];
+      if (!spec) continue;
+      if (onlyTools && !onlyTools.includes(toolId)) continue;
+      const seen = into.get(toolId);
+      if (!seen) into.set(toolId, { spec, params: { ...d.params }, stack: d.id });
+      else seen.params = mergeParams(seen.params, d.params);
+    }
+  }
+  return into;
+}
+
+/** One tool of a read-only check: on this computer (`present`) or not (`missing`, with the plain reason). */
+export interface CheckedTool {
+  id: string;
+  name: string;
+  stack: string;
+  state: 'present' | 'missing';
+  version?: string;
+  note?: string;
+}
+
+/**
+ * Which tools the detected stacks need and whether each is on this computer (in the same tool box the agents use).
+ * Read-only: it runs only the tools' own checks and never the installer, a resolver or a dependency step.
+ */
+export async function checkTools(detections: Detection[], deps: EnsureDeps): Promise<CheckedTool[]> {
+  const tables = deps.tables ?? { stacks: STACKS, tools: TOOLS };
+  const out: CheckedTool[] = [];
+  for (const [id, t] of toolNeeds(detections, tables, deps.platform)) {
+    const { spec, params } = t;
+    const undetermined = spec.undetermined?.(params);
+    if (undetermined) {
+      if (undetermined.status === 'failed')
+        out.push({
+          id,
+          name: spec.name,
+          stack: t.stack,
+          state: 'missing',
+          note: undetermined.detail.slice(0, 300),
+        });
+      continue;
+    }
+    if (spec.id === PLAYWRIGHT_TOOL_ID) {
+      const r = chromiumRequestFor(params, deps.platform, process.arch);
+      if (r.kind === 'skip') continue;
+      if (r.kind === 'fail') {
+        out.push({ id, name: spec.name, stack: t.stack, state: 'missing', note: r.message.slice(0, 300) });
+        continue;
+      }
+    }
+    const r = await probe(spec, params, deps);
+    out.push({
+      id,
+      name: spec.name,
+      stack: t.stack,
+      state: r.ok ? 'present' : 'missing',
+      ...(r.version ? { version: r.version.slice(0, 60) } : {}),
+      ...(r.ok ? {} : { note: (r.detail ?? r.output).trim().slice(0, 300) || 'not found' }),
+    });
+  }
+  return out;
+}
+
 /** Step 1 of `ensureEnvironment` (read-only): what the repositories use, shared with `planEnvironment`. */
 async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables, log: (l: string) => void) {
   const reports: ToolReport[] = [];
@@ -531,7 +633,7 @@ async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables,
         stack: 'repository',
         tool: r.name,
         status: 'failed',
-        detail: `no local clone of ${r.name} on this workstation`,
+        detail: `no local clone of ${r.name} on this computer`,
         fix: 'Clone the repository (Project settings, Repositories) and check again.',
       });
       continue;
@@ -595,25 +697,14 @@ async function detectRuns(p: EnvEnsurePayload, deps: EnsureDeps, tables: Tables,
       remote: r.remoteUrlNormalized,
       projectPath: projectDir === repo.localPath ? '.' : relative(repo.localPath, projectDir),
     });
-    for (const d of detections) {
-      stackList.push({ id: d.id, name: d.name, repo: r.name });
-      const stack = tables.stacks.find((s) => s.id === d.id);
-      for (const toolId of stack?.tools(d, deps.platform) ?? []) {
-        const spec = tables.tools[toolId];
-        if (!spec) continue;
-        if (deps.onlyTools && !deps.onlyTools.includes(toolId)) continue;
-        const seen = need.get(toolId);
-        // Two repositories asking for different versions: the higher one wins.
-        if (!seen) need.set(toolId, { spec, params: { ...d.params }, stack: d.id });
-        else seen.params = mergeParams(seen.params, d.params);
-      }
-    }
+    for (const d of detections) stackList.push({ id: d.id, name: d.name, repo: r.name });
+    toolNeeds(detections, tables, deps.platform, deps.onlyTools, need);
   }
 
   for (const toolId of deps.extraTools ?? []) {
     const spec = tables.tools[toolId];
     if (!spec || need.has(toolId) || (deps.onlyTools && !deps.onlyTools.includes(toolId))) continue;
-    need.set(toolId, { spec, params: {}, stack: 'extra' });
+    need.set(toolId, { spec, params: pinParams(toolId, deps.extraToolVersions?.[toolId]), stack: 'extra' });
   }
   // A tester role without an E2E suite in these repositories: the browser is wanted, but it never decides Ready (the
   // repository has no Playwright to launch it, and agents are organisation-wide).
@@ -987,6 +1078,9 @@ function mergeParams(a: Params, b: Params): Params {
     const cur = out[k];
     if (k === 'tfmMajors' && cur !== undefined)
       out[k] = [...new Set(`${cur},${v}`.split(','))].sort((a, b) => Number(a) - Number(b)).join(',');
+    // every wrapper of every repository is set up (or its refusal shown), never only one of them
+    else if ((k === 'gradleWrappers' || k === 'gradleWrapperRefused') && cur !== undefined)
+      out[k] = mergeWrapperList(cur, v);
     else if (cur === undefined) out[k] = v;
     else if (/^\d+(\.\d+)*$/.test(cur) && /^\d+(\.\d+)*$/.test(v) && !versionAtLeast(cur, v)) out[k] = v;
   }
@@ -1011,6 +1105,8 @@ async function probe(
       ? { ok: true, version: d.version, output: '', detail: `via ${d.socket}` }
       : { ok: false, output: d.cause };
   }
+  // the runner's own copy, verified against its record (no network, nothing of the repository run)
+  if (spec.id === GRADLE_WRAPPER_TOOL_ID) return probeWrappers(params, deps.gradleWrapper);
   if (spec.id === 'dotnet-sdk' && deps.dotnet) {
     const { sel, gap } = dotnetPlan(params, deps);
     const top = sel.chosen?.sdks.at(-1);
@@ -1026,6 +1122,9 @@ async function probe(
     if (r.exitCode !== 0) continue;
     if (c.contains && !containsToken(output, c.contains)) continue;
     const version = c.version ? (c.version.exec(output)?.[1] ?? undefined) : undefined;
+    // a known-vulnerable version names its reason (and the fixed release) before the plain minimum
+    const refused = version ? spec.refuseVersion?.(version) : null;
+    if (refused) return { ok: false, version, output: `found ${version}: ${refused}` };
     const want = spec.minVersion?.(params);
     if (want && version && !versionAtLeast(version, want))
       return { ok: false, version, output: `found ${version}, need ${want} or newer` };
@@ -1060,6 +1159,13 @@ async function ensureTool(
 ): Promise<ToolReport> {
   const { spec, params, stack } = t;
   const base = { stack, tool: spec.name };
+  // The repository's requirement could not be read (or the build supplies it): say so before anything else, so an
+  // unknown requirement is reported even while a prerequisite is still missing.
+  const undetermined = spec.undetermined?.(params);
+  if (undetermined) {
+    log(`${spec.name}: ${undetermined.detail}`);
+    return { ...base, ...undetermined };
+  }
   const blocker = (spec.after ?? [])
     .map((a) => done.get(a))
     .find((r) => r && r.status !== 'ok' && r.status !== 'installed');
@@ -1096,6 +1202,14 @@ async function ensureTool(
     log(
       `${spec.name}: ok${before.version ? ` ${before.version}` : ''}${before.detail ? ` ${before.detail}` : ''}`,
     );
+    // Another project using a tool the manager installed: Settings > Tools lists every project that uses it.
+    if (deps.toolManager) {
+      try {
+        deps.toolManager.manager.noteUsed(spec.id, before.version, deps.toolManager.ctx.projectId);
+      } catch (err) {
+        log(`${spec.name}: could not record the project: ${(err as Error).message}`);
+      }
+    }
     return {
       ...base,
       status: 'ok',
@@ -1115,7 +1229,11 @@ async function ensureTool(
   // Whatever DevOps installs for the agents has to be registered, or the sandbox cannot see it. Not Guildwise's own Node.js
   // (card 21): nobody installs that by hand.
   const manual =
-    manualBase && !spec.docker && !strictNode && spec.id !== PLAYWRIGHT_TOOL_ID
+    manualBase &&
+    !spec.docker &&
+    !strictNode &&
+    spec.id !== PLAYWRIGHT_TOOL_ID &&
+    spec.id !== GRADLE_WRAPPER_TOOL_ID
       ? `${manualBase}. Then register it for the agents: aom toolchain add <name> --bin <its bin folder> (a user-space install is best; .NET under ~/.dotnet is found automatically).`.slice(
           0,
           900,
@@ -1133,7 +1251,7 @@ async function ensureTool(
     return {
       ...base,
       status: 'failed',
-      detail: 'the runner user may not use Docker (permission denied)',
+      detail: "the Guildwise app's user may not use Docker (permission denied)",
       fix: DOCKER_BY_INSTALLER,
     };
   // card 21: the runner's own daemon check failed: say why (no socket, not running, ...), not "system dependency"
@@ -1150,10 +1268,54 @@ async function ensureTool(
   // quiet-approvals [D3]: a tools-only run downloads only through a checksum-verified resolver
   if (deps.toolsOnly && !resolver) return { ...base, status: 'needs_access', detail: TOOLS_ONLY_DEFERRED };
 
-  if (!access.allowInstall)
+  // The tool manager decides who may install this tool (organization policy, capped by this computer's own level).
+  // The version the project needs decides whether the trusted entry serves it (id and version, never the id alone); the
+  // probe above failed, so a stored record of the tool is not taken as proof that it is there.
+  let approvedOffList = false;
+  let approvedRequestId: string | undefined;
+  const wanted = spec.minVersion?.(params);
+  if (deps.toolManager && resolver) {
+    const tm = deps.toolManager;
+    const need = { id: spec.id, label: spec.name, missing: true, ...(wanted ? { version: wanted } : {}) };
+    const out = (await tm.manager.ensure([need], tm.ctx))[0];
+    if (out?.status === 'held')
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `Waiting for your answer on the Desk: install ${spec.name}`,
+      };
+    if (out?.status === 'declined')
+      return {
+        ...base,
+        status: 'needs_access',
+        detail: `You said no to installing ${spec.name} on the Desk.`,
+      };
+    if (out?.status === 'refused')
+      return {
+        ...base,
+        status: 'failed',
+        detail:
+          "Not installed: your organization's tool policy is Never install. Agents work with what is there.",
+      };
+    if (out?.status === 'failed') return { ...base, status: 'failed', detail: out.detail };
+    if (out?.status === 'installed' || out?.status === 'reused') {
+      const done = await probe(spec, params, deps);
+      return done.ok
+        ? {
+            ...base,
+            status: out.status === 'installed' ? 'installed' : 'ok',
+            ...(done.version ? { version: done.version } : {}),
+          }
+        : { ...base, status: 'failed', detail: done.output || 'still not found after installing' };
+    }
+    approvedOffList = out?.status === 'approved';
+    if (out?.status === 'approved' && out.requestId) approvedRequestId = out.requestId;
+  }
+
+  if (!access.allowInstall && !approvedOffList)
     return needsAccess(
       before.output,
-      `Turn on "Install packages and tools" for this workstation's DevOps engineer (website, Workstations page), then check again.`,
+      `Turn on "Install packages and tools" for this computer's DevOps engineer (website, Computers page), then check again.`,
     );
   if (spec.docker && !access.allowDocker)
     return needsAccess(
@@ -1198,10 +1360,21 @@ async function ensureTool(
       return changed;
     }
   }
+  // An install the manager let through that fails is recorded, so Settings > Tools shows its failed state.
+  const noteFailed = (detail: string) => {
+    if (!approvedOffList || !deps.toolManager) return;
+    try {
+      deps.toolManager.manager.noteFailed(spec.id, detail, deps.toolManager.ctx, wanted);
+    } catch (err) {
+      log(`${spec.name}: could not record the failure: ${(err as Error).message}`);
+    }
+  };
   const result = resolver ? await installer.install(spec.id, resolver, params, log) : null;
   if (result) {
-    if (!result.ok)
+    if (!result.ok) {
+      noteFailed(result.detail);
       return { ...base, status: 'failed', detail: result.detail, ...(manual ? { fix: manual } : {}) };
+    }
     how = "a checksum-verified download into the runner's toolchains folder";
   } else if (steps?.length && !deps.toolsOnly) {
     if (deps.approvedActions && !deps.approvedActions.has(recipeToolAction(spec, params, steps).hash))
@@ -1225,6 +1398,15 @@ async function ensureTool(
   const after = await probe(spec, params, deps);
   if (after.ok) {
     log(`${spec.name}: installed${after.version ? ` ${after.version}` : ''}`);
+    if (approvedOffList && deps.toolManager)
+      deps.toolManager.manager.noteInstalled(
+        spec.id,
+        spec.name,
+        after.version ?? '',
+        rootOf(deps),
+        deps.toolManager.ctx.projectId,
+        approvedRequestId,
+      );
     return {
       ...base,
       status: 'installed',
@@ -1232,10 +1414,12 @@ async function ensureTool(
       detail: `installed with ${how}`,
     };
   }
+  const failed = lastErr || after.output || 'still not found after installing';
+  noteFailed(failed);
   return {
     ...base,
     status: 'failed',
-    detail: lastErr || after.output || 'still not found after installing',
+    detail: failed,
     ...(isNoDns(lastErr) ? { fix: NO_DNS_FIX } : manual ? { fix: manual } : {}),
   };
 }
@@ -1256,6 +1440,13 @@ function pickResolver(
   const manualBase = spec.manual?.(params, deps.platform);
   const before = { output: beforeOutput };
   let resolver: UserInstallResolver | undefined = spec.userInstall;
+  if (spec.id === GRADLE_WRAPPER_TOOL_ID) {
+    if (!deps.gradleWrapper)
+      return {
+        report: { ...base, status: 'failed', detail: 'not set up: this check has no runner Gradle cache' },
+      };
+    resolver = gradleWrapperUserInstall(deps.gradleWrapper);
+  }
   if (spec.id === 'dotnet-sdk' && deps.dotnet && deps.platform !== 'win32') {
     // tool-pin-lib Decision 3: into the root the agents use when it is the Guildwise tool folder's own; any other root
     // (`~/.dotnet`, a system root) is read-only to Guildwise, so the SDKs the project needs go into `<root>/dotnet`, which

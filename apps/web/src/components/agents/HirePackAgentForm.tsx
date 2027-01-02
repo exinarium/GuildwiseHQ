@@ -8,10 +8,17 @@ import { packHireMessage, useHirePackAgent, usePackTeam } from '../../api/querie
 import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
 import { getLastProjectKey } from '../../lib/lastProject.ts';
-import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf } from '../../lib/sandbox.ts';
+import {
+  agentWarning,
+  isRuntimeUnsandboxed,
+  sandboxReasonOf,
+  writeLimitCheck,
+  writeLimitOption,
+} from '../../lib/sandbox.ts';
 import { unionExtras } from '../ModelSelect.tsx';
 import { SandboxWarning } from '../SandboxWarning.tsx';
 import { Button, Callout, ListSkeleton, Select, TextInput } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 import { hireSkills, PackAgentSkills } from './PackAgentSkills.tsx';
 import { type Access, ProjectAccessEditor } from './ProjectAccess.tsx';
 import { SeatOptions } from './SeatOptions.tsx';
@@ -78,6 +85,13 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
   ];
   const effectiveRuntime = runtime || seatRole?.defaultModel.runtime || 'claude-code';
   const unsandboxed = !!station && isRuntimeUnsandboxed(station.runtimes, effectiveRuntime);
+  const writeLimit =
+    station && seatRole?.permissions
+      ? writeLimitCheck(station.runtimes, effectiveRuntime, {
+          roleKey: seatRole.key,
+          permissions: seatRole.permissions,
+        })
+      : { problem: null, unknown: false };
   const needsAck = unsandboxed || serverWantsAck;
   const ackKey = `${station?.id}:${effectiveRuntime}`;
   const acked = ackedFor === ackKey;
@@ -108,8 +122,10 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
     const errs: Record<string, string> = {};
     if (!chosen) errs.agent = 'Choose a pack agent';
     if (!name.trim()) errs.name = 'A name is required';
-    if (!station) errs.workstation = 'Add a workstation first';
-    if (needsAck && !acked) errs.sandbox = 'Confirm that you accept hiring onto an unsandboxed workstation';
+    if (!station) errs.workstation = 'Add a computer first';
+    if (writeLimit.problem) errs.runtime = writeLimit.problem;
+    if (needsAck && !acked)
+      errs.sandbox = 'Confirm that you accept hiring onto a computer without a private space';
     if (!isManager && (effectiveAccess.allowed?.length ?? 0) === 0)
       errs.access = 'Pick at least one project you are on';
     if (isManager && effectiveAccess.allowed !== null && effectiveAccess.allowed.length === 0)
@@ -242,12 +258,12 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
               ))}
             </Select>
             <Select
-              label="Workstation"
+              label="Computer"
               value={station?.id ?? ''}
               onChange={(e) => setWorkstationId(e.target.value)}
               error={errors.workstation}
             >
-              {mine.length === 0 && <option value="">No workstation of yours is active</option>}
+              {mine.length === 0 && <option value="">No computer of yours is active</option>}
               {mine.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name} {w.connected ? '(connected)' : '(offline)'}
@@ -256,11 +272,20 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
             </Select>
             <Select label="Runtime" value={runtime} onChange={(e) => setRuntime(e.target.value)}>
               <option value="">Default ({seatRole?.defaultModel.runtime ?? 'claude-code'})</option>
-              {runtimeOptions.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
+              {runtimeOptions.map((r) => {
+                const o = writeLimitOption(
+                  station?.runtimes,
+                  r,
+                  seatRole?.permissions
+                    ? { roleKey: seatRole.key, permissions: seatRole.permissions }
+                    : undefined,
+                );
+                return (
+                  <option key={r} value={r} disabled={o.disabled} title={o.title}>
+                    {o.label}
+                  </option>
+                );
+              })}
             </Select>
             <div>
               <TextInput
@@ -299,6 +324,7 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
               </p>
             )}
           </div>
+          <WriteLimitNotice {...writeLimit} testId="pack-hire-write-limit" />
           {needsAck && station && (
             <div className="flex flex-col gap-2" data-testid="pack-hire-unsandboxed">
               <SandboxWarning testId="pack-hire-sandbox-warning" role="alert" lead="Warning:">
@@ -311,7 +337,7 @@ export function HirePackAgentForm({ onDone, onCancel }: { onDone: () => void; on
                   checked={acked}
                   onChange={(e) => setAckedFor(e.target.checked ? ackKey : '')}
                 />
-                <span>I understand this agent runs without an OS sandbox on {station.name}</span>
+                <span>I understand this agent runs without a private space on {station.name}</span>
               </label>
               {errors.sandbox && (
                 <p role="alert" className="text-sm text-danger">

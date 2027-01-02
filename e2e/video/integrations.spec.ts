@@ -2,7 +2,7 @@ import { expect, type Locator, type Page, test } from '@playwright/test';
 import { pool, q } from '../support/db.ts';
 import { paths } from '../support/env.ts';
 import { killRunner } from '../support/runner.ts';
-import { click } from './captions.ts';
+import { click, openFromSettings } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS } from './narration/integrations.ts';
 import { createProject, demoApi, pairWorkstation } from './seed.ts';
@@ -132,13 +132,13 @@ test('record the integrations video', async ({ browser }) => {
 
   // ---- the walk-through: starts on the Board, then opens Integrations from the sidebar --------------------------------
   await page.goto('/p/SHOP/board');
-  const nav = page.getByTestId('nav-integrations');
+  const nav = page.getByTestId('nav-settings');
   await expect(nav).toBeVisible();
   await narrate('intro-1');
 
   await chapter(1);
   await narrate('c1-a', async () => {
-    await click(page, nav);
+    await openFromSettings(page, 'integrations');
     await expect(page.getByTestId('workstation-chooser')).toBeVisible();
     await pause(1000);
     await pointAt(page, page.getByTestId(`choose-${studioId}`).getByTestId('needs-attention'));
@@ -178,11 +178,13 @@ test('record the integrations video', async ({ browser }) => {
   });
 
   await chapter(3);
-  const github = page.getByTestId('tile-github:github.com');
   const jira = page.getByTestId('tile-jira');
   await narrate('c3-a', async () => {
-    await scrollTo(page, page.getByTestId('group-git'));
-    await pointAt(page, github.getByTestId('tile-scopes'), 0.3);
+    await scrollTo(page, page.getByTestId('setup-lives-in-code'));
+    await pointAt(page, page.getByTestId('setup-lives-in-code-line'), 0.3);
+    await pause(1500);
+    await scrollTo(page, page.getByTestId('setup-lives-in-ai'));
+    await pointAt(page, page.getByTestId('setup-lives-in-ai-line'), 0.3);
     await pause(1500);
   });
   await narrate('c3-b', async () => {

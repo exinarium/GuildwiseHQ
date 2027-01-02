@@ -23,7 +23,7 @@ export type CommitAs = z.infer<typeof CommitAsSchema>;
 export const SetCommitAsRequestSchema = z.object({ commitAs: CommitAsSchema.nullable() });
 export type SetCommitAsRequest = z.infer<typeof SetCommitAsRequestSchema>;
 
-export const COMMIT_IDENTITY_SOURCES = ['project', 'repo', 'global', 'system', 'app'] as const;
+export const COMMIT_IDENTITY_SOURCES = ['project', 'repo', 'global', 'system', 'app', 'github'] as const;
 export const CommitIdentitySourceSchema = z.enum(COMMIT_IDENTITY_SOURCES);
 export type CommitIdentitySource = z.infer<typeof CommitIdentitySourceSchema>;
 
@@ -39,15 +39,16 @@ export type RepoIdentityFact = z.infer<typeof RepoIdentityFactSchema>;
 export const COMMIT_IDENTITY_SOURCE_LABEL: Record<CommitIdentitySource, string> = {
   project: "this project's Commit as setting",
   repo: "the repository's own git config",
-  global: "the workstation's global git config",
-  system: "the workstation's system git config",
+  global: "the computer's global git config",
+  system: "the computer's system git config",
   app: "the project's selected app",
+  github: 'the GitHub profile on this computer',
 };
 
 /** The message when no identity is set anywhere; names the three places to set it. */
 export const NO_COMMIT_IDENTITY_MESSAGE =
   'No commit identity is set, so nothing was committed. Set it in one of three places: Project settings > Commit as, ' +
-  '`git config user.name` / `user.email` in the repository, or `git config --global user.name` / `user.email` on the workstation.';
+  '`git config user.name` / `user.email` in the repository, or `git config --global user.name` / `user.email` on the computer.';
 
 /** The settings response: the setting and, per workstation clone, the identity commits would carry there. */
 export const CommitAsResponseSchema = z.object({

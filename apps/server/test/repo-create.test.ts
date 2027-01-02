@@ -308,6 +308,8 @@ describe('approved repository setup', () => {
     const alert = (await deskItems()).find((i: any) => i.subkind === 'repo_create_failed');
     expect(alert.title).toBe('Could not create repository acme/newrepo');
     expect(alert.body).toContain('already exists');
+    expect(alert.body).toContain('Nothing was added to project TOY');
+    expect(alert.body).not.toContain('Retry is safe');
     expect((await q('SELECT status, error FROM repo_requests'))[0]).toMatchObject({ status: 'failed' });
     expect(await projectRepos()).toHaveLength(1);
     expect((await threadBodies(chat.threadId)).join('\n')).toMatch(
@@ -447,6 +449,163 @@ describe('approved repository setup', () => {
       expect(await status()).toMatchObject({ status: 'failed' });
       expect((await q('SELECT 1 FROM runner_commands WHERE type=$1', ['repo.create'])).length).toBe(n);
       expect((await deskItems()).some((i: any) => i.id === alert.id)).toBe(false);
+    });
+  });
+
+  // The runner made the repository, but adding it to the project failed: only the add is undone, the failure is
+  // recorded with true words, and Retry adds the existing repository on the server without asking the runner again.
+  describe('a repository that exists but could not be added to the project', () => {
+    const URL = 'https://github.com/acme/newrepo.git';
+    const FAULT = 'forced fault secret_table_detail';
+    /** The last event before the test: events of earlier tests stay in the store. */
+    let since = 0;
+    async function start() {
+      await setup();
+      since = Number((await q('SELECT coalesce(max(seq), 0) AS s FROM events'))[0]!.s);
+    }
+
+    async function withTrigger(on: 'project_repos' | 'events', when: string): Promise<() => Promise<void>> {
+      await q(`CREATE OR REPLACE FUNCTION repo_create_test_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RAISE EXCEPTION '${FAULT}'; END $$`);
+      await q(`CREATE TRIGGER repo_create_test_refuse BEFORE INSERT ON ${on}
+        FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION repo_create_test_refuse()`);
+      return async () => {
+        await q(`DROP TRIGGER IF EXISTS repo_create_test_refuse ON ${on}`);
+        await q('DROP FUNCTION IF EXISTS repo_create_test_refuse()');
+      };
+    }
+
+    /** Asks, approves and answers "created" while the add is made to fail; returns the alert. */
+    async function createdNotAdded() {
+      const ba = await w.hire('Grace', 'ba', 'senior');
+      const { chat, start } = await openChat(r, ba.id, w.owner.id, w.owner.cookie);
+      await request(r, start.chatId);
+      const from = r.received.length;
+      await resolve((await deskItems())[0].id, { resolution: 'approved' });
+      const cmd = await nextCommand(r, from);
+      r.send('command.result', {
+        commandId: cmd.commandId ?? cmd.id,
+        ok: true,
+        result: { ok: true, remoteUrl: URL, localPath: '/home/me/src/newrepo' },
+      });
+      await until(
+        async () => (await deskItems()).some((i: any) => i.subkind === 'repo_create_failed'),
+        5000,
+        'alert',
+      );
+      const alert = (await deskItems()).find((i: any) => i.subkind === 'repo_create_failed');
+      return { chat, alert };
+    }
+
+    const countEvents = async (type: string) =>
+      (
+        await q(
+          `SELECT count(*)::int AS n FROM events WHERE type=$1 AND payload->>'remoteUrl'=$2 AND seq > $3`,
+          [type, URL, since],
+        )
+      )[0]!.n as number;
+    const createCommands = async () =>
+      (await q('SELECT 1 FROM runner_commands WHERE type=$1', ['repo.create'])).length;
+    const reqStatus = async () => (await q('SELECT status FROM repo_requests'))[0]!.status as string;
+
+    async function expectRecordedNotAdded(chat: any, alert: any) {
+      expect(await reqStatus()).toBe('failed');
+      expect(alert.title).toBe('acme/newrepo exists, but Guildwise could not add it to the project');
+      expect(alert.options.map((o: any) => o.label)).toEqual(['Retry', 'Dismiss']);
+      expect(alert.body).toContain(`acme/newrepo exists (${URL})`);
+      expect(alert.body).toContain('could not add it to project TOY');
+      expect(alert.body).toContain('Retry is safe');
+      expect(alert.body).not.toMatch(/Could not create|Nothing was added|Atlas/);
+      expect(alert.body).not.toContain('secret_table_detail'); // the SQL error stays in the log
+      const notes = (await threadBodies(chat.threadId)).join('\n');
+      expect(notes).toMatch(/Repository acme\/newrepo exists .* could not add it to project TOY/);
+      expect(notes).not.toContain('secret_table_detail');
+      // only the add was undone: no repository row, no add or completion event
+      expect(await projectRepos()).toHaveLength(1);
+      expect(await countEvents('ProjectRepoAdded')).toBe(0);
+      expect(await countEvents('RepoCreateCompleted')).toBe(0);
+      const failed = (await q(`SELECT payload FROM events WHERE type='RepoCreateFailed' AND seq > $1`, [
+        since,
+      ])) as any[];
+      expect(failed).toHaveLength(1);
+      expect(failed[0].payload).toMatchObject({
+        alertDeskItemId: alert.id,
+        remoteUrl: URL,
+        localPath: '/home/me/src/newrepo',
+        existing: false,
+      });
+      expect(failed[0].payload.error).not.toContain('secret_table_detail');
+    }
+
+    async function expectRetryAddsOnce(chat: any, alert: any) {
+      const commands = await createCommands();
+      const from = r.received.length;
+      expect((await resolve(alert.id, { resolution: 'approved' })).status).toBe(200);
+      expect(await reqStatus()).toBe('created');
+      expect(await createCommands()).toBe(commands);
+      await new Promise((x) => setTimeout(x, 200));
+      expect(r.received.slice(from).filter((f: any) => f.command === 'repo.create')).toHaveLength(0);
+      const repos = (await projectRepos()).filter((x) => x.remote_url === URL);
+      expect(repos).toHaveLength(1);
+      expect(await countEvents('ProjectRepoAdded')).toBe(1);
+      expect(await countEvents('RepoCreateCompleted')).toBe(1);
+      expect(
+        (await q(`SELECT 1 FROM events WHERE type='RepoCreateRetried' AND seq > $1`, [since])).length,
+      ).toBe(1);
+      expect((await deskItems()).some((i: any) => i.id === alert.id)).toBe(false);
+      expect((await threadBodies(chat.threadId)).join('\n')).toMatch(
+        /Repository acme\/newrepo is ready .* was added to project TOY/,
+      );
+      // the request is created now: a second Retry of the same alert is refused and adds nothing
+      await q("UPDATE desk_items SET status='open' WHERE id=$1", [alert.id]);
+      const again = await resolve(alert.id, { resolution: 'approved' });
+      expect(again.status).toBe(409);
+      expect(again.body.error?.code ?? again.body.code).toBe('not_failed');
+      expect(await countEvents('ProjectRepoAdded')).toBe(1);
+    }
+
+    it('a SQL error inside the add undoes only the add and records the failure; Retry adds it once', async () => {
+      await start();
+      const drop = await withTrigger('project_repos', `NEW.remote_url = '${URL}'`);
+      let made: Awaited<ReturnType<typeof createdNotAdded>>;
+      try {
+        made = await createdNotAdded();
+        await expectRecordedNotAdded(made.chat, made.alert);
+      } finally {
+        await drop();
+      }
+      await expectRetryAddsOnce(made.chat, made.alert);
+    });
+
+    it('an error after ProjectRepoAdded was appended leaves no half add; Retry adds it once', async () => {
+      await start();
+      const drop = await withTrigger('events', `NEW.type = 'RepoCreateCompleted'`);
+      let made: Awaited<ReturnType<typeof createdNotAdded>>;
+      try {
+        made = await createdNotAdded();
+        await expectRecordedNotAdded(made.chat, made.alert);
+      } finally {
+        await drop();
+      }
+      await expectRetryAddsOnce(made.chat, made.alert);
+    });
+
+    it('Retry needs no connected computer: the server adds the existing repository', async () => {
+      await start();
+      const drop = await withTrigger('project_repos', `NEW.remote_url = '${URL}'`);
+      let made: Awaited<ReturnType<typeof createdNotAdded>>;
+      try {
+        made = await createdNotAdded();
+      } finally {
+        await drop();
+      }
+      await hangUp(r);
+      const commands = await createCommands();
+      expect((await resolve(made.alert.id, { resolution: 'approved' })).status).toBe(200);
+      expect(await reqStatus()).toBe('created');
+      expect(await createCommands()).toBe(commands);
+      expect((await projectRepos()).filter((x) => x.remote_url === URL)).toHaveLength(1);
+      r = await w.connectRunner();
     });
   });
 

@@ -247,5 +247,6 @@ describe('the record holds no content', () => {
       'recordType',
     ]);
     expect(keys('JourneyRecordReferenceAdded')).toEqual(['kind', 'label', 'recordId', 'ref']);
+    expect(keys('JourneyRecordRenamed')).toEqual(['by', 'displayName', 'recordId']);
   });
 });

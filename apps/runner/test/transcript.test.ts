@@ -1,4 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type AomContext, runAom } from '../src/aom/aom-cli.ts';
@@ -221,6 +223,29 @@ describe('fetchTranscript', () => {
     for (const f of ['--skip-download', '--write-subs', '--write-auto-subs', '--sub-format', 'vtt'])
       expect(args).toContain(f);
     expect(args[args.indexOf('--sub-langs') + 1]).toBe('en.*,en');
+  });
+
+  it('runs yt-dlp with TMPDIR and the output in a run folder under the app folder, removed afterwards', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'aom-tr-root-'));
+    let seen: { tmp?: string; out?: string } = {};
+    const exec: Exec = async (_cmd, args, opts) => {
+      seen = { tmp: opts.env?.TMPDIR, out: args[args.indexOf('-o') + 1] };
+      return { code: 1, stdout: '', stderr: 'ERROR: x' };
+    };
+    try {
+      await fetchTranscript('https://youtu.be/abc', {
+        exec,
+        ytDlp: toolchainYtDlp,
+        fetch: respond({}),
+        tmpRoot: () => root,
+      });
+      expect(seen.tmp?.startsWith(`${root}/`)).toBe(true);
+      expect(seen.out?.startsWith(`${seen.tmp}/`)).toBe(true);
+      expect(existsSync(seen.tmp as string)).toBe(false);
+      expect(readdirSync(root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('caps a huge transcript with a note', async () => {

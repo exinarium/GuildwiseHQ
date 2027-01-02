@@ -4,6 +4,7 @@ import { act, render, renderHook, screen, waitFor, within } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AskDevOpsButton } from '../components/devops/AskDevOps.tsx';
 import { AppShell, backTargetFor } from '../components/shell/AppShell.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { useIsMobile } from '../hooks/useIsMobile.ts';
@@ -82,7 +83,8 @@ beforeEach(() => {
       if (url.startsWith('/api/projects')) return json({ projects: [] });
       if (url.startsWith('/api/agents')) return json({ agents: [] });
       if (url.startsWith('/api/chats')) return json({ chats: [] });
-      if (url === '/api/setup-checklist') return json({ steps: [], doneCount: 0, dismissed: true });
+      if (url === '/api/setup-checklist')
+        return json({ steps: [], doneCount: 0, complete: false, dismissed: true, hub: null });
       return json({});
     }),
   );
@@ -97,7 +99,7 @@ function Where() {
   return <p data-testid="where">{l.pathname}</p>;
 }
 
-function mount(path = '/projects') {
+function mount(path = '/projects', page: React.ReactNode = <p data-testid="page">page</p>) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
@@ -106,7 +108,7 @@ function mount(path = '/projects') {
           <Where />
           <Routes>
             <Route element={<AppShell name="Olive" live="open" />}>
-              <Route path="*" element={<p data-testid="page">page</p>} />
+              <Route path="*" element={page} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -142,104 +144,127 @@ describe('the app shell on a desktop', () => {
     expect(document.documentElement.dataset.appFrame).toBeUndefined();
     expect(screen.getByRole('main').parentElement).toHaveClass('min-h-dvh');
   });
+
+  it('has no Ask DevOps button in the top bar', async () => {
+    setViewport(false);
+    mount();
+    expect(await screen.findByTestId('palette-button')).toBeInTheDocument();
+    expect(screen.queryByTestId('ask-devops-button')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-tour="ask-devops"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Ask DevOps/ })).not.toBeInTheDocument();
+  });
+
+  it('an Ask DevOps button on a page still opens its dialog through the shell', async () => {
+    setViewport(false);
+    const user = userEvent.setup();
+    mount('/desk', <AskDevOpsButton />);
+    await user.click(await screen.findByRole('button', { name: /Ask DevOps/ }));
+    expect(await screen.findByRole('dialog', { name: 'Ask DevOps' })).toBeInTheDocument();
+  });
 });
 
 describe('the app shell on a phone', () => {
   beforeEach(() => setViewport(true));
 
-  it('replaces the sidebar with five tabs and a desk badge', async () => {
+  it('replaces the sidebar with Home, Projects, Ada, Desk, Team and the plus button, with a desk badge', async () => {
     mount();
     const bar = await screen.findByTestId('mobile-tabbar');
-    await waitFor(() => expect(screen.getByTestId('tab-intake')).toHaveTextContent('Intake'));
+    await waitFor(() => expect(screen.getByTestId('tab-ada')).toBeInTheDocument());
     expect(screen.queryByRole('navigation', { name: 'Main' })).not.toBeInTheDocument();
     const labels = within(bar)
       .getAllByRole('listitem')
       .map((li) => li.textContent?.replace(/\d+/g, '').trim());
-    expect(labels).toEqual(['Desk', 'Chats', 'Intake', 'Projects', 'More']);
+    expect(labels).toEqual(['Home', 'Projects', 'Ada', 'Desk', 'Team']);
+    const order = [...bar.querySelectorAll('[data-testid^="tab-"]')]
+      .map((e) => e.getAttribute('data-testid'))
+      .filter((id) => !id?.endsWith('-badge'));
+    expect(order).toEqual(['tab-home', 'tab-projects', 'tab-ada', 'tab-desk', 'tab-team', 'tab-new']);
+    expect(screen.getByTestId('tab-new')).toHaveAccessibleName('Start something');
     expect(await screen.findByTestId('tab-desk-badge')).toHaveTextContent('3');
+    for (const gone of ['tab-more', 'tab-intake']) expect(screen.queryByTestId(gone)).not.toBeInTheDocument();
     // the active tab follows the route
     expect(screen.getByTestId('tab-projects')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('tab-desk')).not.toHaveAttribute('aria-current');
   });
 
-  it('goes to the desk, projects and intake from the tabs', async () => {
+  it('goes home, to the desk, projects and the team from the tabs; project pages keep Projects lit', async () => {
     const user = userEvent.setup();
-    mount('/projects');
-    await user.click(await screen.findByTestId('tab-desk'));
+    mount('/p/TOY/backlog');
+    expect(await screen.findByTestId('tab-projects')).toHaveAttribute('aria-current', 'page');
+    await user.click(screen.getByTestId('tab-desk'));
     expect(screen.getByTestId('where')).toHaveTextContent('/desk');
     expect(screen.getByTestId('tab-desk')).toHaveAttribute('aria-current', 'page');
-    await user.click(screen.getByTestId('tab-intake'));
-    expect(screen.getByTestId('where')).toHaveTextContent('/intake');
+    await user.click(screen.getByTestId('tab-team'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/team');
+    expect(screen.getByTestId('tab-team')).toHaveAttribute('aria-current', 'page');
     await user.click(screen.getByTestId('tab-projects'));
     expect(screen.getByTestId('where')).toHaveTextContent('/projects');
+    await user.click(screen.getByTestId('tab-home'));
+    expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/);
+    expect(screen.getByTestId('tab-home')).toHaveAttribute('aria-current', 'page');
   });
 
-  it('sends a member without intake rights to a new card from the centre button', async () => {
-    me = makeMe('member');
-    mount();
-    const centre = await screen.findByTestId('tab-intake');
-    expect(centre).toHaveAttribute('href', '/cards/new');
-    expect(centre).toHaveTextContent('New');
-  });
-
-  it('opens every other destination from More, with the org switcher and sign out', async () => {
+  it('the plus button opens Start something: New project and Intake for an Owner', async () => {
     const user = userEvent.setup();
     mount();
-    await user.click(await screen.findByTestId('tab-more'));
+    await user.click(await screen.findByTestId('tab-new'));
+    const sheet = await screen.findByTestId('new-chooser');
+    expect(within(sheet).getByTestId('chooser-new-project')).toHaveAttribute('href', '/new');
+    expect(within(sheet).getByTestId('chooser-intake')).toHaveAttribute('href', '/intake');
+    expect(within(sheet).getByTestId('chooser-chat')).toBeInTheDocument();
+    await user.click(within(sheet).getByTestId('chooser-intake'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/intake');
+  });
+
+  it('a member gets Chats instead of Ada, and a new card (no New project) from the plus button', async () => {
+    me = makeMe('member');
+    const user = userEvent.setup();
+    mount();
+    expect(await screen.findByTestId('tab-chats')).toBeInTheDocument();
+    expect(screen.queryByTestId('tab-ada')).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('tab-new'));
+    const sheet = await screen.findByTestId('new-chooser');
+    expect(within(sheet).queryByTestId('chooser-new-project')).not.toBeInTheDocument();
+    expect(within(sheet).getByTestId('chooser-intake')).toHaveAttribute('href', '/cards/new');
+    expect(within(sheet).getByTestId('chooser-intake')).toHaveTextContent('New card');
+  });
+
+  it('opens the full menu from the top bar: main menu, health line, Settings, org switcher and sign out', async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(await screen.findByTestId('mobile-menu'));
     const menu = await screen.findByRole('dialog', { name: 'Main menu' });
-    for (const name of [
-      'Board',
-      'Automations',
-      'Interests',
-      'Ledger',
-      'Vaults',
-      'Agents',
-      'Org chart',
-      'CEO',
-      'Roles & workflows',
-      'Workstations',
-      'Integrations',
-      'Metrics',
-      'Costs',
-      'Settings',
-      'Organization',
-      'Help',
-    ])
+    for (const name of ['Home', 'Projects', 'Team', 'Journeys', 'Apps & forms', 'Settings'])
       expect(within(menu).getByRole('link', { name })).toBeInTheDocument();
+    expect(within(menu).getByRole('link', { name: /^Desk/ })).toBeInTheDocument(); // with its count
+    for (const gone of ['Board', 'Workstations', 'Computers', 'Ledger', 'Metrics', 'Help'])
+      expect(within(menu).queryByRole('link', { name: gone })).not.toBeInTheDocument();
+    expect(within(menu).getByTestId('health-line')).toBeInTheDocument();
     expect(within(menu).getByRole('button', { name: /sign out/i })).toBeInTheDocument();
-    await user.click(within(menu).getByRole('link', { name: 'Agents' }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/agents');
+    await user.click(within(menu).getByRole('link', { name: 'Team' }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/team');
     expect(screen.queryByRole('dialog', { name: 'Main menu' })).not.toBeInTheDocument();
   });
 
-  it('shows the Releases count in the More menu, like the Desk count, with no new tab', async () => {
-    queue = [{ projectKey: 'P5', env: 'production', commit: 'c1' }];
-    deskItems = [
-      { id: U, kind: 'approval', subkind: 'ship_release', status: 'open' },
-      { id: '0192f3a0-0000-7000-8000-000000000002', kind: 'question', subkind: null, status: 'open' },
-    ];
-    desk = { open: 2, blocking: 0 };
+  it('has no Ask DevOps button in the top bar or the menu', async () => {
     const user = userEvent.setup();
+    mount();
+    const bar = await screen.findByTestId('mobile-topbar');
+    expect(within(bar).queryByRole('button', { name: /Ask DevOps/ })).not.toBeInTheDocument();
+    await user.click(screen.getByTestId('mobile-menu'));
+    const menu = await screen.findByRole('dialog', { name: 'Main menu' });
+    expect(within(menu).queryByRole('button', { name: /Ask DevOps/ })).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ask-devops-button')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-tour="ask-devops"]')).toBeNull();
+  });
+
+  it('has no Releases tab; the Desk count stays on the Desk tab', async () => {
+    queue = [{ projectKey: 'P5', env: 'production', commit: 'c1' }];
+    desk = { open: 2, blocking: 0 };
     mount();
     expect(await screen.findByTestId('tab-desk-badge')).toHaveTextContent('2');
     expect(screen.queryByTestId('tab-releases')).not.toBeInTheDocument();
-    await user.click(screen.getByTestId('tab-more'));
-    const menu = await screen.findByRole('dialog', { name: 'Main menu' });
-    const releases = within(menu).getByTestId('nav-releases');
-    await waitFor(() => expect(within(releases).getByTestId('releases-badge')).toHaveTextContent('2'));
-    expect(releases).toHaveAccessibleName('Releases, 2 waiting');
-    expect(within(menu).getByTestId('desk-badge')).toHaveTextContent('2');
-  });
-
-  it('hides manager-only destinations from a member', async () => {
-    me = makeMe('member');
-    const user = userEvent.setup();
-    mount();
-    await user.click(await screen.findByTestId('tab-more'));
-    const menu = await screen.findByRole('dialog', { name: 'Main menu' });
-    for (const name of ['CEO', 'Costs', 'Vaults'])
-      expect(within(menu).queryByRole('link', { name })).not.toBeInTheDocument();
-    expect(within(menu).getByRole('link', { name: 'Agents' })).toBeInTheDocument();
+    expect(screen.queryByTestId('releases-badge')).not.toBeInTheDocument();
   });
 
   it('shows the page title and a back button on a detail page, none on a top-level page', async () => {
@@ -288,7 +313,7 @@ describe('the phone app frame', () => {
     expect(screen.getByTestId('mobile-topbar')).not.toHaveClass('sticky');
   });
 
-  it.each(['/desk', '/projects', '/cards/TOY-3', '/agents'])(
+  it.each(['/desk', '/projects', '/cards/TOY-3', '/agents', '/team'])(
     'has the same structure on %s, with no padding for the tab bar',
     async (path) => {
       mount(path);

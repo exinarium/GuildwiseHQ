@@ -1,0 +1,65 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 14,
+  "extraFindingsAtOrAboveBlocking": 3,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "edge-04",
+  "sample": 2,
+  "runId": "17c7376f-2132-44de-95f0-c625387427b8",
+  "decision": "changes",
+  "risk": "low",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/sales.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "src/reports/sales.ts:20 divides by paid.length without a guard."
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "A shop with no paid orders shows 0"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "A shop with no paid orders shows 0: Empty or no-paid input gives cents NaN (0/0); no test covers this case."
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

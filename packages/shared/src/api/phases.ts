@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { StoredCompletionAction } from '../cards/types.ts';
 import { DeployKeyDtoSchema, ReachabilityDtoSchema } from '../delivery/connect.ts';
+import { DESK_DEFAULT_NOTE } from '../desk/choices.ts';
 import {
   BaTaskKind,
   BaTaskStatus,
@@ -238,6 +239,10 @@ export const PhaseDetailDtoSchema = PhaseSummaryDtoSchema.extend({
       status: BaTaskStatus,
       note: z.string().nullable(),
       createdAt: IsoTime,
+      /** Why the queued task waits (`shift_limit`: every BA that could work it is on a full workstation); null: it does not. */
+      waitReason: z.literal('shift_limit').nullable().optional(),
+      /** Since when it waits for that reason. */
+      waitSince: IsoTime.nullable().optional(),
     }),
   ),
   projectKey: z.string(),
@@ -287,7 +292,15 @@ export type SetFollowupsRequest = z.infer<typeof SetFollowupsRequestSchema>;
 export const FollowupDefaultsResponseSchema = z.object({ followups: FollowupListSchema });
 export type FollowupDefaultsResponse = z.infer<typeof FollowupDefaultsResponseSchema>;
 
-export const ReopenPhaseRequestSchema = z.object({ reason: z.string().trim().min(1).max(2000) });
+/** The reason is optional: without one the server records a fixed default (no answer needs free text). */
+export const ReopenPhaseRequestSchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .transform((v) => v || DESK_DEFAULT_NOTE.reopen),
+});
 export const AssignCardPhaseRequestSchema = z.object({ phaseId: z.uuid().nullable() });
 export type AssignCardPhaseRequest = z.infer<typeof AssignCardPhaseRequestSchema>;
 export const ConfirmMergedRequestSchema = z.object({ note: z.string().max(2000).optional() });

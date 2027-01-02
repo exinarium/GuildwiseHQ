@@ -210,7 +210,9 @@ describe('the reviewer reads an authored organization pack (Q57)', () => {
     wrap(<TrustReview pack={pack()} onClose={() => undefined} />);
     const note = await screen.findByTestId('authored-read-waiting');
     expect(note).toHaveTextContent("Waiting for Mia's laptop");
-    expect(note).toHaveTextContent('the server keeps no copy');
+    expect(note).toHaveTextContent('lives only on that computer (the server keeps no copy)');
+    expect(note).toHaveTextContent('once the computer is online');
+    expect(note.textContent).not.toMatch(/workstation/i);
     expect(note).toHaveTextContent('note on your desk');
     expect(screen.queryByTestId('authored-files')).toBeNull();
     expect(screen.getByRole('button', { name: 'Approve this exact commit and content' })).toBeDisabled();

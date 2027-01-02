@@ -3,6 +3,7 @@ import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
 import { approveWith, bounce, diffWithTests, handoff } from './helpers/hr.ts';
 import { cardRow, pipeline, testFail, testPass } from './helpers/pipeline.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { createWorld, fullFields, ok, until, type World } from './helpers/world.ts';
 
 // Manager dashboard metrics against a seeded event fixture with hand-computed values.
@@ -52,7 +53,7 @@ beforeAll(async () => {
   await p.report(r, e.shiftId, {
     kind: 'question',
     text: 'Which port?',
-    options: [],
+    ...twoOptions(),
     doing: 'x',
     blocking: true,
   });

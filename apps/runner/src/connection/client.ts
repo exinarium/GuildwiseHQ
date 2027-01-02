@@ -4,6 +4,7 @@ import {
   isAckedFromRunner,
   isAckedFromServer,
   makeEnvelope,
+  RUNNER_LEAVE_PATH,
   RUNNER_SUBPROTOCOL,
   type RunnerToServerType,
   type ServerToRunner,
@@ -12,7 +13,9 @@ import {
   WS_CLOSE,
 } from '@aom/shared';
 import WebSocket from 'ws';
+import { serverCaOptions } from '../health/instance-ca.ts';
 import { type Logger, nullLogger } from '../log.ts';
+import { cliHint } from '../policy/local-command.ts';
 import type { Outbox } from './outbox.ts';
 
 export interface BackoffOptions {
@@ -43,10 +46,19 @@ export function toWsUrl(serverUrl: string): string {
   return u.toString();
 }
 
+/** The one-shot leave socket of a server (`RUNNER_LEAVE_PATH`), as a ws(s) URL. */
+export function toLeaveUrl(serverUrl: string): string {
+  const u = new URL(RUNNER_LEAVE_PATH, serverUrl);
+  u.protocol = u.protocol === 'https:' ? 'wss:' : u.protocol === 'http:' ? 'ws:' : u.protocol;
+  return u.toString();
+}
+
 /** Opening handshake (TCP + TLS + HTTP upgrade) must finish within this, else the attempt fails and is retried. */
 export const HANDSHAKE_TIMEOUT_MS = 15_000;
 /** After `open`, the server must send `welcome` within this, else the socket is terminated and retried. */
 export const WELCOME_TIMEOUT_MS = 30_000;
+/** A welcome timer that fires at least this late means the runner's own event loop was blocked (only for the log line). */
+const WELCOME_BUSY_MS = 1_000;
 /** A ready connection is dead when nothing was received for this many heartbeat intervals. */
 export const LIVENESS_HEARTBEATS = 3;
 /**
@@ -73,6 +85,8 @@ export interface ClientOptions {
   livenessMs?: number;
   /** Hard-stall limit (default STALL_MS). */
   stallMs?: number;
+  /** The instance CA (PEM) of a hand run: added to the system roots for this socket only. */
+  ca?: string;
 }
 
 /** What the client knows about its connection, for status.json, doctor and the logs. */
@@ -106,8 +120,7 @@ export interface ClientEvents {
  * reconnect with jittered backoff (docs/ARCHITECTURE.md section 11.2).
  */
 /** What the runner says when the server tells it the workstation was unpaired. */
-export const UNPAIRED_MESSAGE =
-  'this workstation was unpaired in the web app: its runner token no longer works. Run `guildwise-runner pair` with a new code to use this machine again.';
+export const UNPAIRED_MESSAGE = `this computer was unpaired in the web app: its token no longer works. Run \`${cliHint('pair')}\` with a new code to use this computer again.`;
 
 export class RunnerClient extends EventEmitter<ClientEvents> {
   private ws: WebSocket | null = null;
@@ -120,6 +133,10 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
   private welcomeTimer: NodeJS.Timeout | null = null;
   private livenessTimer: NodeJS.Timeout | null = null;
   private lastRx = 0;
+  /** When the liveness check last ran, to measure how late the next run is (a blocked event loop). */
+  private livenessTickAt = 0;
+  /** Set when the runner was busy: the time of the ping the server must answer within one check period. */
+  private livenessProbeAt = 0;
   /** Last time an attempt started, opened, got its welcome or ended (the hard-stall watchdog). */
   private lastProgress = 0;
   private watchdog: NodeJS.Timeout | null = null;
@@ -243,6 +260,7 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
     const ws = new WebSocket(this.opts.url, RUNNER_SUBPROTOCOL, {
       headers: { Authorization: `Bearer ${this.opts.token}` },
       handshakeTimeout: this.opts.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS,
+      ...serverCaOptions(this.opts.ca),
     });
     this.ws = ws;
     ws.on('open', () => {
@@ -250,11 +268,10 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
       this.connectedAt = Date.now();
       this.lastRx = Date.now();
       this.clearWelcomeTimer();
-      this.welcomeTimer = setTimeout(() => {
-        if (ws !== this.ws || this.ready) return;
-        this.log.warn('no welcome from the server in time; dropping the connection');
-        ws.terminate();
-      }, this.opts.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS);
+      const welcomeMs = this.opts.welcomeTimeoutMs ?? WELCOME_TIMEOUT_MS;
+      const due = Date.now() + welcomeMs;
+      const timer: NodeJS.Timeout = setTimeout(() => this.checkWelcome(ws, timer, due), welcomeMs);
+      this.welcomeTimer = timer;
       this.welcomeTimer.unref?.();
       void this.sendHello(ws);
     });
@@ -356,17 +373,90 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
     this.hbTimer.unref?.();
     // Half-open detection: any frame, ack or pong counts as proof of life.
     const livenessMs = this.opts.livenessMs ?? LIVENESS_HEARTBEATS * sec * 1000;
-    this.livenessTimer = setInterval(
-      () => {
-        if (ws !== this.ws || Date.now() - this.lastRx < livenessMs) return;
-        this.log.warn(`nothing received from the server for ${livenessMs} ms; dropping the connection`);
-        ws.terminate();
-      },
-      Math.max(10, Math.min(sec * 1000, Math.floor(livenessMs / 3))),
+    const checkMs = Math.max(10, Math.min(sec * 1000, Math.floor(livenessMs / 3)));
+    this.livenessTickAt = Date.now();
+    const timer: NodeJS.Timeout = setInterval(
+      () => this.checkLiveness(ws, timer, livenessMs, checkMs),
+      checkMs,
     );
+    this.livenessTimer = timer;
     this.livenessTimer.unref?.();
     this.emit('welcome', msg);
     this.emit('connected');
+  }
+
+  /**
+   * One run of the liveness check. A run that comes at least one whole period late means the runner's own event loop
+   * was blocked: that silence is not the server's, so the runner pings and gives the server one period to answer
+   * instead of dropping. A drop is decided only after one turn of the loop, so frames already waiting in the socket are
+   * read first.
+   */
+  private checkLiveness(ws: WebSocket, timer: NodeJS.Timeout, livenessMs: number, checkMs: number): void {
+    if (ws !== this.ws || timer !== this.livenessTimer) return;
+    const now = Date.now();
+    const lateMs = now - (this.livenessTickAt + checkMs);
+    this.livenessTickAt = now;
+    if (lateMs >= checkMs) {
+      this.log.warn(
+        `the runner was busy for ${lateMs} ms (event loop blocked); not counting it against the server, checking the connection again`,
+      );
+      this.livenessProbeAt = now;
+      try {
+        if (ws.readyState === WebSocket.OPEN) ws.ping();
+      } catch {
+        // socket going away; close handling retries
+      }
+      return;
+    }
+    if (this.livenessProbeAt) {
+      if (this.lastRx >= this.livenessProbeAt) {
+        this.livenessProbeAt = 0;
+        return;
+      }
+      this.confirmSilence(
+        ws,
+        timer,
+        this.livenessProbeAt,
+        `nothing received from the server for ${now - this.livenessProbeAt} ms after the runner was busy; dropping the connection`,
+      );
+      return;
+    }
+    if (now - this.lastRx < livenessMs) return;
+    this.confirmSilence(
+      ws,
+      timer,
+      now - livenessMs,
+      `nothing received from the server for ${livenessMs} ms; dropping the connection`,
+    );
+  }
+
+  /** Drops the socket only if nothing arrived after `since`, checked after one turn of the loop (queued frames first). */
+  private confirmSilence(ws: WebSocket, timer: NodeJS.Timeout, since: number, line: string): void {
+    setImmediate(() => {
+      if (ws !== this.ws || timer !== this.livenessTimer || this.lastRx > since) return;
+      this.log.warn(line);
+      ws.terminate();
+    });
+  }
+
+  /**
+   * The welcome deadline passed. A timer that fires late means the runner's own event loop was blocked, and the welcome
+   * may already wait in the socket: the drop is decided after one turn of the loop, so frames already received are read
+   * (and the welcome handled) first. A server that sends no welcome is still dropped, one turn later than the deadline.
+   * This relies on frames being delivered synchronously (no permessage-deflate on the runner gateway).
+   */
+  private checkWelcome(ws: WebSocket, timer: NodeJS.Timeout, due: number): void {
+    if (ws !== this.ws || timer !== this.welcomeTimer || this.ready) return;
+    const lateMs = Date.now() - due;
+    if (lateMs >= WELCOME_BUSY_MS)
+      this.log.warn(
+        `the runner was busy for ${lateMs} ms (event loop blocked) while waiting for the welcome; reading what has arrived before deciding`,
+      );
+    setImmediate(() => {
+      if (ws !== this.ws || timer !== this.welcomeTimer || this.ready) return;
+      this.log.warn('no welcome from the server in time; dropping the connection');
+      ws.terminate();
+    });
   }
 
   private clearHeartbeat(): void {
@@ -374,6 +464,8 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
     this.hbTimer = null;
     if (this.livenessTimer) clearInterval(this.livenessTimer);
     this.livenessTimer = null;
+    this.livenessTickAt = 0;
+    this.livenessProbeAt = 0;
   }
 
   private clearWelcomeTimer(): void {
@@ -398,7 +490,7 @@ export class RunnerClient extends EventEmitter<ClientEvents> {
           ? 'another runner connected for this workstation'
           : code === WS_CLOSE.forbidden && reason === UNPAIRED_CLOSE_REASON
             ? UNPAIRED_MESSAGE
-            : 'the server rejected the runner token (unpaired workstation? run `guildwise-runner pair` again)';
+            : `the server rejected the runner token (unpaired workstation? run \`${cliHint('pair')}\` again)`;
       this.emit('fatal', code, why);
       return;
     }

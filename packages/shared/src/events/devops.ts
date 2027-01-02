@@ -1,5 +1,9 @@
 import { z } from 'zod';
+import { BootstrapStepKeySchema } from '../bootstrap/steps.ts';
+import { DEVOPS_CLOSE_OUTCOMES, REPAIR_GROUNDS } from '../ceo/devops-follow.ts';
 import { ConflictMoveSchema } from '../devops/conflict-move.ts';
+import { REPAIR_DECISIONS, RepairRequestSchema } from '../devops/repair.ts';
+import { DevOpsRuntimeRefusalSchema } from '../devops/runtime-refusal.ts';
 import { HygieneSpecSchema } from '../hygiene/index.ts';
 import { defineEvent, Id } from './define.ts';
 
@@ -37,35 +41,58 @@ export const DevOpsRequestOrigin = z.enum([
   'conflict',
   /** Filed by the CEO (`aom ceo act devops`); DevOps works behind the CEO. */
   'ceo',
+  /** Routine repository housekeeping left something it could not do safely (a worktree with unsaved work, ...). */
+  'housekeeping',
 ]);
 export type DevOpsRequestOrigin = z.infer<typeof DevOpsRequestOrigin>;
 
+/** The kinds of DevOps request the server files itself; each reader handles every one (Record<DevOpsRequestKind, ...>). */
+export const DEVOPS_REQUEST_KINDS = ['run', 'recipe', 'run_scan', 'deploy_scan', 'bootstrap'] as const;
+export type DevOpsRequestKind = (typeof DEVOPS_REQUEST_KINDS)[number];
+/** The kind of a stored request context, or undefined for none or a kind this version does not know. */
+export const asDevopsRequestKind = (x: unknown): DevOpsRequestKind | undefined =>
+  typeof x === 'string' && (DEVOPS_REQUEST_KINDS as readonly string[]).includes(x)
+    ? (x as DevOpsRequestKind)
+    : undefined;
+
 /** The page, project, card and so on the user was looking at when they asked; rendered into the DevOps brief. */
-export const DevOpsRequestContextSchema = z.object({
-  route: z.string().max(500).optional(),
-  projectId: z.uuid().optional(),
-  workstationId: z.uuid().optional(),
-  cardId: z.uuid().optional(),
-  deskItemId: z.uuid().optional(),
-  repoId: z.uuid().optional(),
-  errorText: z.string().max(4000).optional(),
-  /** A `run` request ("Run this branch"): the run environment the DevOps engineer sets up. */
-  requestKind: z.enum(['run', 'recipe', 'run_scan', 'deploy_scan']).optional(),
-  /** A `recipe` request the CEO filed from the Owner's own turn: a trial of the unapproved recipe is allowed (section 10). */
-  ownerTurn: z.boolean().optional(),
-  /** A `run_scan`/`deploy_scan` request ("Scan with DevOps"): read-only, ends with `aom setup propose`. */
-  scanArea: z.enum(['run', 'deploy']).optional(),
-  /** What the user typed in the scan dialog (for the DevOps brief). */
-  scanNote: z.string().max(2000).optional(),
-  /** A `recipe` request: the project key the recipe is for. */
-  projectKey: z.string().max(10).optional(),
-  envId: z.uuid().optional(),
-  /** The saved run plan was replayed first and failed: why, with the tail of the failing log (for the DevOps brief). */
-  replayFailure: z.string().max(12000).optional(),
-  /** runner-authority-fixes T7: a working-branch conflict request: the clone and branch the runner may move forward. */
-  localPath: z.string().max(4000).optional(),
-  workingBranch: z.string().max(300).optional(),
-});
+export const DevOpsRequestContextSchema = z
+  .object({
+    route: z.string().max(500).optional(),
+    projectId: z.uuid().optional(),
+    workstationId: z.uuid().optional(),
+    cardId: z.uuid().optional(),
+    deskItemId: z.uuid().optional(),
+    repoId: z.uuid().optional(),
+    errorText: z.string().max(4000).optional(),
+    /** A `run` request ("Run this branch"): the run environment the DevOps engineer sets up. */
+    requestKind: z.enum(DEVOPS_REQUEST_KINDS).optional(),
+    /** A `bootstrap` request ("Ask ... to look" on a failed Start-the-project step): the job and its step. */
+    jobId: z.uuid().optional(),
+    step: BootstrapStepKeySchema.optional(),
+    /** A `recipe` request the CEO filed from the Owner's own turn: a trial of the unapproved recipe is allowed (section 10). */
+    ownerTurn: z.boolean().optional(),
+    /** A `run_scan`/`deploy_scan` request ("Scan with DevOps"): read-only, ends with `aom setup propose`. */
+    scanArea: z.enum(['run', 'deploy']).optional(),
+    /** What the user typed in the scan dialog (for the DevOps brief). */
+    scanNote: z.string().max(2000).optional(),
+    /** A `recipe` request: the project key the recipe is for. */
+    projectKey: z.string().max(10).optional(),
+    envId: z.uuid().optional(),
+    /** The saved run plan was replayed first and failed: why, with the tail of the failing log (for the DevOps brief). */
+    replayFailure: z.string().max(12000).optional(),
+    /** runner-authority-fixes T7: a working-branch conflict request: the clone and branch the runner may move forward. */
+    localPath: z.string().max(4000).optional(),
+    workingBranch: z.string().max(300).optional(),
+    /** A `housekeeping` request: the branch and worktree routine housekeeping left alone, and the rule that refused it. */
+    branch: z.string().max(300).optional(),
+    path: z.string().max(4000).optional(),
+    rule: z.string().max(40).optional(),
+  })
+  .superRefine((c, ctx) => {
+    if (c.requestKind === 'bootstrap' && (!c.jobId || !c.step))
+      ctx.addIssue({ code: 'custom', message: 'a bootstrap request names its jobId and step' });
+  });
 export type DevOpsRequestContext = z.infer<typeof DevOpsRequestContextSchema>;
 
 export const DevOpsRequestStatus = z.enum([
@@ -87,7 +114,16 @@ export const isDevopsRequestTerminal = (s: unknown): boolean =>
 export const DEVOPS_REQUEST_OPEN = ['queued', 'running', 'needs_approval'] as const;
 
 /** Where a cancel or retry came from (`workstation` is the terminal deny, `devops` is the engineer itself). */
-export const DevOpsCancelSource = z.enum(['card', 'desk', 'list', 'approvals', 'workstation', 'devops']);
+export const DevOpsCancelSource = z.enum([
+  'card',
+  'desk',
+  'list',
+  'approvals',
+  'workstation',
+  'devops',
+  'ceo',
+  'system',
+]);
 export type DevOpsCancelSource = z.infer<typeof DevOpsCancelSource>;
 
 /** DevOps events (docs/ARCHITECTURE.md section 5.2, M3). Audience `org` of the workstation's owner. */
@@ -114,12 +150,21 @@ export const devopsEvents = [
       jobRef: Id.optional(),
       /** The environment problem this request is about (`env:<workstation>:<target>:<signature>`), additive. */
       problemKey: z.string().max(500).optional(),
+      /** GWP-597: a repair action the requester named for the card (DevOps runs it with `aom repair`), additive. */
+      repair: RepairRequestSchema.optional(),
     }),
   ),
   /** A DevOps shift for the request was dispatched to the runner (creates the shift row). */
   defineEvent(
     'DevOpsShiftDispatched',
-    z.object({ requestId: Id, shiftId: Id, agentId: Id, workstationId: Id }),
+    z.object({
+      requestId: Id,
+      shiftId: Id,
+      agentId: Id,
+      workstationId: Id,
+      /** Started ahead of the queued cards because the request waited too long (the workstation's reserved shift). */
+      reserved: z.boolean().optional(),
+    }),
   ),
   /** Additive: `changeId` makes the projection deterministic on replay. */
   defineEvent(
@@ -187,6 +232,8 @@ export const devopsEvents = [
       /** The server approved it by itself (a merge-conflict resolution on a project that waives merge approval). */
       auto: z.boolean().optional(),
       note: z.string().optional(),
+      /** Ada decided it because of the owner's involvement level (the level and the switch kind), not the owner. */
+      involvement: z.object({ level: z.string(), kind: z.string() }).optional(),
     }),
   ),
   /**
@@ -196,6 +243,14 @@ export const devopsEvents = [
   defineEvent('DevOpsApprovalItemMoved', z.object({ requestId: Id, deskItemId: Id })),
   /** The shift never started or was lost: back to the queue. */
   defineEvent('DevOpsRequestRequeued', z.object({ requestId: Id, reason: z.string() })),
+  /**
+   * Why a queued request waits ('shift_limit': next to start, its workstation is at its shift limit); null clears it.
+   * Appended by the dispatcher only on a change.
+   */
+  defineEvent(
+    'DevOpsRequestWaiting',
+    z.object({ requestId: Id, reason: z.enum(['shift_limit']).nullable() }),
+  ),
   /** A20: a DevOps shift was refused for a missing grant or box setup: the work of that (workstation, org, agent) waits. */
   defineEvent(
     'DevOpsWorkParked',
@@ -234,6 +289,8 @@ export const devopsEvents = [
       summary: z.string(),
       /** A conflict request: what the runner did with the resolution (absent before GWP-164 and for other requests). */
       conflictMove: ConflictMoveSchema.optional(),
+      /** GWP-562: refused for the workstation's DevOps runtime (absent on older events and for other failures). */
+      refusal: DevOpsRuntimeRefusalSchema.optional(),
     }),
   ),
   /** The request was cancelled (in the web app, by the terminal deny, or closed as no longer needed). */
@@ -261,6 +318,60 @@ export const devopsEvents = [
       byName: z.string().max(200),
       source: DevOpsCancelSource,
       attempt: z.number().int().min(2),
+    }),
+  ),
+  /**
+   * A request closed for its DevOps runtime is reopened once, by the system, when the engineer's runtime changes to
+   * one that can do the work. The request keeps a marker, so it is never reopened this way again.
+   */
+  defineEvent(
+    'DevOpsRequestReopened',
+    z.object({
+      requestId: Id,
+      attempt: z.number().int().min(2),
+      agentId: Id,
+      /** The runtime that refused the request. */
+      fromRuntime: z.string().min(1).max(60),
+      /** The engineer's runtime now. */
+      toRuntime: z.string().min(1).max(60),
+    }),
+  ),
+  /** Ada closed a DevOps request she filed, with its outcome (owner's Card 71). */
+  defineEvent(
+    'DevOpsRequestClosed',
+    z.object({
+      requestId: Id,
+      by: z.object({ kind: z.literal('agent'), id: Id, name: z.string().max(200) }),
+      outcome: z.enum(DEVOPS_CLOSE_OUTCOMES),
+      note: z.string().max(1000),
+      supersededBy: Id.optional(),
+    }),
+  ),
+  /** Ada asked the workstation to run a repair herself, on a ground the server measured (owner's Card 71). */
+  defineEvent(
+    'CeoRepairRequested',
+    z.object({
+      repairRef: Id,
+      requestId: Id.optional(),
+      cardId: Id,
+      workstationId: Id,
+      action: z.string().max(60),
+      params: z.record(z.string(), z.unknown()),
+      ground: z.enum(REPAIR_GROUNDS),
+      why: z.string().max(500),
+      by: z.object({ kind: z.literal('agent'), id: Id, name: z.string().max(200) }),
+    }),
+  ),
+  /** The workstation's answer to one of Ada's repairs. */
+  defineEvent(
+    'CeoRepairFinished',
+    z.object({
+      repairRef: Id,
+      requestId: Id.optional(),
+      cardId: Id,
+      repairId: z.string().max(80).optional(),
+      decision: z.enum(REPAIR_DECISIONS),
+      report: z.string().max(4000),
     }),
   ),
   defineEvent(

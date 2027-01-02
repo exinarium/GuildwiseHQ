@@ -27,7 +27,7 @@ When you convert:
 
 **Step 1: Workflow.** Pick the target: Code (the usual next step from research), or any custom workflow of your organization. Any workflow can convert to any other, including back to research.
 
-**Step 2: Repositories.** If the target workflow works in repositories (Code does; Research does not), add at least one. You can add an existing repository (name, URL, optionally a branch) or request a new GitHub repository (repositories on other git hosts can be added afterwards in the project settings, see [Projects](/help/projects#creating-a-project)). The request lands on your desk as **Create repository `<owner/repo>`**, exactly like asking the BA or DevOps. Your runner creates it when you approve.
+**Step 2: Repositories.** If the target workflow works in repositories (Code does; Research does not), add at least one. You can add an existing repository (name, URL, optionally a branch) or request a new GitHub repository (repositories on other git hosts can be added afterwards in the project settings, see [Projects](/help/projects#creating-a-project)). The request lands on your desk as **Create repository `<owner/repo>`**, exactly like asking the BA or DevOps. Your Guildwise app creates it when you approve.
 
 If the new repository is the only one, the project stays as is until it exists, then converts by itself. The Stage panel shows the waiting request and a **Cancel the conversion** button (declining the request cancels it).
 

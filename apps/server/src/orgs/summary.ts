@@ -81,6 +81,7 @@ export async function activeOrgDto(
     diagnosticsSharing: Boolean(org.diagnostics_sharing),
     diagnosticsSharingAvailable: await diagnosticsConsentAvailable(ctx, org.id),
     simulation: Boolean(org.simulation),
+    ceoName: await orgCeoName(ctx, org.id),
     banners,
     gate: null,
   };
@@ -89,6 +90,15 @@ export async function activeOrgDto(
   // Members see "suspended" and "cancelled" only.
   dto.banners = dto.banners.filter((b) => manager || b.audience === 'all');
   return dto;
+}
+
+/** The name of the organization's CEO agent, for every role (members already see it on Team); null when none is hired. */
+async function orgCeoName(ctx: Ctx, orgId: string): Promise<string | null> {
+  const { rows } = await ctx.pool.query<{ name: string }>(
+    'SELECT a.name FROM ceo_settings cs JOIN agents a ON a.id = cs.agent_id WHERE cs.org_id = $1',
+    [orgId],
+  );
+  return rows[0]?.name ?? null;
 }
 
 /** The member's own view for the organization, or null (follow the organization default). */

@@ -144,6 +144,8 @@ export const agentEvents = [
       runtime: z.string(),
       model: z.string(),
       unsandboxedAck: UnsandboxedAckSchema.optional(),
+      /** Why the home was cleared: `computer_removed` when the computer it ran on was unlinked or retired. */
+      reason: z.enum(['computer_removed']).optional(),
     }),
   ),
   /** The agent's workstation was retired, or stopped working for its organization: no home until re-homed (needs_rehome). */

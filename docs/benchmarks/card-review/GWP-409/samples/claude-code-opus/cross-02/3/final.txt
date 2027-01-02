@@ -1,0 +1,16 @@
+I've sent SHOP-277 back for changes: the product endpoint now returns the right price, but the change also makes invoice amounts 100 times too small. I rated it high risk and scored it 2/5. Per my role I only read the code; I didn't build it or run the tests, and relied on the builder's 38/38 pass.
+
+- **Endpoint:** the product endpoint returns `price: 12.5` for the €12.50 mug, and the existing test checks that. That acceptance criterion is met.
+- **Unknown SKU:** the code still answers 200 with `product: null` (and `price: null`). That criterion is met too, but no test covers it.
+- **The problem:** to get there, the builder changed the shared `Catalog.unitPrice` (`src/catalog/products.ts:34`) to return euros instead of cents. The invoice builder (`src/orders/invoice.ts:25` and `:34`) still treats that value as cents:
+  - **No discount:** 2 × mug (1250 cents) gives an invoice total of 25 instead of 2500, and VAT of 4 instead of 434.
+  - **500-cent discount:** the invoice total comes out at −475.
+  - **Non-round prices:** line amounts turn into decimals, e.g. 3 × 4.99 = 14.970000000000002.
+- **Why the tests pass:** nothing tests the invoice builder.
+
+What I asked for:
+1. Put `unitPrice` back to returning cents and do the euro conversion only in the product endpoint (or in a new, clearly named method).
+2. Add invoice tests, with and without a discount, that check the totals in cents.
+3. Add a product endpoint test for an unknown SKU.
+
+The risk analysis and checklist are in my scratch directory: `risk-SHOP-277.md` and `checklist-SHOP-277.json`.

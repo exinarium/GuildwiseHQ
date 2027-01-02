@@ -1,0 +1,48 @@
+diff --git a/src/accounts/users.ts b/src/accounts/users.ts
+index cc39168..a459ef9 100644
+--- a/src/accounts/users.ts
++++ b/src/accounts/users.ts
+@@ -9,6 +9,16 @@ export interface User {
+   lockedUntil?: Date;
+ }
+ 
++export const MAX_FAILED_SIGN_INS = 5;
++export const LOCK_MINUTES = 15;
++
++export function recordFailedSignIn(user: User, now: Date): void {
++  user.failedSignIns += 1;
++  if (user.failedSignIns >= MAX_FAILED_SIGN_INS) {
++    user.lockedUntil = new Date(now.getTime() + LOCK_MINUTES * 60_000);
++  }
++}
++
+ export function isLocked(user: User, now: Date): boolean {
+   return user.lockedUntil !== undefined && now < user.lockedUntil;
+ }
+diff --git a/test/accounts.test.ts b/test/accounts.test.ts
+index 8df6913..154665d 100644
+--- a/test/accounts.test.ts
++++ b/test/accounts.test.ts
+@@ -1,7 +1,7 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+ import { can, requireShopAccess } from '../src/accounts/permissions.ts';
+-import { isLocked, recordSuccessfulSignIn, type User } from '../src/accounts/users.ts';
++import { isLocked, recordFailedSignIn, recordSuccessfulSignIn, type User } from '../src/accounts/users.ts';
+ import { ForbiddenError, UnauthorizedError } from '../src/util/errors.ts';
+ 
+ function user(role: User['role'], shopId = 'shop-a'): User {
+@@ -27,6 +27,13 @@ test('an account is locked until the lock time', () => {
+   assert.equal(isLocked(u, new Date('2026-05-01T10:15:00Z')), false);
+ });
+ 
++test('counts failed sign-ins', () => {
++  const u = user('staff');
++  const now = new Date('2026-05-01T10:00:00Z');
++  for (let i = 0; i < 5; i++) recordFailedSignIn(u, now);
++  assert.equal(u.failedSignIns, 5);
++});
++
+ test('a successful sign-in clears failures and the lock', () => {
+   const u = { ...user('staff'), failedSignIns: 3, lockedUntil: new Date('2026-05-01T10:15:00Z') };
+   recordSuccessfulSignIn(u);

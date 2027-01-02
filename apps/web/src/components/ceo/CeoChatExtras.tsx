@@ -1,4 +1,11 @@
-import type { CeoChatStateDto, CeoCorrectionDto, CeoPermissionDto, DeskItemDto } from '@aom/shared';
+import {
+  type CeoChatStateDto,
+  type CeoCorrectionDto,
+  type CeoHomeDto,
+  type CeoPermissionDto,
+  DEFAULT_CEO_NAME,
+  type DeskItemDto,
+} from '@aom/shared';
 import { ShieldQuestion } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -14,35 +21,92 @@ import { Reword } from '../../components/Reword.tsx';
 import { useCanManageOrg } from '../../lib/orgRole.ts';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 import { Button, Callout, ErrorBox, TextInput } from '../ui.tsx';
+import {
+  type RunnerCliSource,
+  runnerCommandHelp,
+  runnerCommandString,
+  useWorkstationCli,
+} from '../workstations/RunnerCommand.tsx';
 import { UndoButton } from './UndoButton.tsx';
 
 /** The full-power status line (chat header and CEO Overview). */
-export function fullPowerText(fp: CeoChatStateDto['fullPower'], ceoName: string): string {
-  const ws = fp.workstationName ?? 'its workstation';
+export function fullPowerText(
+  fp: CeoChatStateDto['fullPower'],
+  ceoName: string,
+  /** The CEO's workstation (what it reported), for its own runner command. */
+  w: RunnerCliSource = null,
+): string {
+  const ws = fp.workstationName ?? 'its computer';
   switch (fp.state) {
     case 'on':
       return `Full power is on: ${ceoName} works as you on ${ws}.`;
     case 'off':
-      return `Full power is off on ${ws}: run \`guildwise-runner ceo full-power on\` there. Until then ${ceoName} answers with restricted tools.`;
+      return `Full power is off on ${ws}: run \`${runnerCommandString(w, 'ceo full-power on')}\` there. Until then ${ceoName} answers with restricted tools.${runnerCommandHelp(w)}`;
     case 'unknown':
       return `${ws} is offline, so full power cannot be checked. Messages wait until it is back.`;
     default:
-      return `Add a workstation to talk to ${ceoName}.`;
+      return `Add a computer to talk to ${ceoName}.`;
   }
 }
 
 export function FullPowerLine({
   fullPower,
   ceoName,
+  workstationId = null,
 }: {
   fullPower: CeoChatStateDto['fullPower'];
   ceoName: string;
+  /** The CEO's workstation, for its own runner command. */
+  workstationId?: string | null;
 }) {
   const tone = fullPower.state === 'on' ? 'text-success-soft-fg' : 'text-warning-soft-fg';
+  const w = useWorkstationCli(workstationId);
   return (
     <p className={`text-xs ${tone}`} data-testid="full-power" data-state={fullPower.state}>
-      {fullPowerText(fullPower, ceoName)}
+      {fullPowerText(fullPower, ceoName, w)}
     </p>
+  );
+}
+
+/** The CEO's computer was removed: say so (never "offline") and offer the next step, choose a computer or add one. */
+export function CeoHomeNotice({
+  home,
+  ceoName,
+  waiting = false,
+}: {
+  home: CeoHomeDto | undefined;
+  ceoName: string;
+  /** Messages wait for a computer. */
+  waiting?: boolean;
+}) {
+  const canManage = useCanManageOrg();
+  if (home?.state !== 'removed') return null;
+  const removed = home.removedName ?? 'The computer';
+  return (
+    <Callout
+      tone="warning"
+      role="status"
+      data-testid="ceo-home-removed"
+      actions={
+        home.choices > 0 ? (
+          <Link to="/org/ceo?tab=workstations" className="text-sm font-medium underline">
+            Choose a computer
+          </Link>
+        ) : (
+          <Link to="/settings/computers" className="text-sm font-medium underline">
+            Add a computer
+          </Link>
+        )
+      }
+    >
+      {removed} was removed, so {ceoName} has no computer to work on.{' '}
+      {home.choices > 0
+        ? canManage
+          ? `Choose one of your computers for ${ceoName}.`
+          : `The Owner chooses a computer for ${ceoName}.`
+        : `Add a computer for ${ceoName}.`}
+      {waiting ? ` Your waiting messages are sent once ${ceoName} has a computer.` : ''}
+    </Callout>
   );
 }
 
@@ -53,18 +117,26 @@ export function QueuedBanner({
 }: {
   state: CeoChatStateDto | undefined;
   /** The workstation name from a live `chat.queued` message, before the state has refetched. */
-  notice: { workstationName?: string } | null;
+  notice: { workstationName?: string; removed?: boolean } | null;
 }) {
   const decide = useDecideQueuedTurn();
   const queued = state?.queued ?? [];
   if (queued.length === 0 && !notice) return null;
-  const ws = notice?.workstationName ?? state?.workstation?.name ?? 'its workstation';
-  const name = state?.agentName ?? 'The CEO';
+  const ws = notice?.workstationName ?? state?.workstation?.name ?? 'its computer';
+  const name = state?.agentName ?? DEFAULT_CEO_NAME;
+  // a removed computer never comes back: the removed notice (above the banner) says what to do instead
+  const removed = state?.home?.state === 'removed' || (!state?.home && !!notice?.removed);
   return (
     <div className="flex flex-col gap-2" data-testid="ceo-queued">
-      <Callout tone="info" role="status">
-        Queued: {name} answers when {ws} is back.
-      </Callout>
+      {removed ? (
+        <Callout tone="info" role="status">
+          Queued: {name} answers once {name} has a computer again.
+        </Callout>
+      ) : (
+        <Callout tone="info" role="status">
+          Queued: {name} answers when {ws} is back.
+        </Callout>
+      )}
       {queued
         .filter((q) => q.stale)
         .map((q) => (

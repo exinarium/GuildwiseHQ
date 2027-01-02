@@ -13,13 +13,15 @@ Sidebar, **Journeys**, **New journey** (Owners and Admins). Start from nothing o
 
 You can also start from an accounting or a law template. Each carries its industry.
 
+A journey can also start when someone fills in a public form: set it on the form's **Share** tab, under **When someone fills in this form**. **Make it live** in Describe an app sets this by itself when the journey's first step waits for its form.
+
 ## Waits and gates {#waits-gates}
 
 A **wait** pauses the journey for a length of time, a date on the record, a form from the client or a webhook event. Every wait has a deadline and one timeout action: remind and keep waiting, go to a named step, ask on the desk (**Extend**, **Continue now**, **Go to step**, **Cancel the journey**) or cancel. A **gate** asks a person, a role, the project owner or the organization Owner: **Approve**, or **Reject** with a note. Only the approver decides.
 
 ## Webhooks {#webhooks}
 
-The **Webhooks** panel creates addresses that start a journey or end a wait. The signing secret is shown once. Requests are checked on their signature before anything is read. A **webhook call** step calls a URL from your own workstation, which keeps the credentials.
+The **Webhooks** panel creates addresses that start a journey or end a wait. The signing secret is shown once. Requests are checked on their signature before anything is read. A **webhook call** step calls a URL from your own computer, which keeps the credentials.
 
 ## Run and follow an instance {#instances}
 

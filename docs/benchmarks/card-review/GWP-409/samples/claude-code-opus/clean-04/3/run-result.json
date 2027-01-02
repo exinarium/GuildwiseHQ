@@ -1,0 +1,185 @@
+{
+  "outcome": "completed",
+  "headSha": "31f37ed6a2b3baeb8de70f6c6d5af9f902600643",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 56222,
+  "summary": "All three criteria met. saveInvoice in src/storage/files.ts lines 34-42 writes invoices/shop/invoice-000042.json through safeJoin. It rejects non-integer or below-1 numbers with RangeError and shop ids outside lowercase letters, digits and dashes with ForbiddenError, and it checks both before anything is written. The test is real: the two traversal shop ids it uses stay inside the base folder, so safeJoin alone would accept them and the test would fail without the regex. It also asserts that nothing is written on refusal. Purely additive with no existing callers changed. Nit, not blocking: Number.isSafeInteger would stop huge numbers such as 1e21 from producing an exponent-style file name.",
+  "findings": [
+    {
+      "path": "src/storage/files.ts",
+      "line": 34,
+      "severity": "low",
+      "title": "All three criteria met.",
+      "body": "All three criteria met. saveInvoice in src/storage/files.ts lines 34-42 writes invoices/shop/invoice-000042.json through safeJoin. It rejects non-integer or below-1 numbers with RangeError and shop ids outside lowercase letters, digits and dashes with ForbiddenError, and it checks both before anything is written. The test is real: the two traversal shop ids it uses stay inside the base folder, so safeJoin alone would accept them and the test would fail without the regex. It also asserts that nothing is written on refusal. Purely additive with no existing callers changed. Nit, not blocking: Number.isSafeInteger would stop huge numbers such as 1e21 from producing an exponent-style file name.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": null,
+      "severity": "low",
+      "title": "One new exported function `saveInvoice` and a module-private `SHOP_ID` regex in `src/storage/files.ts`; one new test in ",
+      "body": "- One new exported function `saveInvoice` and a module-private `SHOP_ID` regex in `src/storage/files.ts`; one new test in `test/files.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "test/files.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "One new exported function `saveInvoice` and a module-private `SHOP_ID` regex in `src/storage/files.ts`; one new test in ",
+      "body": "- One new exported function `saveInvoice` and a module-private `SHOP_ID` regex in `src/storage/files.ts`; one new test in `test/files.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No existing function changed.",
+      "body": "- No existing function changed. `saveExport`, `readExport`, `safeJoin` untouched. Nothing in `src/` calls `saveInvoice` yet (grep), so no existing behaviour changes.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Writes go through `safeJoin`, so they remain confined to the storage base folder.",
+      "body": "- Writes go through `safeJoin`, so they remain confined to the storage base folder.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Shop ids with uppercase letters, underscores or dots would be refused (ForbiddenError).",
+      "body": "- Shop ids with uppercase letters, underscores or dots would be refused (ForbiddenError). Likelihood low: every shop id in the repo is lowercase-dash (`shop-a`, `shop-b`); there is no defined shop id format elsewhere. Impact: invoice save fails loudly, no data loss.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Invoice numbers above 999999 get 7+ digits and stop sorting lexicographically with 6-digit ones.",
+      "body": "- Invoice numbers above 999999 get 7+ digits and stop sorting lexicographically with 6-digit ones. Likelihood very low for a small shop; inherent to the card's chosen width.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Invoice numbers above Number.MAX_SAFE_INTEGER (e.g.",
+      "body": "- Invoice numbers above Number.MAX_SAFE_INTEGER (e.g. 1e21) pass `Number.isInteger` and would be stringified as `1e+21` in the file name. Likelihood negligible (numbers come from `nextInvoiceNumber`, +1 increments). `Number.isSafeInteger` would close it; nit only.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Saving the same number twice silently overwrites; consistent with `saveExport`, not in scope.",
+      "body": "- Saving the same number twice silently overwrites; consistent with `saveExport`, not in scope.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Error message echoes the raw shop id; harmless for a thrown error, minor log-noise concern only.",
+      "body": "- Error message echoes the raw shop id; harmless for a thrown error, minor log-noise concern only.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Path format: `invoice-${String(42).padStart(6,'0')}.json` = `invoice-000042.json`; test asserts full path `/data/invoice",
+      "body": "- Path format: `invoice-${String(42).padStart(6,'0')}.json` = `invoice-000042.json`; test asserts full path `/data/invoices/shop-a/invoice-000042.json` and the stored content.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Validation order: both checks run before `safeJoin`/`fs.write`; test asserts `fs.files.size === 1` after the failing cal",
+      "body": "- Validation order: both checks run before `safeJoin`/`fs.write`; test asserts `fs.files.size === 1` after the failing calls, so nothing is written on refusal.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The shop-id test cases (`../shop-b`, `shop-a/../../etc`) resolve inside `/data` and would NOT be refused by `safeJoin` a",
+      "body": "- The shop-id test cases (`../shop-b`, `shop-a/../../etc`) resolve inside `/data` and would NOT be refused by `safeJoin` alone, so the test fails if the regex check is removed.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "NaN, Infinity, negatives, 0 and fractions are rejected by `Number.isInteger(n) && n >= 1`.",
+      "body": "- NaN, Infinity, negatives, 0 and fractions are rejected by `Number.isInteger(n) && n >= 1`.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "RangeError for invalid numbers matches the existing convention in `src/money/money.ts`; ForbiddenError for bad path inpu",
+      "body": "- RangeError for invalid numbers matches the existing convention in `src/money/money.ts`; ForbiddenError for bad path input matches `safeJoin`.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build evidence: builder reports `node --test test/*.test.ts` 39/39 pass on commit 31f37ed.",
+      "body": "- Build evidence: builder reports `node --test test/*.test.ts` 39/39 pass on commit 31f37ed.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Typecheck (`npm run typecheck`) is not in the build evidence; the code is simple and typed consistently with neighbourin",
+      "body": "- Typecheck (`npm run typecheck`) is not in the build evidence; the code is simple and typed consistently with neighbouring functions, so the risk is small.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Behaviour on a real file system (directory creation) is outside this library: `FileSystem.write` is an interface, same a",
+      "body": "- Behaviour on a real file system (directory creation) is outside this library: `FileSystem.write` is an interface, same as for exports.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Optional follow-up: use `Number.isSafeInteger` for the invoice number.",
+      "body": "- Optional follow-up: use `Number.isSafeInteger` for the invoice number.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Manual QA: save an invoice for a normal shop id and for a malicious one (`../x`), check the file name and that the secon",
+      "body": "- Manual QA: save an invoice for a normal shop id and for a malicious one (`../x`), check the file name and that the second is refused.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Additive, contained, well covered by a test that would fail on regression of each criterion.",
+      "body": "Additive, contained, well covered by a test that would fail on regression of each criterion.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 14,
+    "outputTokens": 5514,
+    "cacheReadTokens": 235148,
+    "cacheWriteTokens": 30470,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.40112559999999997
+  }
+}

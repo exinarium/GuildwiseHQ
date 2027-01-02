@@ -90,7 +90,7 @@ export async function releaseStaleHolds(tx: Queryable, o: ReleaseOptions): Promi
       const note = `Closed by the system: ${what}; this is no longer needed.`;
       const done = await rows(
         tx,
-        `UPDATE desk_items SET status='answered', answer_option='acknowledged', answer=$2, answered_at=$3, updated_at=$3,
+        `UPDATE desk_items SET status='answered', answer_option='acknowledged', answer=$2, answered_at=$3, updated_at=$3, wait_reason=NULL, wait_since=NULL,
                 attention_trail = attention_trail || $4::jsonb
           WHERE id=$1 AND status='open' AND released_at IS NULL
           RETURNING id`,

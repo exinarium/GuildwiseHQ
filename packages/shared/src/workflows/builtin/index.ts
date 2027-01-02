@@ -8,6 +8,12 @@ import { codeWorkflowV5 } from './code-v5.ts';
 import { codeWorkflowV6 } from './code-v6.ts';
 import { codeWorkflowV7, DESIGN_GATE_STAGE } from './code-v7.ts';
 import { codeWorkflowV8 } from './code-v8.ts';
+import {
+  codeWorkflowV9,
+  DESIGN_REVIEW_AGENT_OUTCOMES,
+  DESIGN_REVIEW_STAGE,
+  DESIGN_REVIEW_TO_ADA,
+} from './code-v9.ts';
 import { feedWorkflowV1 } from './feed.ts';
 import { researchWorkflowV1 } from './research.ts';
 
@@ -20,7 +26,11 @@ export {
   codeWorkflowV6,
   codeWorkflowV7,
   codeWorkflowV8,
+  codeWorkflowV9,
   DESIGN_GATE_STAGE,
+  DESIGN_REVIEW_AGENT_OUTCOMES,
+  DESIGN_REVIEW_STAGE,
+  DESIGN_REVIEW_TO_ADA,
   feedWorkflowV1,
   researchWorkflowV1,
 };
@@ -35,6 +45,7 @@ export const BUILTIN_WORKFLOWS: readonly WorkflowDefinition[] = [
   codeWorkflowV6,
   codeWorkflowV7,
   codeWorkflowV8,
+  codeWorkflowV9,
   researchWorkflowV1,
   feedWorkflowV1,
   ...BUSINESS_WORKFLOWS,

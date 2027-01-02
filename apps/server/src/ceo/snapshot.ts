@@ -1,13 +1,18 @@
-import { deskMode, renderCeoData } from '@aom/shared';
+import { deskMode, involvementOf, renderCeoData, repairGround } from '@aom/shared';
+import { MAX_CONFLICT_ATTEMPTS } from '../commands/conflict-attempts.ts';
+import { devopsFollowFacts, lastFinishedRepair, runnerConnectedIn } from '../commands/devops-follow.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row, rows } from '../db/sql.ts';
 import { landedSql } from '../dispatcher/dependencies.ts';
 import { computeRecommendations } from '../hr/recommendations.ts';
 import { orgWorkstationSql } from '../queries/move-targets.ts';
 import { closeSupersededNotices } from './notice-supersede.ts';
+import { followedConflictRequests } from './operator-devops.ts';
 import { loadCeo } from './state.ts';
+import { wakeCounts } from './wake-counts.ts';
 
 const MAX_CHARS = 22_000; // about 6k tokens
+const DRAFT_CAP = 10; // newest drafts listed; the rest are counted in one line
 const clip = (s: unknown, n: number): string => {
   const t = String(s ?? '')
     .replace(/\s+/g, ' ')
@@ -33,6 +38,8 @@ export const SNAPSHOT_SECTIONS = [
   'signals',
   'hr',
   'ceo',
+  'devops',
+  'wakes',
 ] as const;
 
 /**
@@ -122,6 +129,30 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
       );
     if (cs.length)
       out.push(renderCeoData('Card titles', cs.map((c) => `${c.ref}: ${clip(c.title, 100)}`).join('\n')));
+    // Drafts: listed apart, capped, never counted as work in progress; nothing is added when there are none
+    const drafts = await rows(
+      ctx.pool,
+      `SELECT c.ref, c.title, c.card_type, c.created_at, count(*) OVER () AS total
+         FROM cards c JOIN projects p ON p.id=c.project_id AND p.status='active' AND p.paused_at IS NULL
+        WHERE c.org_id=$1 AND c.status='draft'
+        ORDER BY c.created_at DESC, c.number DESC LIMIT $2`,
+      [orgId, DRAFT_CAP],
+    );
+    if (drafts.length) {
+      const more = Number(drafts[0]!.total) - drafts.length;
+      out.push(
+        `## Draft cards (not started: not work in progress and not in the figures above; they wait to be specified)\n${drafts
+          .map((c) => `${c.ref} DRAFT ${c.card_type} age=${ago(c.created_at, now)}`)
+          .join('\n')}${
+          more > 0
+            ? `\n...and ${more} more draft${more === 1 ? '' : 's'}: find one with \`aom ceo search cards "<words or REF>"\``
+            : ''
+        }`,
+      );
+      out.push(
+        renderCeoData('Draft card titles', drafts.map((c) => `${c.ref}: ${clip(c.title, 80)}`).join('\n')),
+      );
+    }
   }
 
   if (want('shifts')) {
@@ -217,7 +248,7 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
     );
     const lines = ds.map(
       (d) =>
-        `item=${d.id} ${d.kind}${d.subkind ? `:${d.subkind}` : ''}${d.blocking ? ' BLOCKING' : ''}${d.pinned ? ' PINNED' : ''}${d.triage === 'pending' ? ' HELD' : ''}${d.recommended ? ' (you recommended)' : ''} age=${ago(d.created_at, now)} your_mode=${ceo ? deskMode(ceo.policy, d.kind, d.subkind) : '-'}`,
+        `item=${d.id} ${d.kind}${d.subkind ? `:${d.subkind}` : ''}${d.blocking ? ' BLOCKING' : ''}${d.pinned ? ' PINNED' : ''}${d.triage === 'pending' ? ' HELD' : ''}${d.recommended ? ' (you recommended)' : ''} age=${ago(d.created_at, now)} your_mode=${ceo ? deskMode(ceo.effectivePolicy, d.kind, d.subkind) : '-'}`,
     );
     out.push(`## Open desk items\n${lines.join('\n') || 'none'}`);
     if (ds.length)
@@ -356,6 +387,63 @@ export async function buildSnapshot(ctx: Ctx, orgId: string, section?: string): 
           tasks.map((t) => `${t.id.slice(0, 8)}: ${clip(t.title, 100)}`).join('\n'),
         ),
       );
+  }
+
+  if (want('devops') && ceo?.agentId) {
+    // Owner's Card 71: the DevOps requests you filed and have not closed, with what the server measures about each (the
+    // same facts the follow-up and the repair gate use), so you see whether a repair of yours would be accepted.
+    const reqs = await rows(
+      ctx.pool,
+      `SELECT r.*, c.ref AS card_ref FROM devops_requests r LEFT JOIN cards c ON c.id = r.card_id
+        WHERE r.org_id=$1 AND r.origin='ceo' AND r.requested_by_kind='agent' AND r.requested_by_id=$2
+          AND r.ada_closed_at IS NULL AND r.created_at > $3::timestamptz - interval '14 days'
+        ORDER BY r.created_at LIMIT 20`,
+      [orgId, ceo.agentId, now],
+    );
+    const connected = runnerConnectedIn(ctx.services.runners);
+    const lines: string[] = [];
+    for (const r of reqs) {
+      const facts = await devopsFollowFacts(ctx.pool, r, connected, now);
+      const g = repairGround(facts, now);
+      const repaired = lastFinishedRepair(r.ada_repairs);
+      lines.push(
+        `request=${r.id} status=${r.status}${r.card_ref ? ` card=${r.card_ref}` : ''} age=${ago(r.created_at, now)} last_progress=${facts.lastProgressAt.toISOString()} (${ago(facts.lastProgressAt, now)} ago) ground=${g ? `${g.ground} (${g.why}): repair allowed` : 'none: follow DevOps, a repair is refused'}${repaired ? ` your_repair=${repaired.action}:${repaired.decision}` : ''}`,
+      );
+    }
+    out.push(
+      `## Your DevOps requests not closed yet (close each with devops-close; repair only where a ground is shown)\n${lines.join('\n') || 'none'}`,
+    );
+    if (reqs.length)
+      out.push(
+        renderCeoData(
+          'Your DevOps request texts',
+          reqs.map((r) => `${String(r.id).slice(0, 8)}: ${clip(r.summary, 140)}`).join('\n'),
+        ),
+      );
+    // At Hands-off you also follow the conflict requests the server opens for your organization's cards; the server
+    // closes them as yours when it sees the result. Their brief texts are not shown.
+    if (involvementOf(ceo.policy).level === 'hands_off') {
+      const conflicts = (await followedConflictRequests(ctx.pool, orgId, now)).slice(0, 20);
+      const conflictLines: string[] = [];
+      for (const r of conflicts) {
+        const facts = await devopsFollowFacts(ctx.pool, r, connected, now);
+        const g = repairGround(facts, now);
+        conflictLines.push(
+          `request=${r.id} status=${r.status} card=${r.card_ref} attempt=${Number(r.attempt ?? 1)}/${MAX_CONFLICT_ATTEMPTS} age=${ago(r.created_at, now)} last_progress=${facts.lastProgressAt.toISOString()} (${ago(facts.lastProgressAt, now)} ago) ground=${g ? g.ground : 'none'}; repair: not for conflict requests`,
+        );
+      }
+      out.push(
+        `## Conflict requests you follow (Hands-off: the server opens them, you close them)\n${conflictLines.join('\n') || 'none'}`,
+      );
+    }
+  }
+
+  if (want('wakes')) {
+    // How often you were woken, and how often a known condition was held back (GWP-601).
+    const counts = await wakeCounts(ctx.pool, orgId, new Date(now.getTime() - 48 * 3_600_000));
+    out.push(
+      `## Wakes in the last 48 hours, by reason\n${counts.map((c) => `${c.reason} woken ${c.woken} held ${c.held}`).join('\n') || 'none'}`,
+    );
   }
 
   const text = out.join('\n\n');

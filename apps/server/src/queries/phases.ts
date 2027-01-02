@@ -191,7 +191,7 @@ async function detail(
   const members = (await memberRows(db, p.id)).map(memberDto);
   const tasks = await rows(
     db,
-    'SELECT id, kind, status, note, created_at FROM ba_tasks WHERE phase_id=$1 ORDER BY created_at, id',
+    'SELECT id, kind, status, note, created_at, wait_reason, wait_since FROM ba_tasks WHERE phase_id=$1 ORDER BY created_at, id',
     [p.id],
   );
   return {
@@ -217,6 +217,8 @@ async function detail(
       status: t.status,
       note: t.note,
       createdAt: iso(t.created_at) as string,
+      waitReason: t.status === 'queued' && t.wait_reason === 'shift_limit' ? 'shift_limit' : null,
+      waitSince: t.status === 'queued' && t.wait_reason === 'shift_limit' ? iso(t.wait_since) : null,
     })),
     projectKey: p.project_key,
   };

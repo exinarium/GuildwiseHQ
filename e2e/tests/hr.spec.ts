@@ -4,6 +4,7 @@ import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
 import { ADMIN, BASE_URL, HR, HRGUEST, paths } from '../support/env.ts';
 import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 
 // M9: HR board, track record, metrics, recommendations (docs/PLAN.md M9 AC). One owner with a mock runner, a builder on
 // Opus and a reviewer, project HRB on the toy repo. Cards stop at the Test queue (no tester is hired), so every number
@@ -132,20 +133,27 @@ test('setup: a paired mock runner, project HRB on the toy repo, a senior reviewe
     },
   });
   expect(rae.status(), await rae.text()).toBe(201);
+  // A tester who stays paused: with nobody of the role on the team the reviewer would stand in and test, so cards would
+  // go on past Test. A hired but paused tester keeps them in the Test queue, as this spec counts build and review only.
+  const tess = await api.post('/api/agents', {
+    data: { name: 'Tess', roleKey: 'tester', seniority: 'senior', workstationId, projectId, runtime: 'mock' },
+  });
+  expect(tess.status(), await tess.text()).toBe(201);
+  await q(`UPDATE agents SET paused_at=now() WHERE name='Tess'`);
 
   // Hire the builder from the HR board: themed name generator, then the model typed in.
   await page.goto('/agents');
-  await expect(page.getByRole('heading', { name: 'Agents' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^Manage the team$/ }).first()).toBeVisible();
   await page.getByRole('button', { name: 'Hire agent' }).first().click();
   const form = page.getByRole('form', { name: 'Hire agent' });
   await form.getByLabel('Role', { exact: true }).selectOption({ label: 'Builder' });
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Model').fill('opus');
   await form.getByLabel('Name theme').selectOption('birds');
-  const chip = form.getByTestId('name-suggestions').getByRole('button').first();
-  await expect(chip).toBeVisible();
   const birds = ['Heron', 'Kestrel', 'Wren', 'Osprey', 'Finch', 'Plover'];
-  expect(birds).toContain(await chip.innerText());
+  const chip = form.getByTestId('name-suggestions').getByRole('button').first();
+  // Before the names have loaded the first button is "More": wait for a real name.
+  await expect(chip).toHaveText(new RegExp(`^(${birds.join('|')})$`));
   await form.getByLabel('Name', { exact: true }).fill('Bea');
   await form.getByRole('button', { name: 'Hire', exact: true }).click();
   await expect(agentCard('Bea')).toBeVisible();
@@ -331,7 +339,8 @@ test('applying the standing-order recommendation puts an approval on the desk; a
       'the standing order proposal on the desk',
       () =>
         q<{ id: string; status: string; kind: string; body: string; project_id: string | null }>(
-          `SELECT id, status, kind, body, project_id FROM desk_items WHERE subkind='standing_order'`,
+          `SELECT id, status, kind, body, project_id FROM desk_items WHERE subkind='standing_order' AND org_id=$1`,
+          [orgId],
         ),
       (r) => r.length === 1,
       10_000,
@@ -341,8 +350,7 @@ test('applying the standing-order recommendation puts an approval on the desk; a
   await expect(page.getByTestId('rec-rework_reason')).toHaveCount(0);
 
   await page.goto('/desk');
-  const card = page.getByRole('article', { name: /Add a standing order/ });
-  await expect(card).toBeVisible();
+  const card = await openDeskItem(page, /^Add a standing order/);
   await card
     .getByLabel('Standing order (editable)')
     .fill('Always walk through every acceptance criterion before you hand off.');

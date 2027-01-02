@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import type { APIRequestContext } from '@playwright/test';
 import { q, waitFor } from '../../support/db.ts';
 import { BASE_URL, E2E_DIR, paths, ROOT } from '../../support/env.ts';
-import { addRepoRoot, pairRunner } from '../../support/runner.ts';
+import { addRepoRoot, pairRunner, runnerToolchainsDir } from '../../support/runner.ts';
 import { devopsAgentOf, pairingCode } from './flow.ts';
 import { gateDirOf, initGates, release, waitReached } from './gates.ts';
 import { assertLoopback } from './guards.ts';
@@ -105,6 +105,9 @@ function bundledHost(): string {
     banner: {
       js: "import { createRequire as __aomCreateRequire } from 'node:module'; const require = __aomCreateRequire(import.meta.url);",
     },
+    // the runner code inlines src/aom/aom-cli.ts (the direct-model aom tool): its entry check must not start the CLI
+    // here, exactly as in the runner's own bundle (tsup.config.ts)
+    define: { __AOM_CLI_ENTRY__: 'false' },
     logLevel: 'error',
   });
   return join(out, 'host.mjs');
@@ -204,6 +207,7 @@ async function launch(o: LaunchOptions): Promise<Host> {
     ...(o.identity === false ? { GIT_CONFIG_GLOBAL: '/dev/null' } : {}),
     AOM_RUNNER_HOME: home,
     AOM_RUNNER_POLICY_DIR: policyDir,
+    AOM_RUNNER_TOOLCHAINS_ROOT: runnerToolchainsDir(home),
     AOM_RUNNER_MOCK: '1',
     AOM_ALLOW_LOCAL_REMOTES: '1',
     AOM_MOCK_STEP_MS: process.env.AOM_MOCK_STEP_MS ?? '200',
@@ -321,6 +325,7 @@ export function runnerCli(
     XDG_CONFIG_HOME: join(fakeHome, '.config'),
     AOM_RUNNER_HOME: h.home,
     AOM_RUNNER_POLICY_DIR: h.policyDir,
+    AOM_RUNNER_TOOLCHAINS_ROOT: runnerToolchainsDir(h.home),
     AOM_RUNNER_MOCK: '1',
     NO_COLOR: '1',
   });

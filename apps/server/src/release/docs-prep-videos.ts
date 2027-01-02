@@ -3,13 +3,13 @@ import { projectScope, SYSTEM_ACTOR } from '../commands/common.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
+import { registerPhaseTasksFinisher } from './docs-prep-finishers.ts';
 import type { ServerPhaseOutcome } from './docs-prep-phases.ts';
 import {
   failedNewVideos,
   newVideoTasks,
   phaseTasks,
   queueReleasePrepTasks,
-  registerPhaseTasksFinisher,
   taskFailureText,
 } from './docs-prep-tasks.ts';
 

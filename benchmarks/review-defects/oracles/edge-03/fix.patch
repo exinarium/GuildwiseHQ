@@ -1,0 +1,37 @@
+diff --git a/src/reports/sales.ts b/src/reports/sales.ts
+index e54c78f..d7d92c7 100644
+--- a/src/reports/sales.ts
++++ b/src/reports/sales.ts
+@@ -21,10 +21,30 @@ export function totalSales(orders: readonly Order[], currency: Currency): Money
+   );
+ }
+ 
++function zoneOffsetMs(instant: number, timeZone: string): number {
++  const parts = new Intl.DateTimeFormat('en-US', {
++    timeZone,
++    hourCycle: 'h23',
++    year: 'numeric',
++    month: 'numeric',
++    day: 'numeric',
++    hour: 'numeric',
++    minute: 'numeric',
++    second: 'numeric',
++  }).formatToParts(new Date(instant));
++  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
++  return Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second')) - instant;
++}
++
++function startOfDay(day: string, timeZone: string): number {
++  const utcMidnight = Date.parse(`${day}T00:00:00Z`);
++  return utcMidnight - zoneOffsetMs(utcMidnight - zoneOffsetMs(utcMidnight, timeZone), timeZone);
++}
++
+ /** Paid sales of one calendar day (YYYY-MM-DD) of the shop. */
+ export function salesForDay(orders: readonly Order[], day: string, timeZone: string, currency: Currency): DaySales {
+-  const start = Date.parse(`${day}T00:00:00Z`);
+-  const end = start + DAY_MS;
++  const start = startOfDay(day, timeZone);
++  const end = startOfDay(new Date(Date.parse(`${day}T00:00:00Z`) + DAY_MS).toISOString().slice(0, 10), timeZone);
+   const ofDay = paidOrders(orders, currency).filter(
+     (o) => o.createdAt.getTime() >= start && o.createdAt.getTime() < end,
+   );

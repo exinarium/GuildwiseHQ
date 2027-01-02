@@ -67,6 +67,7 @@ const identityOf = (a: AppRow): SelectedAppState['identity'] => ({
   botEmail: a.commit_email ?? '',
   instance: appInstance(a.app_id, a.installation_id),
   host: a.host,
+  ...(a.bot_login ? { botLogin: a.bot_login } : {}),
 });
 
 /** The selected references with their integration rows, removed ones included (an id with no row counts as removed). */
@@ -145,7 +146,7 @@ export async function trackerAppForPoll(
   if (!(await canTrackerPostAs(db, workstationId)))
     throw conflict(
       'runner_too_old',
-      `Update the runner on this workstation so it can poll GitHub as the GitHub App ${trackerApp.label}.`,
+      `Update the Guildwise app on this computer so it can poll GitHub as the GitHub App ${trackerApp.label}.`,
     );
   return { trackerApp };
 }

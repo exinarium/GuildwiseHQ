@@ -83,6 +83,31 @@ describe('claude_signed_in with a dedicated runner user', () => {
   });
 });
 
+describe('sign_in_runner_user on a Mac (the runner signs in on the terminal itself)', () => {
+  it('starts the runner connect once and never the hand-made token paste, with no failure before it', () => {
+    const { runnerHome } = homes();
+    const mac = [
+      dedicated(runnerHome),
+      'uname() { echo Darwin; }',
+      'interactive() { return 0; }',
+      'detect_ai_signins() { :; }',
+      'choose_ai_provider() { return 1; }',
+      'connect_supported() { return 0; }',
+    ].join('\n');
+    const r = runSh(setup, `${mac}\nsign_in_runner_user`, { os: 'macos' });
+    const all = `${r.stdout}${r.stderr}`;
+    // the connect runs on the terminal (`</dev/tty`); with no terminal in the test the shell refuses the redirect, and
+    // the only line is the connect branch's own "later" step
+    const connects = r.log.split('\n').filter((l) => l.startsWith('runner connect ai --terminal')).length;
+    expect(connects <= 1).toBe(true);
+    expect(connects === 1 || all.includes('guildwise-runner connect ai --terminal')).toBe(true);
+    expect(r.log).not.toContain('setup-token');
+    expect(all).not.toContain('Paste the token Claude showed');
+    expect(all).not.toContain('claude setup-token');
+    expect(all).not.toMatch(/Could not save the token|without a token/);
+  });
+});
+
 describe("claude_signed_in in the account's own mode (unchanged)", () => {
   const current = 'RUNNER_AS=""; RUNNER_HOME="${HOME}"';
   it('own credentials, an environment key or nothing', () => {

@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { JourneyDefinition, JourneyGateStep } from '@aom/shared';
-import { deadlineOf } from '@aom/shared';
+import { DESK_DEFAULT_NOTE, deadlineOf } from '@aom/shared';
 import { advanceIn, ev, loadDefinition, lockInstance } from '../commands/journey-runtime.ts';
 import type { Ctx } from '../context.ts';
 import { one, type Row } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
-import { badRequest, conflict, HttpError, notFound } from '../errors.ts';
+import { conflict, HttpError, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
 import { mayDecideGate, resolveJourneyApprover } from './approvers.ts';
 import { deskQuestion, resolveDeskEvent } from './desk.ts';
@@ -16,7 +16,7 @@ const GATE_OPTIONS = [
   {
     id: 'reject',
     label: 'Reject',
-    description: 'Stop here: the journey follows its reject handoff. A note is required.',
+    description: 'Stop here: the journey follows its reject handoff. A note is optional.',
   },
 ];
 
@@ -88,8 +88,8 @@ export async function decideGate(
   decision: 'approved' | 'rejected',
   note?: string,
 ): Promise<void> {
-  const text = note?.trim();
-  if (decision === 'rejected' && !text) throw badRequest('note_required', 'Say why you reject.');
+  // a note is optional: a reject without one records the fixed default text
+  const text = note?.trim() || (decision === 'rejected' ? DESK_DEFAULT_NOTE.reject : undefined);
   await withAppendTx(ctx.pool, async (tx) => {
     const w = await one(tx, `SELECT * FROM journey_waits WHERE id=$1 AND kind='gate' FOR UPDATE`, [waitId]);
     if (!w) throw notFound('gate not found');

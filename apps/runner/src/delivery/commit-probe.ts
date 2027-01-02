@@ -40,7 +40,7 @@ export async function probeCommit(
     message: message.slice(0, 500),
   });
   const repo = await deps.findRepo(msg.remoteUrlNormalized);
-  if (!repo) return fail('no_clone', 'this workstation has no clone of the repository');
+  if (!repo) return fail('no_clone', 'this computer has no clone of the repository');
   const branch = msg.branch;
   if (branch !== null && !SAFE_BRANCH.test(branch))
     return fail('no_branch', `"${branch}" is not a branch name`);

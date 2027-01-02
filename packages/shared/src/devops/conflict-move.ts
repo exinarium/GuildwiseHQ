@@ -23,5 +23,15 @@ export const ConflictMoveSchema = z.object({
   reason: z.string().max(2000).optional(),
   refusedBy: z.enum(['guard', 'check', 'other']).optional(),
   checksNotRun: z.array(CheckNotRunSchema).max(20).default([]),
+  /** The safe lint/format fixes the runner committed on top of the resolution (absent: none). */
+  autoFix: z
+    .object({
+      sha: z.string().max(64),
+      files: z.array(z.string().max(500)).max(50),
+      fixes: z.number().int().min(0),
+    })
+    .optional(),
+  /** How many times format/lint findings went back to the DevOps shift before this result (absent: none). */
+  returnedToShift: z.number().int().min(0).max(20).optional(),
 });
 export type ConflictMove = z.infer<typeof ConflictMoveSchema>;

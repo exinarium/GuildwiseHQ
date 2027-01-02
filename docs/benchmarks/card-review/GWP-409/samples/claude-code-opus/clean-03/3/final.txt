@@ -1,0 +1,16 @@
+I approved SHOP-338 with a score of 5 and rated the risk medium. I only read the code; I didn't build it or run the tests. The builder reports 39 of 39 tests passing on commit 29cfc3c.
+
+- **The change:** one line in `src/accounts/permissions.ts:9` lets the viewer role list and read orders. Refunds are still not allowed for viewers.
+- **Acceptance criteria:** all three are met.
+  - Viewers can list and read their own shop's orders.
+  - Viewers still get a 403 on refund.
+  - Users from another shop are still refused, because both order handlers check shop membership before the role, for every role.
+- **Tests:** the builder only added checks, without editing any existing ones. The new checks cover viewers listing and reading orders, a viewer from another shop being refused, and viewers still being blocked from exports. One small gap: a viewer from another shop opening a single order isn't tested directly. The same shop-membership check is already tested on that page with an owner from another shop.
+- **Why medium risk:** viewers now see the full order detail, including the customer's name. That matches what the card asks for, but it gives the accountants' accounts access to customer personal data. The owner should confirm that's intended. The change is in the permissions file, so the system will flag it for a second review and the owner's approval anyway.
+
+For manual testing, I asked whoever tests by hand to sign in as a viewer and check four things:
+- The order list and one order in their own shop open normally.
+- A refund is refused.
+- The order list and an order in another shop are both refused.
+
+The checklist and risk analysis are in my scratch directory as `checklist-SHOP-338.json` and `risk-SHOP-338.md`.

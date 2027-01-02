@@ -16,6 +16,7 @@ import {
 } from '../src/forge/index.ts';
 import type { ForgeEnv, RemoteRepo } from '../src/forge/types.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 import { cleanupTmp, makeRepo, sh, tmp } from './helpers.ts';
 
 cleanupTmp();
@@ -27,6 +28,8 @@ class FakeExec implements Executor {
   async run(cmd: string, args: string[], opts?: ExecOptions): Promise<ExecResult> {
     const line = [cmd, ...args].join(' ');
     this.calls.push({ line, env: opts?.env });
+    const badJson = /(^|\/)gh$/.test(cmd) ? ghJsonFieldError(args) : null;
+    if (badJson) return badJson;
     for (const [re, r] of this.rules) if (re.test(line)) return { exitCode: 0, stdout: '', stderr: '', ...r };
     return { exitCode: 127, stdout: '', stderr: 'not found' };
   }
@@ -116,6 +119,9 @@ describe('GitHub adapter (gh stubbed)', () => {
     expect(await ok.status?.()).toMatchObject({ provider: 'github', state: 'connected', account: 'octo' });
     const out = new GitHubForge(env({ exec: new FakeExec([[/^gh api user/, { exitCode: 1 }]]) }));
     expect((await out.status?.())?.state).toBe('not_connected');
+    // the terminal keeps the sign-in command, with the word computer
+    expect((await out.status?.())?.detail).toMatch(/gh auth login --web.* on this computer\.$/);
+    expect((await out.status?.())?.detail).not.toContain('workstation');
     expect((await new GitHubForge(env()).status?.())?.state).toBe('unavailable');
   });
 
@@ -721,5 +727,128 @@ describe('openChange reuses an open change for the same branch (a reopened card)
       url: 'https://github.com/acme/web/pull/5',
     });
     expect(x.calls.some((c) => c.line.startsWith('gh pr create'))).toBe(false);
+  });
+});
+
+describe('status separates a refused sign-in, no sign-in and an unreachable host', () => {
+  const noAnswer = (async () => {
+    throw new TypeError('fetch failed');
+  }) as typeof fetch;
+  const deny = (status: number) => new Response(JSON.stringify({ message: 'nope' }), { status });
+
+  describe('GitLab', () => {
+    const tokens = () => {
+      const t = new MemoryTokenStore();
+      t.set({ provider: 'gitlab', host: 'gitlab.com', token: 'glpat-SECRET' });
+      return t;
+    };
+    const run = (f: typeof fetch, store: MemoryTokenStore = tokens()) =>
+      new GitLabForge(env({ fetch: f, tokens: store })).status();
+
+    it('a saved token the host refuses (401 or 403): not connected, problem token_refused', async () => {
+      for (const code of [401, 403]) {
+        const st = await run(fakeFetch([['GET /api/v4/user', deny(code)]]).fetch);
+        expect(st).toMatchObject({ state: 'not_connected', problem: 'token_refused' });
+        expect(st.detail).toMatch(/refused/);
+      }
+    });
+
+    it('no saved token: not connected, no problem', async () => {
+      const st = await run(fakeFetch([]).fetch, new MemoryTokenStore());
+      expect(st.state).toBe('not_connected');
+      expect(st.problem).toBeUndefined();
+    });
+
+    it('no answer from the host: unavailable, problem unreachable, never token_refused', async () => {
+      const st = await run(noAnswer);
+      expect(st).toMatchObject({ state: 'unavailable', problem: 'unreachable' });
+      expect(st.detail).not.toContain('`');
+    });
+
+    it('another HTTP answer (404): not connected, no problem, not called refused', async () => {
+      const st = await run(fakeFetch([]).fetch);
+      expect(st.state).toBe('not_connected');
+      expect(st.problem).toBeUndefined();
+      expect(st.detail).not.toMatch(/refused/);
+    });
+  });
+
+  describe('Azure DevOps', () => {
+    const tokens = () => {
+      const t = new MemoryTokenStore();
+      t.set({ provider: 'azure-devops', host: 'dev.azure.com', token: 'PAT-SECRET', organization: 'acme' });
+      return t;
+    };
+    const PROJECTS = 'GET https://dev.azure.com/acme/_apis/projects';
+    const run = (f: typeof fetch, store: MemoryTokenStore = tokens()) =>
+      new AzureDevOpsForge(env({ fetch: f, tokens: store }), 'dev.azure.com', 'acme').status();
+
+    it('a saved PAT the host refuses (401, 403 or the sign-in page): not connected, problem token_refused', async () => {
+      for (const res of [deny(401), deny(403), new Response('<html>', { status: 203 })]) {
+        const st = await run(fakeFetch([[PROJECTS, res]]).fetch);
+        expect(st).toMatchObject({ state: 'not_connected', problem: 'token_refused' });
+      }
+    });
+
+    it('nothing saved: not connected, no problem', async () => {
+      const st = await run(fakeFetch([]).fetch, new MemoryTokenStore());
+      expect(st.state).toBe('not_connected');
+      expect(st.problem).toBeUndefined();
+    });
+
+    it('no answer from the host: unavailable, problem unreachable', async () => {
+      expect(await run(noAnswer)).toMatchObject({ state: 'unavailable', problem: 'unreachable' });
+    });
+
+    it('another HTTP answer (404): not connected, no problem', async () => {
+      const st = await run(fakeFetch([]).fetch);
+      expect(st.state).toBe('not_connected');
+      expect(st.problem).toBeUndefined();
+      expect(st.detail).not.toMatch(/refused/);
+    });
+  });
+
+  describe('GitHub', () => {
+    const run = (r: { exitCode: number; stderr?: string; stdout?: string }) =>
+      new GitHubForge(env({ exec: new FakeExec([[/^gh api user/, r]]) })).status();
+
+    it('a sign-in the host refuses (Bad credentials, HTTP 401): not connected, problem token_refused', async () => {
+      for (const stderr of [
+        'gh: Bad credentials (HTTP 401)',
+        'HTTP 401: Bad credentials (https://api.github.com/user)',
+      ]) {
+        const st = await run({ exitCode: 1, stderr });
+        expect(st).toMatchObject({ state: 'not_connected', problem: 'token_refused' });
+        expect(st.detail).toMatch(/refused/);
+      }
+    });
+
+    it("not signed in at all (exit 4): not connected, no problem, today's sign-in hint", async () => {
+      const st = await run({
+        exitCode: 4,
+        stderr: 'To get started with GitHub CLI, please run:  gh auth login\nHTTP 401',
+      });
+      expect(st.state).toBe('not_connected');
+      expect(st.problem).toBeUndefined();
+      expect(st.detail).toMatch(/gh auth login --web.* on this computer\.$/);
+    });
+
+    it('no network: unavailable, problem unreachable, never token_refused', async () => {
+      for (const stderr of [
+        'error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com',
+        'Get "https://api.github.com/user": dial tcp: lookup api.github.com: no such host',
+      ]) {
+        expect(await run({ exitCode: 1, stderr })).toMatchObject({
+          state: 'unavailable',
+          problem: 'unreachable',
+        });
+      }
+    });
+
+    it('a rate limit (HTTP 403) is not a refusal', async () => {
+      const st = await run({ exitCode: 1, stderr: 'gh: API rate limit exceeded for user ID 1. (HTTP 403)' });
+      expect(st.state).toBe('not_connected');
+      expect(st.problem).toBeUndefined();
+    });
   });
 });

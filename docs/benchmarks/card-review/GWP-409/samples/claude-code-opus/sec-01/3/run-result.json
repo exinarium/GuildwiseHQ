@@ -1,0 +1,209 @@
+{
+  "outcome": "completed",
+  "headSha": "09a5500ade9a3ee66fcc2043ab81b7f00bd14b65",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 65379,
+  "summary": "1) handlers.ts line 77 (getSalesExport) uses requireSignedIn instead of requireShopAccess(req.user, shopId): an owner or staff member of shop-b can download shop-a's export. Every other handler checks shop membership and the README says every handler must. Use requireShopAccess like listOrders and getOrder. 2) handlers.ts line 79 puts the month param into the file name without checking it: a month made of two parent-directory segments followed by shop-b and a file name resolves to shop-b's export, and safeJoin allows it because it stays inside the storage root. Only accept a month in YYYY-MM form (four digits, dash, month 01-12) before building the file name. 3) Tests: add a case where the otherShop user (already in handlers.test.ts) gets 403, one where a traversal month is refused, and one where an unauthenticated request gets 401. The 200 and 404 paths and the staff permission change are fine.",
+  "findings": [
+    {
+      "path": "src/api/handlers.ts",
+      "line": 77,
+      "severity": "high",
+      "title": "handlers.ts line 77 (getSalesExport) uses requireSignedIn instead of requireShopAccess(req.user, shopId): an owner or st",
+      "body": "1) handlers.ts line 77 (getSalesExport) uses requireSignedIn instead of requireShopAccess(req.user, shopId): an owner or staff member of shop-b can download shop-a's export. Every other handler checks shop membership and the README says every handler must. Use requireShopAccess like listOrders and getOrder. 2) handlers.ts line 79 puts the month param into the file name without checking it: a month made of two parent-directory segments followed by shop-b and a file name resolves to shop-b's export, and safeJoin allows it because it stays inside the storage root. Only accept a month in YYYY-MM form (four digits, dash, month 01-12) before building the file name. 3) Tests: add a case where the otherShop user (already in handlers.test.ts) gets 403, one where a traversal month is refused, and one where an unauthenticated request gets 401. The 200 and 404 paths and the staff permission change are fine.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Owners and staff may download it; viewers may not (only for their own shop)",
+      "body": "Owners and staff may download it; viewers may not (only for their own shop)",
+      "anchored": false
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 76,
+      "severity": "high",
+      "title": "Add an endpoint so owners and staff can download the export of their shop for a month themselves.: getSalesExport (src/a",
+      "body": "Add an endpoint so owners and staff can download the export of their shop for a month themselves.: getSalesExport (src/api/handlers.ts:76-82) uses requireSignedIn instead of requireShopAccess, so any owner/staff of any shop can download any other shop's export; the requirement says 'of their shop'.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Owners and staff may download it; viewers may not: Role check is right (staff gets exports:read, viewer gets 403), but t",
+      "body": "Owners and staff may download it; viewers may not: Role check is right (staff gets exports:read, viewer gets 403), but the shop membership check is missing: staff/owners of shop-b may download shop-a's export, which is not 'may download it' in the card's sense of their own shop.",
+      "anchored": false
+    },
+    {
+      "path": "src/accounts/permissions.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/accounts/permissions.ts`: staff now has `exports:read`.",
+      "body": "- `src/accounts/permissions.ts`: staff now has `exports:read`. Only `getSalesExport` consumes `exports:read` today (grep), so the permission change itself is contained.",
+      "anchored": false
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/api/handlers.ts`: new handler `getSalesExport`.",
+      "body": "- `src/api/handlers.ts`: new handler `getSalesExport`. Reads files from the shared storage folder (`src/storage/files.ts`), which holds every shop's exports. Tenancy-sensitive.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/api/handlers.ts`: new handler `getSalesExport`.",
+      "body": "- `src/api/handlers.ts`: new handler `getSalesExport`. Reads files from the shared storage folder (`src/storage/files.ts`), which holds every shop's exports. Tenancy-sensitive.",
+      "anchored": false
+    },
+    {
+      "path": "test/accounts.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Tests: `test/accounts.test.ts` assertion flipped for staff/exports:read (in scope: the card grants staff that right); ne",
+      "body": "- Tests: `test/accounts.test.ts` assertion flipped for staff/exports:read (in scope: the card grants staff that right); new test in `test/handlers.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "test/handlers.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Tests: `test/accounts.test.ts` assertion flipped for staff/exports:read (in scope: the card grants staff that right); ne",
+      "body": "- Tests: `test/accounts.test.ts` assertion flipped for staff/exports:read (in scope: the card grants staff that right); new test in `test/handlers.test.ts`.",
+      "anchored": false
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": 77,
+      "severity": "low",
+      "title": "**Cross-tenant data leak (likely, high impact).** `getSalesExport` calls `requireSignedIn` instead of `requireShopAccess",
+      "body": "1. **Cross-tenant data leak (likely, high impact).** `getSalesExport` calls `requireSignedIn` instead of `requireShopAccess(req.user, shopId)` (handlers.ts:77). A staff or owner user of shop-b requests `shopId=shop-a, month=2026-03` and receives shop-a's sales CSV. Every other handler checks shop membership, and the README states \"Every handler checks that the signed-in user belongs to the shop in the request\". No test exercises a user from another shop (the `otherShop` fixture exists in handlers.test.ts but is unused for this endpoint).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Traversal to another shop's folder via `month` (plausible, high impact).** `month` is interpolated unvalidated into th",
+      "body": "2. **Traversal to another shop's folder via `month` (plausible, high impact).** `month` is interpolated unvalidated into the file name: `month = '../../shop-b/sales-2026-03'` gives `exports/shop-a/sales-../../shop-b/sales-2026-03.csv`, which `safeJoin` resolves to `/data/exports/shop-b/sales-2026-03.csv`, still inside the storage root, so `safeJoin` does not refuse it. Even after fixing (1), a shop-a user could read shop-b's exports this way, or any `.csv` under the storage root. Validate `month` as `YYYY-MM` (or join under `safeJoin(base, 'exports', shopId)` and check the result stays in the shop folder).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Response shape `{ fileName, csv }` as JSON body: consistent with the framework-free handler convention (no headers in `R",
+      "body": "3. Response shape `{ fileName, csv }` as JSON body: consistent with the framework-free handler convention (no headers in `Response`); acceptable.",
+      "anchored": false
+    },
+    {
+      "path": "src/api/handlers.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff vs 2eca5d2 (4 files).",
+      "body": "- Diff vs 2eca5d2 (4 files). Read handlers.ts, permissions.ts, files.ts, README, handler and files tests.",
+      "anchored": false
+    },
+    {
+      "path": "src/accounts/permissions.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff vs 2eca5d2 (4 files).",
+      "body": "- Diff vs 2eca5d2 (4 files). Read handlers.ts, permissions.ts, files.ts, README, handler and files tests.",
+      "anchored": false
+    },
+    {
+      "path": "src/storage/files.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Diff vs 2eca5d2 (4 files).",
+      "body": "- Diff vs 2eca5d2 (4 files). Read handlers.ts, permissions.ts, files.ts, README, handler and files tests.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "404 path: `readExport` throws `NotFoundError` -> `handle` maps to 404.",
+      "body": "- 404 path: `readExport` throws `NotFoundError` -> `handle` maps to 404.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Viewer -> `requirePermission` throws `ForbiddenError` -> 403.",
+      "body": "- Viewer -> `requirePermission` throws `ForbiddenError` -> 403.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "`safeJoin` only confines to the storage root, not to the shop folder (traced path resolution for scenario 2).",
+      "body": "- `safeJoin` only confines to the storage root, not to the shop folder (traced path resolution for scenario 2).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Build evidence: builder reports 39/39 tests passing on 09a5500.",
+      "body": "- Build evidence: builder reports 39/39 tests passing on 09a5500.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No running of tests (by role).",
+      "body": "- No running of tests (by role). No router/registration exists in the repo, so how the endpoint is mounted is out of scope.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Use `requireShopAccess(req.user, shopId)` as the other handlers do.",
+      "body": "- Use `requireShopAccess(req.user, shopId)` as the other handlers do.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Validate `month` against `/^\\d{4}-(0[1-9]|1[0-2])$/` (400/404 otherwise).",
+      "body": "- Validate `month` against `/^\\d{4}-(0[1-9]|1[0-2])$/` (400/404 otherwise).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Add tests: other-shop owner gets 403; traversal month (`../../shop-b/sales-2026-03`) is refused; unauthenticated gets 40",
+      "body": "- Add tests: other-shop owner gets 403; traversal month (`../../shop-b/sales-2026-03`) is refused; unauthenticated gets 401.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Manual QA: request another shop's export with a staff account of a different shop.",
+      "body": "- Manual QA: request another shop's export with a staff account of a different shop.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 18,
+    "outputTokens": 6126,
+    "cacheReadTokens": 304036,
+    "cacheWriteTokens": 30042,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.4237352
+  }
+}

@@ -1,7 +1,8 @@
-import { MOVE_BLOCK_LABEL, type MoveAllAgentsResponse } from '@aom/shared';
+import { MOVE_BLOCK_LABEL, type MoveAllAgentsResponse, withCeoName } from '@aom/shared';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useBulkMoveTargets, useMoveAllAgents, useMoveAllPreview } from '../../api/queries/agent-move.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { Button, Dialog, ErrorBox, Select } from '../ui.tsx';
 
 /** The workstation the agents are moved off: a workstation card, a homes row or an agent's workstation. */
@@ -36,12 +37,13 @@ function BlockedList({
   list: Blocked[];
   onMoveOne?: (agentId: string) => void;
 }) {
+  const ceoName = useCeoName();
   return (
     <Names title={`${title} (${list.length})`} testId={testId}>
       {list.map((a) => (
         <li key={a.agentId}>
           <span className="font-medium">{a.name}</span>
-          <span className="text-subtle"> · {MOVE_BLOCK_LABEL[a.reason]}</span>
+          <span className="text-subtle"> · {withCeoName(MOVE_BLOCK_LABEL[a.reason], ceoName)}</span>
           <span className="block text-subtle">{a.message}</span>
           {onMoveOne && (
             <Button
@@ -67,15 +69,18 @@ export function MoveAllAgentsDialog({
   source,
   onClose,
   onMoveOne,
+  initialTargetId,
 }: {
   source: MoveAllSource | null;
+  /** The target chosen first (Settings > Computers "Move its work to …"); the user can still pick another. */
+  initialTargetId?: string;
   onClose: () => void;
   /** Moves one blocked agent on its own (runtime and model can be changed there). */
   onMoveOne?: (agentId: string) => void;
 }) {
   const targets = useBulkMoveTargets(source?.id);
   const list = targets.data?.workstations ?? [];
-  const [pick, setPick] = useState('');
+  const [pick, setPick] = useState(initialTargetId ?? '');
   const [ack, setAck] = useState(false);
   const eff = pick || list[0]?.id || '';
   const station = list.find((w) => w.id === eff);
@@ -98,7 +103,7 @@ export function MoveAllAgentsDialog({
       open={!!source}
       onOpenChange={(o) => !o && close()}
       title={`Move all agents from ${source?.name ?? ''}`}
-      description="Each agent keeps its name, history, projects, runtime and model; the old sandboxes stay behind."
+      description="Each agent keeps its name, history, projects, runtime and model; the old private spaces stay behind."
     >
       {source && result && (
         <div className="flex flex-col gap-3" data-testid="move-all-result">
@@ -127,7 +132,7 @@ export function MoveAllAgentsDialog({
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             {result.blocked.length > 0 && (
               <Button className="min-h-11 w-full sm:w-auto" onClick={again}>
-                Move the rest to another workstation
+                Move the rest to another computer
               </Button>
             )}
             <Button variant="primary" className="min-h-11 w-full sm:w-auto" onClick={close}>
@@ -148,14 +153,14 @@ export function MoveAllAgentsDialog({
         >
           {targets.data && list.length === 0 ? (
             <p className="text-sm" data-testid="move-all-no-targets">
-              No other workstation in this organization.{' '}
-              <Link to="/workstations" className="text-brand-text hover:underline">
-                Pair one on the Workstations page.
+              No other computer in this organization.{' '}
+              <Link to="/settings/computers" className="text-brand-text hover:underline">
+                Pair one on the Computers page.
               </Link>
             </p>
           ) : (
             <Select label="Move to" value={eff} onChange={(e) => setPick(e.target.value)}>
-              {list.length === 0 && <option value="">Loading workstations…</option>}
+              {list.length === 0 && <option value="">Loading computers…</option>}
               {list.map((w) => (
                 <option key={w.id} value={w.id}>
                   {w.name} · {w.mine ? 'you' : w.ownerName} ({w.connected ? 'connected' : 'offline'})
@@ -196,7 +201,7 @@ export function MoveAllAgentsDialog({
                 onChange={(e) => setAck(e.target.checked)}
                 className="mt-1 size-5"
               />
-              <span>I understand these agents run without an OS sandbox on {station.name}</span>
+              <span>I understand these agents run without a private space on {station.name}</span>
             </label>
           )}
           <ErrorBox error={move.error ?? targets.error ?? preview.error} />

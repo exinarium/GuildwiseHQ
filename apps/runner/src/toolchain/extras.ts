@@ -16,11 +16,12 @@
  * release with the pinned sha256 (`pins.ts` `YTDLP`). It is never installed system-wide, and the runner never uses a
  * yt-dlp from PATH: {@link ytDlpPath} is the only place transcripts and the doctor look.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { execa } from 'execa';
 import { TreePins } from '../box/tool-box.ts';
+import { cliHint } from '../policy/local-command.ts';
 import { YTDLP } from './pins.ts';
 import type { Platform } from './types.ts';
 import {
@@ -32,7 +33,7 @@ import {
 } from './user-install.ts';
 
 /** The command a person runs, as the runner user, to install or update yt-dlp. */
-export const YTDLP_INSTALL_COMMAND = 'guildwise-runner extras install yt-dlp';
+export const YTDLP_INSTALL_COMMAND = `${cliHint('extras install yt-dlp')}`;
 
 export const EXTRAS = ['yt-dlp'] as const;
 export type ExtraId = (typeof EXTRAS)[number];
@@ -91,6 +92,32 @@ export function ytDlpPath(
 /** Where {@link ytDlpPath} looks: `<toolchains root>/bin/yt-dlp`. */
 export const ytDlpLink = (home: string = accountHome()): string =>
   join(toolchainsRoot(home), 'bin', 'yt-dlp');
+
+/**
+ * yt-dlp (a one-file build) unpacks itself into TMPDIR on every start: a folder of the app, never the system temp
+ * folder (hardened servers mount /tmp noexec). Next to the toolchains root, outside its pinned tree.
+ */
+export const ytDlpTmpDir = (home?: string): string => join(dirname(toolchainsRoot(home)), 'tmp', 'yt-dlp');
+
+/** `<bin> --version` with TMPDIR in a private run folder of the app (removed afterwards); null when it does not run. */
+export async function ytDlpVersion(bin: string, root: string = ytDlpTmpDir()): Promise<string | null> {
+  let dir: string | undefined;
+  try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    dir = mkdtempSync(join(root, 'run-'));
+    const r = await execa(bin, ['--version'], {
+      reject: false,
+      stdin: 'ignore',
+      timeout: 10_000,
+      env: { TMPDIR: dir },
+    }).catch(() => undefined);
+    return r && r.exitCode === 0 ? String(r.stdout).trim() : null;
+  } catch {
+    return null;
+  } finally {
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 /** Installs the pinned yt-dlp through the user-install machinery (refuses root; the runner's own home only). */
 export async function installYtDlp(
@@ -161,12 +188,7 @@ const defaultDoctorDeps = (): YtDlpDoctorDeps => ({
   processHome: homedir(),
   pathEnv: process.env.PATH ?? '',
   exists: existsSync,
-  version: async (bin) => {
-    const r = await execa(bin, ['--version'], { reject: false, stdin: 'ignore', timeout: 10_000 }).catch(
-      () => undefined,
-    );
-    return r && r.exitCode === 0 ? String(r.stdout).trim() : null;
-  },
+  version: (bin) => ytDlpVersion(bin),
   pin: YTDLP.version,
 });
 
@@ -184,7 +206,7 @@ export async function ytDlpDoctorLines(over: Partial<YtDlpDoctorDeps> = {}): Pro
     lines.push({
       ok: 'warn',
       name: 'yt-dlp',
-      detail: `not installed in ${own} (optional: \`aom transcript\` needs it for YouTube and other video sites; install it as the runner user: ${YTDLP_INSTALL_COMMAND})`,
+      detail: `not installed in ${own} (optional: \`aom transcript\` needs it for YouTube and other video sites; install it as the Guildwise app user: ${YTDLP_INSTALL_COMMAND})`,
     });
   else {
     const v = await d.version(found);
@@ -222,7 +244,7 @@ export async function ytDlpDoctorLines(over: Partial<YtDlpDoctorDeps> = {}): Pro
       lines.push({
         ok: 'warn',
         name: 'yt-dlp (not used)',
-        detail: `${p}: the runner uses only ${own}; remove this copy if nothing else needs it`,
+        detail: `${p}: the Guildwise app uses only ${own}; remove this copy if nothing else needs it`,
       });
   }
   return lines;
@@ -251,8 +273,6 @@ export async function keepingToolPin<T extends { ok: boolean }>(
       log(`could not record the tool folder: ${String(err)}`);
     }
   } else if (r.ok)
-    log(
-      `${root} changed before this install: it waits for \`guildwise-runner toolchain trust\` (on the Desk)`,
-    );
+    log(`${root} changed before this install: it waits for \`${cliHint('toolchain trust')}\` (on the Desk)`);
   return r;
 }

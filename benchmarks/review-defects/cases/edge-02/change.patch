@@ -1,0 +1,49 @@
+diff --git a/src/catalog/search.ts b/src/catalog/search.ts
+index 6e13e1d..71955f0 100644
+--- a/src/catalog/search.ts
++++ b/src/catalog/search.ts
+@@ -2,6 +2,9 @@ import type { Product } from './products.ts';
+ 
+ export interface SearchOptions {
+   includeInactive?: boolean;
++  /** Page number, starting at 1. Leave out to get every result. */
++  page?: number;
++  pageSize?: number;
+ }
+ 
+ /** Products whose name contains the query, case-insensitive, sorted by name. An empty query matches everything. */
+@@ -11,8 +14,11 @@ export function searchProducts(
+   options: SearchOptions = {},
+ ): Product[] {
+   const q = query.trim().toLowerCase();
+-  return products
++  const results = products
+     .filter((p) => options.includeInactive || p.active)
+     .filter((p) => q === '' || p.name.toLowerCase().includes(q))
+     .sort((a, b) => a.name.localeCompare(b.name));
++  if (options.page === undefined) return results;
++  const pageSize = options.pageSize ?? 20;
++  return results.slice(options.page * pageSize, (options.page + 1) * pageSize);
+ }
+diff --git a/test/catalog.test.ts b/test/catalog.test.ts
+index fcd15e2..740ee6f 100644
+--- a/test/catalog.test.ts
++++ b/test/catalog.test.ts
+@@ -39,3 +39,17 @@ test('leaves out inactive products unless asked', () => {
+ test('an empty query matches every active product', () => {
+   assert.equal(searchProducts(products, '  ').length, 3);
+ });
++
++test('returns one page of results', () => {
++  const many: Product[] = Array.from({ length: 5 }, (_, i) => ({
++    sku: `P-${i}`,
++    name: `Product ${i}`,
++    priceCents: 100,
++    currency: 'EUR',
++    active: true,
++  }));
++  assert.equal(searchProducts(many, 'product').length, 5);
++  assert.equal(searchProducts(many, 'product', { page: 1, pageSize: 2 }).length, 2);
++  assert.equal(searchProducts(many, 'product', { page: 1 }).length <= 20, true);
++  assert.deepEqual(searchProducts(many, 'product', { page: 4, pageSize: 2 }), []);
++});

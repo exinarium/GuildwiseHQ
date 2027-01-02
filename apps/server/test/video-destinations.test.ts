@@ -32,6 +32,7 @@ import { blogContent, CaptureMailer } from './helpers/blog.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { clearPlatformTeam, designatePlatformTeam } from './helpers/platform-team.ts';
 import { coverImages } from './helpers/png.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 import { ok } from './helpers/world.ts';
 
 type Step =
@@ -1654,7 +1655,7 @@ describe('the signed media URL', () => {
     const { p, id, path } = await ready('media-404');
     const parts = path.split('/');
     const bad = [...parts];
-    bad[5] = `${parts[5]?.slice(0, -1)}${parts[5]?.endsWith('A') ? 'B' : 'A'}`;
+    bad[5] = tamperEnd(parts[5] as string, 1);
     expect((await t.req('GET', bad.join('/'))).status).toBe(404);
     const other = [...parts];
     other[4] = String(Number(parts[4]) + 1);
@@ -1750,9 +1751,9 @@ describe('the signed Instagram address (Meta fetches the Reel itself)', () => {
     const at = (g: string, e: number | string, s: string) =>
       t.req('GET', `/api/public/video-media/s/${p.id}/${g}/${e}/${s}/video.mp4`).then((r) => r.status);
     expect(await at(grant, exp, sig)).toBe(200);
-    expect(await at(grant, exp, `${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`)).toBe(403);
+    expect(await at(grant, exp, tamperEnd(sig, 1))).toBe(403);
     expect(await at(grant, exp + 1, sig)).toBe(403);
-    expect(await at(`${grant.slice(0, -1)}${grant.endsWith('A') ? 'B' : 'A'}`, exp, sig)).toBe(403);
+    expect(await at(tamperEnd(grant, 1), exp, sig)).toBe(403);
     // another post id with the same signature
     expect(
       (await t.req('GET', `/api/public/video-media/s/${randomUUID()}/${grant}/${exp}/${sig}/video.mp4`))

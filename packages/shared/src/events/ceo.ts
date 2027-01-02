@@ -1,8 +1,16 @@
 import { z } from 'zod';
-import { CeoPolicySchema } from '../ceo/policy.ts';
+import { CompensationKind } from '../ceo/compensation.ts';
+import { DELEGATION_ROUTES, DELEGATION_STATUS } from '../ceo/delegation.ts';
+import { CeoPolicySchema, OwnerReservedKey } from '../ceo/policy.ts';
 import { FixCardSchema } from '../ceo/review.ts';
 import { CeoSettingsSchema, CeoTrainingSchema, NotifyKind, RecommendationResponse } from '../ceo/settings.ts';
-import { CeoPermissionDecision, CeoTurnMode, RepeatSuggestion, ToolCountsSchema } from '../ceo/turns.ts';
+import {
+  CeoPermissionDecision,
+  CeoTurnMode,
+  CeoTurnProfile,
+  RepeatSuggestion,
+  ToolCountsSchema,
+} from '../ceo/turns.ts';
 import { ModelChoiceSchema } from '../models/choices.ts';
 import { defineEvent, Id, IsoDate } from './define.ts';
 
@@ -38,11 +46,18 @@ export const CeoTaskStatus = z.enum([
 export type CeoTaskStatus = z.infer<typeof CeoTaskStatus>;
 
 export const CeoTaskWatch = z.object({
-  kind: z.enum(['card', 'devops', 'desk', 'agent']),
+  kind: z.enum(['card', 'devops', 'desk', 'agent', 'consultation']),
   id: z.string().min(1),
 });
 
-export const CeoMemoryKind = z.enum(['rule', 'preference', 'decision_pattern', 'fact', 'correction']);
+export const CeoMemoryKind = z.enum([
+  'rule',
+  'preference',
+  'decision_pattern',
+  'fact',
+  'correction',
+  'decision',
+]);
 export type CeoMemoryKind = z.infer<typeof CeoMemoryKind>;
 export const CeoMemoryStatus = z.enum(['active', 'candidate', 'retired']);
 export type CeoMemoryStatus = z.infer<typeof CeoMemoryStatus>;
@@ -55,6 +70,8 @@ export const CeoMemorySource = z.enum([
   'owner_training',
   /** "You did X, I'd rather Y" (front door, section 7). */
   'owner_correction',
+  /** Ada's own operator decision (kind 'decision'), recorded by the server. */
+  'ceo_decision',
 ]);
 export type CeoMemorySource = z.infer<typeof CeoMemorySource>;
 
@@ -85,6 +102,10 @@ export const ceoEvents = [
       policy: CeoPolicySchema,
       by: Id,
       note: z.string().max(500).optional(),
+      /** The owner-reserved matters the owner confirmed delegating with this version. */
+      confirmedDelegation: z.array(OwnerReservedKey).optional(),
+      /** What the owner confirmed handing to Ada with this version: switches, the level, go with your recommendations. */
+      confirmedInvolvement: z.array(z.string().max(80)).optional(),
     }),
   ),
   defineEvent('CeoSettingsChanged', z.object({ orgId: Id, settings: CeoSettingsSchema, by: Id })),
@@ -103,6 +124,41 @@ export const ceoEvents = [
         .array(z.object({ class: z.string(), agreed: z.number().int(), total: z.number().int() }))
         .default([]),
     }),
+  ),
+  /** A decision taken on the owner's behalf because of the involvement level, a switch or "go with your recommendations". */
+  defineEvent(
+    'InvolvementDecisionTaken',
+    z.object({
+      decisionId: Id,
+      orgId: Id,
+      projectId: Id.optional(),
+      cardId: Id.optional(),
+      section: z.enum(['decided', 'handled']),
+      /** The kind of decision (an involvement kind), `section3:<sub-kind>`, or an owner-reserved key. */
+      matter: z.string().min(1).max(80),
+      basis: z.enum(['level', 'switch', 'go_with_recommendations', 'handover', 'policy']),
+      level: z.enum(['hands_off', 'check_ins', 'hands_on']),
+      what: z.string().min(1).max(300),
+      why: z.string().max(1000),
+      subject: z.object({ kind: z.string().max(40), id: z.string().max(100), label: z.string().max(300) }),
+      actionId: Id.optional(),
+      deskItemId: Id.optional(),
+      /** What "Show the change" opens. */
+      change: z
+        .object({
+          kind: z.enum(['card_diff', 'commit', 'pull_request', 'design_report']),
+          cardId: Id.optional(),
+          sha: z.string().max(80).optional(),
+          url: z.string().max(500).optional(),
+        })
+        .optional(),
+      reversible: z.boolean().default(false),
+    }),
+  ),
+  /** The daily report listed these decisions: the next report lists only newer ones. */
+  defineEvent(
+    'InvolvementDecisionsReported',
+    z.object({ orgId: Id, deskItemId: Id, decisionIds: z.array(Id).max(500) }),
   ),
   /** The standing chat thread of the owner with the CEO. */
   defineEvent('CeoChatLinked', z.object({ orgId: Id, threadId: Id })),
@@ -217,6 +273,42 @@ export const ceoEvents = [
       by: z.enum(['ceo', 'owner', 'system']),
     }),
   ),
+  /** Ada picked who does an owner's request (one route attempt on a task). */
+  defineEvent(
+    'CeoDelegationStarted',
+    z.object({
+      delegationId: Id,
+      taskId: Id,
+      orgId: Id,
+      attempt: z.number().int().min(1),
+      route: z.enum(DELEGATION_ROUTES),
+      who: z.string().max(120),
+      why: z.string().max(200),
+      reason: z.string().max(2000),
+      status: z.enum(['active', 'done', 'failed', 'waiting_owner']).default('active'),
+      target: z
+        .object({ kind: z.enum(['devops', 'consultation', 'card', 'action']), id: z.string().min(1) })
+        .optional(),
+      actionId: Id.optional(),
+      deadlineAt: IsoDate.optional(),
+      threadId: Id.optional(),
+      by: z.literal('ceo').default('ceo'),
+    }),
+  ),
+  /** A route ended: its target's event, its deadline, a refusal, a re-route, or Ada's own answer. */
+  defineEvent(
+    'CeoDelegationEnded',
+    z.object({
+      delegationId: Id,
+      taskId: Id,
+      orgId: Id,
+      status: z.enum(DELEGATION_STATUS),
+      cause: z.string().max(40),
+      /** Masked; outside text (DevOps summary, consultation answer) is marked untrusted. */
+      result: z.string().max(2000).optional(),
+      untrusted: z.boolean().optional(),
+    }),
+  ),
   defineEvent(
     'CeoMemoryAdded',
     z.object({
@@ -233,6 +325,19 @@ export const ceoEvents = [
       /** The class the pattern is about (decision patterns). */
       class: z.string().max(60).optional(),
       by: Id.optional(),
+      /** Ada's own operator decision (kind 'decision'). Ids and refs only: the text stays operational. */
+      decision: z
+        .object({
+          actionId: Id.optional(),
+          subjectKind: z.string().max(40),
+          subjectId: z.string().max(100),
+          situation: z.string().max(200).optional(),
+          refs: z.array(z.string().max(80)).max(20).default([]),
+          level: z.enum(['hands_off', 'check_ins', 'hands_on']).optional(),
+        })
+        .optional(),
+      /** A correction or lesson about a decision memory: the decision it corrects. */
+      about: Id.optional(),
     }),
   ),
   defineEvent(
@@ -301,6 +406,8 @@ export const ceoEvents = [
       correction: z.string().max(4000).optional(),
       applyNow: z.boolean().optional(),
       applied: z.string().max(500).optional(),
+      /** The way back taken with the correction (GW2-07 4.3): what it made, for the item's history. */
+      compensation: z.record(z.string(), z.unknown()).optional(),
       reviewId: Id.optional(),
       memoryId: Id.optional(),
       /** Acknowledge all: how many were closed in the same append. */
@@ -427,12 +534,31 @@ export const ceoEvents = [
       queued: z.boolean().default(false),
       orderEntryId: Id.optional(),
       orderVersionHash: z.string().length(64).optional(),
+      /** The automatic retry of this turn, which ended without an answer (same message, the same place in the queue). */
+      retryOf: Id.optional(),
+      /** Additive: the owner typed it in a signed-in browser session (only the chat relay sets it). */
+      source: z.literal('web_session').optional(),
     }),
   ),
   defineEvent(
     'CeoTurnStarted',
-    z.object({ turnId: Id, orgId: Id, threadId: Id, workstationId: Id, model: ModelChoiceSchema }),
+    z.object({
+      turnId: Id,
+      orgId: Id,
+      threadId: Id,
+      workstationId: Id,
+      model: ModelChoiceSchema,
+      /** The turn may change the machine with local tools (full power); absent: unknown. */
+      localTools: z.boolean().optional(),
+    }),
   ),
+  /** A turn made its first state-changing request (recorded before the request runs): it is never retried automatically. */
+  defineEvent(
+    'CeoTurnActed',
+    z.object({ turnId: Id, orgId: Id, via: z.enum(['rpc']), method: z.string().max(80) }),
+  ),
+  /** The runner reported, in time, the profile it runs this owner turn in (GWP-729). Written once per turn. */
+  defineEvent('CeoTurnProfileReported', z.object({ turnId: Id, orgId: Id, profile: CeoTurnProfile })),
   defineEvent(
     'CeoTurnFinished',
     z.object({
@@ -449,6 +575,8 @@ export const ceoEvents = [
       permissionMode: z.enum(['bypass', 'auto']).optional(),
       /** The commands the session ran, as first words and counts (`aom*3`, `journalctl*1`); the arguments stay in the runner's audit file. */
       commands: z.array(z.string().max(500)).max(200).optional(),
+      /** The turn ended without an answer and is not retried: the thread shows "This message was not answered". */
+      notAnswered: z.boolean().optional(),
     }),
   ),
   /** The owner's model choice for the whole conversation (null: back to the default). */
@@ -524,12 +652,52 @@ export const ceoEvents = [
       redo: z.object({ action: z.string().min(1), params: z.record(z.string(), z.unknown()) }).optional(),
       /** The class of the corrected action, when there is one. */
       class: z.string().max(60).optional(),
+      /** The "Decided for you" entry this correction is recorded against. */
+      involvementDecisionId: Id.optional(),
+      /** The decision memory of Ada's this correction is about (a decision with no action, such as a triage park). */
+      decisionId: Id.optional(),
     }),
   ),
   /** The correction's rule was edited in the chat card ("Edit"). */
   defineEvent(
     'CeoCorrectionEdited',
     z.object({ correctionId: Id, orgId: Id, rule: z.string().max(1000), by: Id }),
+  ),
+  /**
+   * The owner took the way back on offer for a decision that cannot be undone (GW2-07 4.3): a revert card, the previous
+   * release again, or hiring again. One per compensating thing (`key` is unique per organization), so accepting again
+   * from any entry point makes nothing new. A release is first `pending` (the command runs outside this transaction),
+   * then settled.
+   */
+  defineEvent(
+    'CeoCompensationTaken',
+    z.object({
+      compensationId: Id,
+      orgId: Id,
+      key: z.string().min(1).max(200),
+      kind: CompensationKind,
+      status: z.enum(['pending', 'done']),
+      by: Id,
+      actionId: Id.optional(),
+      involvementDecisionId: Id.optional(),
+      deskItemId: Id.optional(),
+      correctionId: Id.optional(),
+      reviewId: Id.optional(),
+      /** What was made (card, runs, agent). */
+      result: z.record(z.string(), z.unknown()).default({}),
+      message: z.string().max(1000).default(''),
+    }),
+  ),
+  /** A pending way back settled: it ran (`done`) or the command refused it (`failed`, which may be taken again). */
+  defineEvent(
+    'CeoCompensationSettled',
+    z.object({
+      compensationId: Id,
+      orgId: Id,
+      status: z.enum(['done', 'failed']),
+      result: z.record(z.string(), z.unknown()).default({}),
+      message: z.string().max(1000).default(''),
+    }),
   ),
   /** The runtime needed a permission it lacks: "authorize this execution" is a question on the desk. */
   defineEvent(

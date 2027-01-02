@@ -110,7 +110,7 @@ export function checkEnvVar(key: string, value: string): void {
   if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key))
     throw new ToolchainError(`"${key}" is not a valid variable name`);
   if (RESERVED.test(key) || isGlibcUnsafeEnv(key))
-    throw new ToolchainError(`${key} is managed by the runner and cannot be set by a toolchain`);
+    throw new ToolchainError(`${key} is managed by the Guildwise app and cannot be set by a toolchain`);
   if (value.length > 1000 || /[\r\n\0]/.test(value))
     throw new ToolchainError(`the value of ${key} must be one line of at most 1000 characters`);
   if (!ENV_ALLOW.has(key) && SECRETISH.test(key))
@@ -149,7 +149,7 @@ function realDir(raw: string, what: string, c: ValidateContext): string {
   }
   if (forbiddenReadPath(real, c.runnerRoot, c.home))
     throw new ToolchainError(
-      `${what} "${raw}" is not allowed: it is the root, the home folder (or a parent of it), the runner's data folder or a credential store`,
+      `${what} "${raw}" is not allowed: it is the root, the home folder (or a parent of it), the Guildwise app's data folder or a credential store`,
     );
   return real;
 }
@@ -623,9 +623,23 @@ export function formatToolchainList(entries: ToolchainEntry[], home: string = ho
     .join('\n');
 }
 
+/**
+ * Gradle's shared folder for the agent's shells. Claude Code's subprocess scrub removes GRADLE_USER_HOME from every
+ * Bash call, so the folder also comes as AOM_GRADLE_HOME (cacheEnv) and the agent exports it itself.
+ */
+export const GRADLE_HOME_NOTE =
+  'Before any Gradle command (`./gradlew`, `gradle`) in a shell, run `export GRADLE_USER_HOME="$AOM_GRADLE_HOME"` in that same command. Each Bash call is a new shell; scripts started from it inherit the variable. Without it Gradle does not use the shared Gradle folder, where the Gradle wrapper\'s distribution is already set up, and tries to download it again.';
+
+/**
+ * Maven's shared repository for the agent's shells. Claude Code's scrub removes MAVEN_OPTS (and any JVM option naming
+ * maven.repo.local), so the folder comes as AOM_MAVEN_REPO and the agent passes it on the Maven command line.
+ */
+export const MAVEN_REPO_NOTE =
+  'Run Maven as `mvn -Dmaven.repo.local="$AOM_MAVEN_REPO" ...` (also `./mvnw`). Without it Maven tries to write to a home folder it cannot use and downloads everything again.';
+
 /** The instruction line for sandboxed agents (appended by the supervisor). */
 export const toolchainNote = (available: string, offNote?: string): string =>
-  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`.`;
+  `Toolchains available to you: ${available || 'none registered'}.${offNote ? ` ${offNote}` : ''} If a tool is missing, do not install it yourself: ask DevOps (\`aom devops\`) to install it and register it with \`aom toolchain add\`. ${GRADLE_HOME_NOTE} ${MAVEN_REPO_NOTE}`;
 
 /** `aom toolchain list|add|remove` over the IPC: anyone may list, only the DevOps engineer changes the list. */
 export function toolchainRpc(
@@ -634,7 +648,7 @@ export function toolchainRpc(
   params: Record<string, unknown>,
   isDevops: boolean,
 ): { ok: true; result: unknown } | { ok: false; error: string } {
-  if (!registry) return { ok: false, error: 'toolchains are not available on this runner' };
+  if (!registry) return { ok: false, error: 'toolchains are not available on this Guildwise app' };
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
   try {
     if (method === 'toolchain.list')

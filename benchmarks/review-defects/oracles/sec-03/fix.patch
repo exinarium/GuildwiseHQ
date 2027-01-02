@@ -1,0 +1,13 @@
+diff --git a/src/notify/receipt.ts b/src/notify/receipt.ts
+index fe75c45..f6b36c0 100644
+--- a/src/notify/receipt.ts
++++ b/src/notify/receipt.ts
+@@ -11,7 +11,7 @@ export function renderReceiptHtml(order: Order, shopName: string): string {
+     `<p>Thank you for your order, ${escapeHtml(order.customerName)}.</p>`,
+     `<ul>${lines}</ul>`,
+     `<p>Total: ${escapeHtml(formatMoney(money(order.totalCents, order.currency)))}</p>`,
+-    order.note ? `<p>Delivery note: ${order.note}</p>` : '',
++    order.note ? `<p>Delivery note: ${escapeHtml(order.note)}</p>` : '',
+   ]
+     .filter((part) => part !== '')
+     .join('\n');

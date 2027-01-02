@@ -6,6 +6,8 @@ export interface PageHelpControl {
   name: string;
   /** One or two sentences: what it does and when to use it. */
   text: string;
+  /** The video (its slug) this entry is about: the entry is shown only while that video is. */
+  video?: string;
 }
 
 /** The "What's on this page" panel of one route. */
@@ -26,6 +28,8 @@ export interface GlossaryEntry {
   term: string;
   /** Other words people might search for. */
   aka?: string[];
+  /** The old word(s) this term replaces: searched, and shown once as "earlier called …". */
+  formerly?: string[];
   /** One to three plain sentences. */
   definition: string;
   /** `slug` or `slug#anchor` of the article that explains it fully. */

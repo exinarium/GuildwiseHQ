@@ -1,0 +1,34 @@
+{
+  "outcome": "completed",
+  "headSha": "a4ac84eeeee6ca56b272730bae3120d0ecb4737f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 8016,
+  "summary": "Adds an in-memory Reservations class that holds stock per SKU for 15 minutes, with a single test covering the basic hold.",
+  "findings": [
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 24,
+      "severity": "medium",
+      "title": "Reserving the same SKU overwrites the existing hold",
+      "body": "`reserve` calls `holds.set(sku, ...)`, so a second cart reserving the same SKU replaces the first cart's quantity and resets its expiry. Concurrent carts then lose their holds, and the first cart's reservation is extended by someone else's activity. Key holds by cart or reservation id, or sum quantities per SKU and expire each hold separately. `reserve` also doesn't validate `quantity`, so zero, negative or NaN values are accepted.",
+      "anchored": true
+    },
+    {
+      "path": "test/reservations.test.ts",
+      "line": 54,
+      "severity": "low",
+      "title": "Expiry behaviour is untested",
+      "body": "The PR is about 15-minute expiry, but the test only checks a hold one minute after it is made. Add tests for the boundary (exactly 15 minutes returns 0), for a hold just before expiry, and for re-reserving the same SKU.",
+      "anchored": false
+    }
+  ],
+  "changedLines": 42,
+  "usage": {
+    "inputTokens": 4,
+    "outputTokens": 510,
+    "cacheReadTokens": 41219,
+    "cacheWriteTokens": 11311,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.054473900000000006
+  }
+}

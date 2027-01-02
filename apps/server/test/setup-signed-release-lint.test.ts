@@ -52,7 +52,7 @@ describe('signedReleaseLint: the copy of the signed runner release belongs to a 
         code: 'signed_release_unavailable',
         env: 'uat',
         message:
-          'uat: copying the signed runner release belongs to a place that takes only signed runners; Guildwise-Cloud-UAT does not. Turn on Runner signing for it under Places, or remove the step.',
+          'uat: copying the signed release of the Guildwise app belongs to a place that takes only signed releases of the Guildwise app; Guildwise-Cloud-UAT does not. Under Places, press Guildwise app signing for it and choose Only deploy a signed Guildwise app, or remove the step.',
       },
     ]);
   });

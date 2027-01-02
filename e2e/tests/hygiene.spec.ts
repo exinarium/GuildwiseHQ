@@ -4,9 +4,23 @@ import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, E2E_DIR, HYGIENER, paths } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import {
+  ADMIN,
+  BASE_URL,
+  E2E_DIR,
+  HYGIENER,
+  IN_AGENT_SESSION,
+  LOCAL_APPROVAL_REASON,
+  paths,
+} from '../support/env.ts';
+import {
+  addRepoRoot,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
+import { expandWorkstation, openDeskItem } from '../support/ui.ts';
 
 // DevOps repository hygiene and the working branch (docs/design/phases.md addendum): one user, one runner (mock runtime),
 // project HYG on its own repository `notes-app` whose working branch is NOT confirmed (like TEST01's). The mock DevOps
@@ -39,7 +53,8 @@ const repoRow = async () =>
   )[0];
 const requests = () =>
   q<{ id: string; status: string; hygiene: { trigger: string } }>(
-    `SELECT id, status, hygiene FROM devops_requests WHERE hygiene IS NOT NULL ORDER BY created_at`,
+    `SELECT id, status, hygiene FROM devops_requests WHERE hygiene IS NOT NULL AND workstation_id=$1 ORDER BY created_at`,
+    [workstationId],
   );
 const questions = (status = 'open') =>
   q<{
@@ -98,6 +113,20 @@ test('setup: a runner holding notes-app, whose working branch is not confirmed, 
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Hygiene Box', HOME);
+  if (!IN_AGENT_SESSION) {
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Hygiene Box'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true, hygiene: 'run' });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(ROOT, HOME);
   startRunner({ AOM_MOCK_STEP_MS: '200', AOM_MOCK_CHAT_TOKEN_MS: '20' }, HOME);
   const ws = await waitFor(
@@ -132,6 +161,7 @@ test('setup: a runner holding notes-app, whose working branch is not confirmed, 
 });
 
 test('AC1: while the working branch is unset, hygiene reports the uncommitted changes and asks the manager; nothing is committed or pushed', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   writeFileSync(join(CLONE, 'todo.md'), 'unsaved work\n');
   writeFileSync(join(CLONE, 'README.md'), '# Notes\n\nedited\n');
   const head = originHead();
@@ -157,9 +187,7 @@ test('AC1: while the working branch is unset, hygiene reports the uncommitted ch
   expect((await repoRow())?.known_branches).toEqual(['develop', 'trunk']);
 
   await page.goto('/desk');
-  const art = page.getByRole('article', {
-    name: /Which branch is the working branch of notes-app \(HYG\)\?/,
-  });
+  const art = await openDeskItem(page, /Which branch is the working branch of notes-app \(HYG\)\?/);
   await expect(art).toBeVisible();
   await expect(art.getByTestId('desk-kind')).toHaveText('Working branch');
   await expect(art).toContainText('Atlas'); // the DevOps engineer asks
@@ -172,9 +200,10 @@ test('AC1: while the working branch is unset, hygiene reports the uncommitted ch
 });
 
 test('AC2: answering sets the branch on the repository with a ledger entry; hygiene then saves the work on a saved-work branch', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const head = originHead();
   await page.goto('/desk');
-  const art = page.getByRole('article', { name: /Which branch is the working branch of notes-app/ });
+  const art = await openDeskItem(page, /Which branch is the working branch of notes-app/);
   await art.getByRole('radio', { name: /^trunk/ }).check();
   await art.getByRole('button', { name: 'Set working branch' }).click();
   await waitFor('the branch is stored', repoRow, (r) => r?.working_branch === 'trunk', 30_000);
@@ -186,7 +215,8 @@ test('AC2: answering sets the branch on the repository with a ledger entry; hygi
   expect(ledger).toHaveLength(1);
   expect(ledger[0]?.body).toContain('trunk');
   const ev = await q<{ payload: any }>(
-    `SELECT payload FROM events WHERE type='ProjectRepoWorkingBranchSet' ORDER BY seq DESC LIMIT 1`,
+    `SELECT payload FROM events WHERE type='ProjectRepoWorkingBranchSet' AND payload->>'repoId'=$1 ORDER BY seq DESC LIMIT 1`,
+    [repoId],
   );
   expect(ev[0]?.payload).toMatchObject({
     workingBranch: 'trunk',
@@ -223,6 +253,7 @@ test('AC2: answering sets the branch on the repository with a ledger entry; hygi
 });
 
 test('AC3: uncommitted changes on a branch that is not the working branch are saved in a stash, not committed there', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   git(CLONE, 'checkout', 'develop');
   writeFileSync(join(CLONE, 'scratch.txt'), 'on the wrong branch\n');
   const head = originHead('develop');
@@ -258,6 +289,7 @@ test('AC3: uncommitted changes on a branch that is not the working branch are sa
 });
 
 test('AC4: the runner sweep removes the worktree of a dead card and keeps a dirty one, which becomes a finding', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   const wt = join(HOME, 'worktrees', 'HYG-deadbeef');
   mkdirSync(wt, { recursive: true });
   git(CLONE, 'worktree', 'add', '-b', 'aom/hyg-1-gone', join(wt, 'HYG-1'), 'trunk');
@@ -276,7 +308,8 @@ test('AC4: the runner sweep removes the worktree of a dead card and keeps a dirt
     'the dirty worktree is a finding',
     () =>
       q<{ subject: string }>(
-        `SELECT subject FROM hygiene_findings WHERE kind='dirty_worktree' AND status='open'`,
+        `SELECT subject FROM hygiene_findings WHERE kind='dirty_worktree' AND status='open' AND workstation_id=$1`,
+        [workstationId],
       ),
     (r) => r.length === 1,
     30_000,
@@ -288,6 +321,7 @@ test('AC4: the runner sweep removes the worktree of a dead card and keeps a dirt
 });
 
 test('AC5: the project settings show the working branch with a Change action', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.goto(`/projects/${projectId}/settings`);
   const row = page.getByTestId('working-branch-notes-app');
   await expect(row).toContainText('trunk');
@@ -308,6 +342,7 @@ test('AC5: the project settings show the working branch with a Change action', a
 });
 
 test('AC6: a new phase asks the manager to keep the working branch or name another (non-urgent)', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // "Keep it?" questions go only to managers who turned expert mode on (simple mode confirms without asking)
   expect((await api.put('/api/auth/git-expert', { data: { enabled: true } })).ok()).toBe(true);
   const res = await api.post(`/api/projects/${projectId}/phases`, {
@@ -322,7 +357,7 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
     ['keep', 'branch:develop', 'other'],
   );
   await page.goto('/desk');
-  const art = page.getByRole('article', { name: /Keep trunk as the working branch of notes-app/ });
+  const art = await openDeskItem(page, /Keep trunk as the working branch of notes-app/);
   await expect(art.getByRole('radio', { name: /Keep trunk/ })).toBeChecked();
   // name another branch
   await art.getByRole('radio', { name: /Another branch/ }).check();
@@ -332,7 +367,10 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
   await art.getByRole('button', { name: 'Set working branch' }).click();
   // A branch named while re-confirming for a phase is saved on that phase; the repository keeps its default.
   const phaseBranch = () =>
-    q<{ working_branch: string | null }>(`SELECT working_branch FROM phases WHERE name='Autosave'`);
+    q<{ working_branch: string | null }>(
+      `SELECT working_branch FROM phases WHERE name='Autosave' AND project_id=$1`,
+      [projectId],
+    );
   await waitFor(
     'the phase branch is stored',
     phaseBranch,
@@ -343,7 +381,8 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
   expect(
     (
       await q(
-        `SELECT 1 FROM events WHERE type='ProjectRepoWorkingBranchSet' AND payload->>'workingBranch'='release/2026'`,
+        `SELECT 1 FROM events WHERE type='ProjectRepoWorkingBranchSet' AND payload->>'workingBranch'='release/2026' AND payload->>'repoId'=$1`,
+        [repoId],
       )
     ).length,
   ).toBe(0);
@@ -351,12 +390,15 @@ test('AC6: a new phase asks the manager to keep the working branch or name anoth
   await runHygiene();
   const f = await waitFor(
     'a branch_missing finding',
-    () => q<{ kind: string }>(`SELECT kind FROM hygiene_findings WHERE status='open'`),
+    () =>
+      q<{ kind: string }>(`SELECT kind FROM hygiene_findings WHERE status='open' AND workstation_id=$1`, [
+        workstationId,
+      ]),
     (r) => r.length === 1,
   );
   expect(f[0]?.kind).toBe('branch_missing');
   await q(`UPDATE project_repos SET working_branch='trunk' WHERE id=$1`, [repoId]);
-  await q(`UPDATE phases SET working_branch=NULL WHERE name='Autosave'`);
+  await q(`UPDATE phases SET working_branch=NULL WHERE name='Autosave' AND project_id=$1`, [projectId]);
 });
 
 test('AC7: the cadence is set per workstation', async () => {

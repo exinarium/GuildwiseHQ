@@ -91,10 +91,10 @@ describe('OrgBanner relay notice', () => {
       </MemoryRouter>,
     );
     const b = screen.getByTestId('relay-offline-banner');
-    expect(b).toHaveTextContent('Runner offline: messages are waiting at the provider');
+    expect(b).toHaveTextContent('Guildwise app offline: messages are waiting at the provider');
     expect(b).toHaveTextContent('Shop WhatsApp');
     expect(b).toHaveTextContent('up to 7 days');
-    expect(screen.getByTestId('relay-offline-link')).toHaveAttribute('href', '/workstations');
+    expect(screen.getByTestId('relay-offline-link')).toHaveAttribute('href', '/settings/computers');
   });
   it('shows nothing without the prop', () => {
     render(

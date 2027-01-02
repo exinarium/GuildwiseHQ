@@ -44,7 +44,7 @@ async function accept(r: FakeRunner, start: { shiftId: string; worktree: any }) 
     branchName: start.worktree?.branchName ?? 'x',
     baseBranch: 'main',
     created: true,
-    headSha: 'abc',
+    headSha: 'abc1234',
   });
   await until(
     async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'running']))[0],

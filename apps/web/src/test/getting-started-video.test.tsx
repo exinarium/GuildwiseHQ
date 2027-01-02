@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GettingStartedVideo } from '../components/help/GettingStartedVideo.tsx';
 import { resetVideoManifest } from '../lib/video-manifest.ts';
 import { serveVideos } from './video-fixtures.ts';
+import { markOld, withCurrentVideos } from './video-screens-helper.ts';
+
+// the player paths are tested with the video marked current; the hidden version-1 recording has its own test below
+withCurrentVideos();
 
 const info = {
   title: 'Getting started with Guildwise HQ',
@@ -63,5 +67,17 @@ describe('the getting-started video', () => {
       expect(screen.queryByTestId('getting-started-player')).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('the getting-started video while it shows the screens before 2.0', () => {
+  it('renders nothing and asks for nothing, even when the media service has it', async () => {
+    markOld('getting-started');
+    const fetchMock = respond(info);
+    const { container } = render(<GettingStartedVideo />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(container).toBeEmptyDOMElement();
+    expect(screen.queryByTestId('getting-started-video')).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

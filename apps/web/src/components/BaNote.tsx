@@ -9,7 +9,13 @@ import {
 } from '@aom/shared';
 import { Link } from 'react-router';
 import { ceoChatPath } from '../lib/openCeoChat.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { Badge } from './ui.tsx';
+
+/** The link text of a CEO report: named after the CEO. */
+function DiscussWithCeo() {
+  return <>Discuss this with {useCeoName()}</>;
+}
 
 /** Part B: the BA's context on an item, how the routing handled it, and the link to the standing BA chat. */
 export function BaNote({ item }: { item: DeskItemDto }) {
@@ -43,7 +49,7 @@ export function BaNote({ item }: { item: DeskItemDto }) {
             className="font-medium text-brand-text hover:underline"
             data-testid="ba-chat-link"
           >
-            {item.subkind === 'ceo_report' ? 'Discuss this with your CEO' : 'Discuss this with your BA'}
+            {item.subkind === 'ceo_report' ? <DiscussWithCeo /> : 'Discuss this with your BA'}
           </Link>
         </p>
       )}
@@ -67,7 +73,7 @@ const Section = ({ title, children, count }: { title: string; children: React.Re
 /** The structured facts behind a floor report. The BA reporter is retired: this renders historical items only (the CEO report has its own card). */
 export function FloorReport({ digest }: { digest: FloorDigest }) {
   const stuck = digest.signals.filter((s) =>
-    ['blocked', 'unclaimed', 'loop', 'high_risk_waiting'].includes(s.kind),
+    ['blocked', 'unclaimed', 'loop', 'high_risk_waiting', 'env_wait'].includes(s.kind),
   );
   const approvals = digest.signals.filter((s) => s.kind === 'repeated_approval');
   const failed = digest.signals.filter((s) =>
@@ -109,7 +115,7 @@ export function FloorReport({ digest }: { digest: FloorDigest }) {
         {(digest.highRiskMergesMore ?? 0) > 0 && <li>and {digest.highRiskMergesMore} more</li>}
       </Section>
       <Section
-        title="Waiting for approval on a workstation (over 1 hour)"
+        title="Waiting for approval on a computer (over 1 hour)"
         count={(digest.localHolds ?? []).length}
       >
         {(digest.localHolds ?? []).map((h) => (

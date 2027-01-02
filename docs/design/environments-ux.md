@@ -241,6 +241,7 @@ On each environment card after any change: `Saved > Tried (dry run) > Approved` 
 - **Try it without changing anything**: result shown inline in plain words ("Would back up the database, build 0.9.4, copy to prod-server, switch only the app, check https://hq... Nothing was changed."). Failure: plain reason + **Fix with DevOps**.
 - **Approve** (Owner): the approval card shows the change list *and* "What changed since the last approval" (existing diff), with the hash in technical details. Non-owners see "Waiting for the Owner's approval".
 - Approval remains per bundle hash; the page just labels it "Version 3 approved" / "Changed since approval: needs your approval".
+- A recipe written by hand (no `setup.json`) gets one card per environment of `recipe.yaml` (`RecipeEnvCard`): the files of the observed version read by the vault computer (`recipe.files`), **Dry run** (Owner only, `POST .../delivery/recipe/dry-run {env, hash}`, refused when the version changed), **Approve this version** (the hash of the files read; a dry run is optional unless the project used the setup screen before) and **Deploy**.
 
 ### I. Releasing to live
 

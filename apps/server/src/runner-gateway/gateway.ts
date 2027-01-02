@@ -1,6 +1,6 @@
 import {
   type EventOf,
-  RUNNER_TOKEN_PREFIX,
+  RUNNER_LEAVE_PATH,
   type RunnerToServer,
   RunnerToServerSchema,
   type ServerToRunnerOf,
@@ -14,26 +14,31 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from 'ws';
 import { securitySetting } from '../auth/security-settings.ts';
+import { failAppDraftsOffline } from '../commands/app-drafts.ts';
 import { confirmBranchOnEvent } from '../commands/branch-confirm.ts';
 import { SYSTEM_ACTOR, userScope } from '../commands/common.ts';
 import { writeResearchIndex } from '../commands/convert.ts';
 import { onMergeLanded, seedProjectGraphsOfProject } from '../commands/graph.ts';
 import { dispatchOrgGraph } from '../commands/org-graph.ts';
+import { failPlanDraftsOffline } from '../commands/project-plan.ts';
+import { failInspectionsOfWorkstation } from '../commands/repo-inspections.ts';
 import { refreshVaultConfig, vaultAudience } from '../commands/vaults.ts';
 import type { Ctx } from '../context.ts';
-import { sha256Hex } from '../crypto.ts';
-import { one, rows } from '../db/sql.ts';
+import { exec, one, rows } from '../db/sql.ts';
 import { queueCiRecheck, queueMergeTrigger } from '../delivery/triggers.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
 import { releaseDelegatesOf } from '../sessions/delegate.ts';
 import { enqueueRunnerCommand } from './commands-queue.ts';
 import { RunnerHandlers } from './handlers.ts';
+import { handleLeaveSocket } from './leave.ts';
+import { lookupRunner } from './lookup.ts';
 import type { RunnerConn } from './registry.ts';
-import { promoteRotatedToken } from './rotation.ts';
 import { platformShiftCap } from './shift-limit.ts';
 import { checkHelloRelease } from './signed-sweep.ts';
 
 const PING_MS = 15_000;
+/** A sign of life refreshes `workstations.last_seen_at` at most this often (heartbeats, every 15 s, do it themselves). */
+const ALIVE_WRITE_MS = 20_000;
 
 type StopReason = ServerToRunnerOf<'shift.stop'>['reason'];
 
@@ -51,6 +56,10 @@ export class RunnerGateway {
   register(app: FastifyInstance): void {
     app.get('/api/runner/ws', { websocket: true }, (socket, req) =>
       this.onConnection(socket, req.headers.authorization),
+    );
+    // The one-shot leave socket (uninstall): never registered, never given work.
+    app.get(RUNNER_LEAVE_PATH, { websocket: true }, (socket, req) =>
+      handleLeaveSocket(this.ctx, socket, req.headers.authorization),
     );
     this.unsubscribe = this.ctx.store.subscribe((e) => this.onEvent(e));
   }
@@ -97,6 +106,8 @@ export class RunnerGateway {
       // A relayed request waits for its answer with a deadline of seconds: `relay.response` must not sit behind slower
       // frames of the in-order chain, so it is handled at once.
       const live = conn as RunnerConn | null;
+      // First, before any fast path returns: a frame read from the socket is a sign of life, even while it waits in the chain.
+      if (live) this.noteAlive(live);
       if (live && this.relayAnswer(live, data.toString())) return;
       if (live && this.probeAnswer(live, data.toString())) return;
       if (live && this.ciReadAnswer(live, data.toString())) return;
@@ -126,6 +137,12 @@ export class RunnerGateway {
         if (refused) return;
         try {
           if (parsed.data.type === 'hello') {
+            // A leave hello belongs on the leave socket only: it never starts a working runner (no write, no sweep).
+            if (parsed.data.purpose === 'leave') {
+              refused = true;
+              socket.close(WS_CLOSE.forbidden, 'leave hello on the runner socket');
+              return;
+            }
             const check = await checkHelloRelease(ctx, c.workstationId, parsed.data);
             if (!check.allowed) {
               refused = true;
@@ -151,10 +168,17 @@ export class RunnerGateway {
       const gone = conn as RunnerConn | null;
       if (gone) void ctx.services.webhookRelay.disconnected(gone);
       if (gone) ctx.services.commitProbe.onDisconnect(gone.workstationId);
+      if (gone) ctx.services.copyDial?.disconnected(gone.workstationId);
+      if (gone) void failInspectionsOfWorkstation(ctx, gone.workstationId).catch(() => undefined);
       if (gone) ctx.services.ciSourceRead.onDisconnect(gone.workstationId);
       if (gone) ctx.services.ciLog.onDisconnect(gone.workstationId);
       if (gone) ctx.services.storage.onDisconnect(gone.workstationId);
       if (gone) ctx.services.direct.onDisconnect(gone.workstationId);
+      // Plan drafts waiting for Ada on this computer fail as "offline" (the user sees Try again).
+      if (gone) {
+        void failPlanDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+        void failAppDraftsOffline(ctx.pool, gone.workstationId).catch(() => undefined);
+      }
       chain = chain.then(async () => {
         const c = conn as RunnerConn | null;
         if (!c || this.closing) return;
@@ -178,12 +202,35 @@ export class RunnerGateway {
       });
     });
     socket.on('error', (err) => ctx.log.debug({ err }, 'runner socket error'));
+    // A pong answers our ping (every 15 s): the socket and the runner's loop are alive, exactly like a frame.
+    socket.on('pong', () => {
+      const c = conn as RunnerConn | null;
+      if (c) this.noteAlive(c);
+    });
 
     ping = setInterval(() => {
       if (socket.readyState === 1) socket.ping();
     }, PING_MS);
     ping.unref();
     this.pings.add(ping);
+  }
+
+  /**
+   * A frame or a pong arrived from the runner: it is alive now (the reaper reads `aliveAt`). It also keeps
+   * `last_seen_at` fresh for the "online" views when no heartbeat wrote it lately: at most once per ALIVE_WRITE_MS.
+   * Only a runner that said `hello` (its release proven) counts: an unproven or superseded socket keeps nothing alive.
+   */
+  private noteAlive(conn: RunnerConn): void {
+    if (!conn.helloAt) return;
+    const now = this.ctx.clock.now().getTime();
+    conn.aliveAt = now;
+    if (now - (conn.seenWrittenAt ?? 0) < ALIVE_WRITE_MS) return;
+    conn.seenWrittenAt = now;
+    // GREATEST: a write that races the heartbeat's own never moves the column backwards.
+    exec(this.ctx.pool, 'UPDATE workstations SET last_seen_at=GREATEST(last_seen_at, $2) WHERE id=$1', [
+      conn.workstationId,
+      new Date(now),
+    ]).catch((err) => this.ctx.log.debug({ err }, 'could not refresh last_seen_at'));
   }
 
   /** The fast path of `relay.response`. True when the frame was one (valid or not) and needs no further handling. */
@@ -368,33 +415,12 @@ export class RunnerGateway {
     authorization: string | undefined,
   ): Promise<RunnerConn | null> {
     const { ctx } = this;
-    const token = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];
-    if (!token || !token.startsWith(RUNNER_TOKEN_PREFIX)) {
-      socket.close(WS_CLOSE.unauthorized, 'unauthorized');
+    const found = await lookupRunner(ctx, authorization);
+    if (!found.ok) {
+      socket.close(found.code, found.reason);
       return null;
     }
-    const ws =
-      (await one(ctx.pool, 'SELECT id, user_id, status FROM workstations WHERE token_hash=$1', [
-        sha256Hex(token),
-      ])) ?? (await promoteRotatedToken(ctx, token));
-    if (!ws) {
-      // While "Only signed runners" is on, an unknown token is an old runner of a replaced install (R21): it gets the
-      // unpaired close, so it stops cleanly instead of retrying.
-      if (await securitySetting(ctx, 'requireSignedRunners'))
-        socket.close(SIGNED_RUNNER_CLOSE_CODE, UNPAIRED_CLOSE_REASON);
-      else socket.close(WS_CLOSE.unauthorized, 'unauthorized');
-      return null;
-    }
-    if (ws.status !== 'active') {
-      socket.close(WS_CLOSE.forbidden, UNPAIRED_CLOSE_REASON);
-      return null;
-    }
-    // A deactivated account keeps no runner access (also covers workstations that predate the cut-off on deactivation).
-    const owner = await one(ctx.pool, 'SELECT status FROM users WHERE id=$1', [ws.user_id]);
-    if (owner?.status !== 'active') {
-      socket.close(WS_CLOSE.forbidden, 'account deactivated');
-      return null;
-    }
+    const { ws } = found;
     const conn: RunnerConn = {
       socket,
       workstationId: ws.id,
@@ -440,6 +466,45 @@ export class RunnerGateway {
       case 'WorkstationUnlinked': {
         const p = (e.event as EventOf<'WorkstationUnlinked'>).payload;
         ctx.services.runners.close(p.workstationId, WS_CLOSE.forbidden, UNPAIRED_CLOSE_REASON);
+        // A CEO turn that ran on the removed computer can never finish there: it ends now (retried once on the CEO's new
+        // home, or not answered when it already acted), so the conversation is not busy for ever.
+        const ceos = await rows<{ agent_id: string }>(
+          ctx.pool,
+          `SELECT DISTINCT c.agent_id FROM ceo_turns t JOIN ceo_settings c ON c.org_id = t.org_id
+            WHERE t.workstation_id = $1 AND t.status = 'running' AND c.agent_id IS NOT NULL`,
+          [p.workstationId],
+        );
+        if (ceos.length === 0) return;
+        await ctx.services.chat
+          .reconcileCeoTurns(p.workstationId, [], e.createdAt, { removed: true })
+          .catch((err) => ctx.log.error({ err }, 'could not end the CEO turns of a removed computer'));
+        for (const c of ceos)
+          void ctx.services.chat
+            .releaseCeoQueue(c.agent_id)
+            .catch((err) => ctx.log.error({ err }, 'ceo queue release failed'));
+        return;
+      }
+      case 'WorkstationOrgServingSet': {
+        // On or off, the workstation's local step notices follow the organizations it serves (after the commit, so a
+        // sync problem never fails the pairing, hire or invitation that started the serving).
+        const p = (e.event as EventOf<'WorkstationOrgServingSet'>).payload;
+        void this.handlers.resyncLocalSteps(p.workstationId);
+        return;
+      }
+      case 'AgentHired':
+      case 'AgentRehomed': {
+        const p = e.event.payload as {
+          agentId: string;
+          workstationId?: string | null;
+          fromWorkstationId?: string | null;
+        };
+        for (const id of new Set([p.workstationId, p.fromWorkstationId].filter((x): x is string => !!x)))
+          void this.handlers.resyncLocalSteps(id);
+        // A CEO's waiting messages follow its new home: they start there now when it is online (else on its hello).
+        if (e.event.type === 'AgentRehomed' && p.workstationId)
+          void ctx.services.chat
+            .releaseCeoQueue(p.agentId)
+            .catch((err) => ctx.log.error({ err }, 'ceo queue release failed'));
         return;
       }
       case 'ClaimReleased': {

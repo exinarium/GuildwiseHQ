@@ -8,7 +8,7 @@ import {
   getBuiltinRole,
   IpcRpcRequestSchema,
   isTerminalReport,
-  JIRA_SKILL_MD,
+  jiraSkillMd,
   NotImplementedError,
   outcomeDataSchema,
   parseExternalRef,
@@ -18,6 +18,7 @@ import {
   renderQuestionPrompt,
   ServerToRunnerSchema,
   ShiftReportSchema,
+  unknownRunnerHint,
 } from '../src/index.ts';
 import { agentSpec, buildBrief, env, U } from './fixtures.ts';
 
@@ -88,7 +89,7 @@ describe('external references', () => {
   });
 
   it('ships a provider neutral Jira skill and a typed post stub error', () => {
-    expect(JIRA_SKILL_MD).toMatch(/read-only/);
+    expect(jiraSkillMd(unknownRunnerHint)).toMatch(/read-only/);
     expect(new NotImplementedError('postApproved').message).toMatch(/not implemented/);
   });
 });
@@ -138,7 +139,7 @@ describe('M7 reports and rpc', () => {
 describe('BA instructions and prompts', () => {
   it('ships real BA instructions: intake, answering, finalize', () => {
     const ba = getBuiltinRole('ba');
-    expect(ba?.version).toBe(19); // 19: the requirement checklist at finalize; 18: a spec writer only, the BA reporter is retired (the CEO triages, analyses signals and writes the daily report); 17: the CEO decision review turns; 16: the lean team stages are claimed through `code` (the legacy key is gone); 14: claims the manual QA steps stage; 13: no code reading, no completion action, Jira through the runner; 12: cards inherit the project completion action; 11: Jira attachments and card attachments; 10: Investigate & design flags and investigation-only finalize; 9: two named branches and the commit-and-push completion; 8: repo create on every git host; 3: M8 outbound updates; 4: M10 organization designer; 5: chat cards, inline JSON, repo create; 6: phases; 7: BA reporter
+    expect(ba?.version).toBe(21); // 21: the checklist JSON names the optional security and neverRan flags; 20: requirement tests run with `aom test run` first; 19: the requirement checklist at finalize; 18: a spec writer only, the BA reporter is retired (the CEO triages, analyses signals and writes the daily report); 17: the CEO decision review turns; 16: the lean team stages are claimed through `code` (the legacy key is gone); 14: claims the manual QA steps stage; 13: no code reading, no completion action, Jira through the runner; 12: cards inherit the project completion action; 11: Jira attachments and card attachments; 10: Investigate & design flags and investigation-only finalize; 9: two named branches and the commit-and-push completion; 8: repo create on every git host; 3: M8 outbound updates; 4: M10 organization designer; 5: chat cards, inline JSON, repo create; 6: phases; 7: BA reporter
     expect(ba?.instructions).not.toMatch(/TODO/);
     for (const w of [
       'aom intake map',

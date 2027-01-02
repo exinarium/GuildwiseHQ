@@ -1,6 +1,7 @@
 import {
   type IntegrationActionRequest,
   type IntegrationConnectRequest,
+  type IntegrationInstallRequest,
   type IntegrationRequestAccepted,
   type IntegrationRequestDto,
   type IntegrationSessionRequest,
@@ -96,6 +97,14 @@ export function useTestIntegration(workstationId: string) {
   });
 }
 
+/** Installs a missing AI runtime (Claude Code or Codex) on the workstation; poll the request like any other. */
+export function useInstallRuntime(workstationId: string) {
+  return useMutation({
+    mutationFn: (b: IntegrationInstallRequest) =>
+      post<IntegrationRequestAccepted>(`${base(workstationId)}/install`, b),
+  });
+}
+
 export function useRemoveIntegration(workstationId: string) {
   return useMutation({
     mutationFn: (b: IntegrationActionRequest) =>
@@ -106,6 +115,11 @@ export function useRemoveIntegration(workstationId: string) {
 export const REQUEST_TERMINAL = ['done', 'failed', 'expired', 'cancelled', 'connected'];
 export const isRequestTerminal = (state: string | undefined): boolean =>
   !!state && REQUEST_TERMINAL.includes(state);
+/** States where the computer must act; the web's time-out applies only here (the person acts in the others). */
+export const COMPUTER_WAIT_STATES: ReadonlySet<string> = new Set(['pending', 'starting', 'completing']);
+/** The time-out key of a session or request: a new key per computer state, null while the person acts or it ended. */
+export const computerWaitKey = (id: string | null, state: string | null | undefined): string | null =>
+  id && state && COMPUTER_WAIT_STATES.has(state) ? `${id}:${state}` : null;
 
 /** Polls one request or session every second until it ends; refetches the page when it succeeded. */
 export function useIntegrationRequest(workstationId: string, requestId: string | null) {
@@ -122,6 +136,8 @@ export function useIntegrationRequest(workstationId: string, requestId: string |
     if (state === 'done' || state === 'connected') {
       void qc.invalidateQueries({ queryKey: key(workstationId) });
       void qc.invalidateQueries({ queryKey: ['integrations', 'workstations'] });
+      // the AI runtime tiles read the same sign-ins: show a new one at once, not at their next poll
+      void qc.invalidateQueries({ queryKey: ['ai-runtimes', workstationId] });
     }
   }, [state, qc, workstationId]);
   return q;
@@ -132,15 +148,15 @@ export function integrationErrorMessage(e: unknown): string {
   if (e instanceof ApiError) {
     switch (e.code) {
       case 'workstation_offline':
-        return 'The workstation is offline. Start its runner and try again.';
+        return 'The computer is offline. Start the Guildwise app on it and try again.';
       case 'runner_key_changed':
-        return "The workstation's key changed. The page was reloaded; try again.";
+        return "The computer's key changed. The page was reloaded; try again.";
       case 'runner_too_old':
-        return 'This runner is too old to do that from here. Update it, or use the terminal command.';
+        return 'The Guildwise app on this computer is too old to do that from here. Update it, or use the terminal command.';
       case 'session_busy':
         return 'A sign-in for this is already running. Finish or cancel it first.';
       default:
-        if (e.status === 404) return 'This workstation was not found, or it is not yours.';
+        if (e.status === 404) return 'This computer was not found, or it is not yours.';
         return e.message;
     }
   }

@@ -128,7 +128,7 @@ describe('a repository added to a project is cloned', () => {
     answer(cmd.commandId, {
       ok: false,
       state: 'needs_manager',
-      error: 'gh is not installed on this workstation',
+      error: 'gh is not installed on this computer',
     });
     await settle();
     const repo = (await project()).repos.find((x: any) => x.name === 'brandnew');
@@ -296,7 +296,7 @@ describe('Verify now (POST verify-rights) never fails silently', () => {
       expect(res.body.error.message).toContain('has not started yet');
       const check = (await workstation()).rightsCheck;
       expect(check.state).toBe('unsupported');
-      expect(check.message).toContain('This runner has not started yet');
+      expect(check.message).toContain('This Guildwise app has not started yet');
       expect(check.message).not.toContain('too old');
     } finally {
       await q('UPDATE workstations SET last_seen_at=$2, runner_version=$3 WHERE id=$1', [

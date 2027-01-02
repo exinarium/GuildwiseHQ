@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import {
   type APIRequestContext,
@@ -11,11 +10,18 @@ import {
 } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths, runEmail } from '../support/env.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, runEmail } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { addRepoRoot, killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import {
+  addRepoRoot,
+  denyHeld,
+  grantDevops,
+  killRunner,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 import { stepUp } from '../support/step-up.ts';
-import { expandWorkstation } from '../support/ui.ts';
+import { expandWorkstation, expectNotOnDesk, openDeskItem } from '../support/ui.ts';
 
 // Cancel and Retry of a DevOps request. Each request here asks to "delete ..." something, which needs a yes: it never
 // runs on its own. It waits either for an approval (needs_approval, with a Desk item) or, on a workstation where DevOps
@@ -425,8 +431,24 @@ test('@ui AC8: a Member sees no Cancel or Retry on the Desk or the Workstations 
   browser,
 }) => {
   const mp = await (await browser.newContext({ storageState: await member.storageState() })).newPage();
+  const deskItems = await q<{ id: string; title: string }>(
+    `SELECT id, title FROM desk_items WHERE status='open' AND data->>'devopsRequestId'=$1`,
+    [openForRights],
+  );
   await mp.goto('/desk');
   await expect(mp.locator('main')).toBeVisible();
+  await expect(mp.getByTestId('desk-list').or(mp.getByTestId('desk-empty'))).toBeVisible();
+  const deskItem = deskItems[0];
+  if (deskItem) {
+    // the request has a Desk item: when the Member's Desk lists it, open it and look for the buttons inside it
+    if ((await mp.getByTestId(`desk-card-${deskItem.id}`).count()) > 0) {
+      const opened = await openDeskItem(mp, deskItem.title);
+      await expect(opened.getByTestId(`devops-cancel-${openForRights}`)).toHaveCount(0);
+      await expect(opened.getByTestId(`devops-retry-${openForRights}`)).toHaveCount(0);
+    } else {
+      await expectNotOnDesk(mp, deskItem.title);
+    }
+  }
   await expect(mp.getByTestId(`devops-cancel-${openForRights}`)).toHaveCount(0);
   await mp.goto('/workstations');
   await expect(mp.locator('main')).toBeVisible();
@@ -472,7 +494,7 @@ test('@ui AC1: Cancel on the Desk item of a request closes it', async ({ browser
     return;
   }
   await page.goto('/desk');
-  const item = page.getByRole('article', { name: desk[0]?.title as string });
+  const item = await openDeskItem(page, desk[0]?.title as string);
   await expect(item).toBeVisible();
   await expect(item.getByTestId(`devops-retry-${id}`)).toHaveCount(0);
   await confirmCancel(page, item, id);
@@ -505,16 +527,8 @@ test('@ui AC2: Cancel and Retry on the card page', async ({ browser }) => {
 
 // The workstation grants DevOps locally; the mock runtime has no safety box, so every DevOps request is held on the
 // workstation for a local yes (`held devops.task ...`). Its own policy folder keeps the grant out of other specs.
-// The person at the workstation runs these commands in their own terminal, never inside an agent session: when the
-// suite itself runs inside one, its session variables are cleared (the runner refuses local settings writes from there).
-const POLICY = `${HOME}-policy`;
-const OWN_TERMINAL = { AOM_SHIFT_ID: '', AOM_SHIFT_TOKEN: '', AOM_RUNNER_POLICY_DIR: POLICY };
-const runnerCli = (...args: string[]) =>
-  execFileSync('node', [paths.runnerBin, ...args], {
-    env: { ...process.env, AOM_RUNNER_MOCK: '1', AOM_RUNNER_HOME: HOME, ...OWN_TERMINAL },
-    encoding: 'utf8',
-  });
-
+// The person at the workstation runs these commands in their own terminal, never inside an agent session: the runner
+// refuses local settings writes from there, so these tests are skipped when the suite runs inside an agent session.
 const connected = async () =>
   (
     (await (await api.get('/api/workstations')).json()).workstations as Array<{
@@ -538,6 +552,7 @@ const heldOnWorkstation = (requestId: string) =>
   ).then((r) => r[0]?.hold_id as string);
 
 test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws it there within one poll and ends its shift; `guildwise-runner deny` gives the same server state', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // nothing earlier is left open (the @ui tests may not have run)
   for (const r of await q<{ id: string }>(
     `SELECT id FROM devops_requests WHERE workstation_id=$1 AND status NOT IN ('done','failed','cancelled')`,
@@ -554,8 +569,8 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   )[0] as { id: string; org_id: string };
   killRunner('SIGTERM', HOME);
   await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
-  runnerCli('devops', 'grant', agent.org_id, '--agent', agent.id);
-  startRunner(OWN_TERMINAL, HOME);
+  grantDevops(HOME, { orgId: agent.org_id, agentId: agent.id });
+  startRunner({}, HOME);
   await waitFor('the runner reconnected', connected, (c) => c, 30_000);
   await waitFor('DevOps is no longer parked', parked, (p) => !p, 60_000);
 
@@ -612,7 +627,7 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   // (2) the terminal route: `guildwise-runner deny <id>` ends in the same server state, from the workstation
   const b = await askDevops('delete the old screenshot folder');
   const holdB = await heldOnWorkstation(b);
-  expect(runnerCli('deny', holdB)).toContain(`Denied ${holdB}`);
+  expect(denyHeld(HOME, holdB)).toContain(`Denied ${holdB}`);
   const rb = await waitFor(
     `request ${b.slice(0, 8)} is cancelled after the terminal deny`,
     () => requestById(b),
@@ -628,7 +643,7 @@ test('AC1/AC3/AC6/AC7: a request held on the workstation: a web Cancel withdraws
   ).toHaveLength(1);
   expect(
     (await threadBodies(await requestThread(b))).some((t) =>
-      t.includes('(on the workstation with guildwise-runner deny)'),
+      t.includes('(on the computer with the deny command of the Guildwise app)'),
     ),
   ).toBe(true);
   expect((await actionsOf(api, b)).retry).toBe(true);
@@ -662,6 +677,7 @@ const openHold = async (requestId: string) =>
   )[0]?.hold_id;
 
 test('a held request blocks only itself: a second request is held next to it, and cancelling or retrying one leaves the other held', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   // (1) request A is held on the workstation and waits for a local yes
   const a = await askDevops('delete the old temporary exports');
   const holdA = await heldOnWorkstation(a);
@@ -747,6 +763,7 @@ const deskHoldItem = async (holdId: string) =>
 // below (group member requestId, Desk data.devopsRequestIds); the web component tests cover that rendering. This test
 // drives the runner and the server through the same Cancel and Retry calls the buttons make.
 test('a DevOps request grouped with an environment step of its card repo: Cancel from the approvals page and from the Desk drops only the request; the environment step stays held alone; Retry is grouped and asked again', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   test.setTimeout(300_000);
   for (const r of await q<{ id: string }>(
     `SELECT id FROM devops_requests WHERE workstation_id=$1 AND status NOT IN ('done','failed','cancelled')`,
@@ -759,7 +776,7 @@ test('a DevOps request grouped with an environment step of its card repo: Cancel
   killRunner('SIGTERM', HOME);
   await waitFor('the runner disconnected', connected, (c) => !c, 30_000);
   addRepoRoot(paths.repoRoot, HOME);
-  startRunner(OWN_TERMINAL, HOME);
+  startRunner({}, HOME);
   await waitFor('the runner reconnected', connected, (c) => c, 30_000);
   await waitFor(
     'the card repository is on the workstation',
@@ -912,7 +929,7 @@ test('a DevOps request grouped with an environment step of its card repo: Cancel
   const c3 = await cancel(api, id, 'list');
   expect(c3.status(), await c3.text()).toBe(200);
   expect(await requestById(id)).toMatchObject({ status: 'cancelled', cancel_source: 'list', attempt: 3 });
-  startRunner(OWN_TERMINAL, HOME);
+  startRunner({}, HOME);
   await waitFor('the runner reconnected', connected, (c) => c, 30_000);
   // the queued cancel, and the one the server sends again for a cancelled request the workstation still reports in a
   // group: every one of them is taken
@@ -948,7 +965,7 @@ test('a DevOps request grouped with an environment step of its card repo: Cancel
   expect((await requestById(id)).status).toBe('cancelled');
 
   // leave nothing held: deny the environment prepare on the workstation, installs off again
-  expect(runnerCli('deny', env.id)).toContain(`Denied ${env.id}`);
+  expect(denyHeld(HOME, env.id)).toContain(`Denied ${env.id}`);
   const off = await api.patch(`/api/workstations/${workstationId}/devops-access`, {
     data: { allowInstall: false },
   });

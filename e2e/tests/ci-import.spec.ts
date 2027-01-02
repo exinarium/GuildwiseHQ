@@ -528,7 +528,7 @@ test.describe('CI import: the endpoint against the real server, runner and git',
       const text = await res.text();
       expect(res.status(), text).toBe(422);
       expect(text).toContain('ci_invalid');
-      expect(text).toContain(`the variable ${name} is managed by the runner`);
+      expect(text).toContain(`the variable ${name} is managed by the Guildwise app`);
     }
     expect((await ciRepo(p.id, 'shop')).observedSha256).toBe(before);
   });
@@ -683,7 +683,7 @@ test.describe('CI import: the review screen on the Environments page', () => {
       .fill('LD_PRELOAD=./x.so');
     await editor.getByTestId('ci-editor-save').click();
     await expect(editor.getByTestId('ci-editor-problem')).toContainText(
-      'the variable LD_PRELOAD is managed by the runner and cannot be set in CI checks',
+      'the variable LD_PRELOAD is managed by the Guildwise app and cannot be set in CI checks',
     );
     await editor.getByRole('button', { name: 'Cancel' }).click();
     await expect(shop.getByTestId('ci-status')).toHaveText("Waiting for the Owner's approval");

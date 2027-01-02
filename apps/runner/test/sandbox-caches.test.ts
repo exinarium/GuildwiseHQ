@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BUILTIN_ROLES } from '@aom/shared';
@@ -15,6 +15,8 @@ import {
   cacheEnv,
   DOTNET_SHM_DIR,
   ensureSandbox,
+  ensureSharedCaches,
+  removeGradleUserProperties,
   sandboxEnv,
   sharedCacheDir,
   sharedCacheRoot,
@@ -62,6 +64,7 @@ describe('shared package caches (one set per runner)', () => {
       YARN_CACHE_FOLDER: c('yarn'),
       PIP_CACHE_DIR: c('pip'),
       GRADLE_USER_HOME: c('gradle'),
+      AOM_GRADLE_HOME: c('gradle'),
       MAVEN_OPTS: `-Dmaven.repo.local=${c('maven')}`,
       GOMODCACHE: c('go-mod'),
       GOCACHE: c('go-build'),
@@ -77,6 +80,74 @@ describe('shared package caches (one set per runner)', () => {
     expect(env.npm_config_store_dir).toBe(join('/r/cache', 'pnpm'));
     expect(env.pnpm_config_store_dir).toBe(env.npm_config_store_dir);
     expect(CACHE_ENV_KEYS).toEqual(expect.arrayContaining(['npm_config_store_dir', 'pnpm_config_store_dir']));
+  });
+
+  it('AOM_GRADLE_HOME names the same folder as GRADLE_USER_HOME (Claude Code scrubs GRADLE_USER_HOME from its shells)', async () => {
+    const paths = runnerPaths(tmp());
+    const sb = await ensureSandbox(paths, A1, 'Ada');
+    const agent = sandboxEnv(sb);
+    expect(agent.AOM_GRADLE_HOME).toBe(join(paths.root, 'cache', 'gradle'));
+    expect(agent.AOM_GRADLE_HOME).toBe(agent.GRADLE_USER_HOME);
+    const env = cacheEnv('/r/cache');
+    // runner variables stay out of the plain cache env (runs, docs prep and merge checks have no scrub)
+    expect(env.AOM_GRADLE_HOME).toBeUndefined();
+    // the scrub removes any JVM option naming gradle.user.home: none is set
+    expect(env.GRADLE_OPTS).toBeUndefined();
+    expect(env.JAVA_OPTS).toBeUndefined();
+    expect(CACHE_ENV_KEYS).toEqual(expect.arrayContaining(['GRADLE_USER_HOME', 'AOM_GRADLE_HOME']));
+    expect(CACHE_ENV_KEYS).not.toContain('GRADLE_OPTS');
+  });
+
+  it('AOM_MAVEN_REPO names the shared Maven repository (Claude Code scrubs MAVEN_OPTS from its shells)', async () => {
+    const paths = runnerPaths(tmp());
+    const sb = await ensureSandbox(paths, A1, 'Ada');
+    const agent = sandboxEnv(sb);
+    expect(agent.AOM_MAVEN_REPO).toBe(join(paths.root, 'cache', 'maven'));
+    expect(agent.MAVEN_OPTS).toBe(`-Dmaven.repo.local=${agent.AOM_MAVEN_REPO}`);
+    const { cacheRoot: _root, ...noCache } = sb;
+    expect(sandboxEnv(noCache).AOM_MAVEN_REPO).toBeUndefined();
+    const env = cacheEnv('/r/cache');
+    // cacheEnv is unchanged: MAVEN_OPTS for runs and runtimes without the scrub, no runner variable, no JVM proxy
+    expect(env.MAVEN_OPTS).toBe(`-Dmaven.repo.local=${join('/r/cache', 'maven')}`);
+    expect(env.AOM_MAVEN_REPO).toBeUndefined();
+    expect(env.JDK_JAVA_OPTIONS).toBeUndefined();
+    expect(CACHE_ENV_KEYS).toContain('AOM_MAVEN_REPO');
+  });
+
+  it('the shared Gradle folder is handed out without a gradle.properties (file, link or folder)', async () => {
+    const root = join(tmp(), 'cache');
+    await ensureSharedCaches(root);
+    const props = join(root, 'gradle', 'gradle.properties');
+    expect(existsSync(props)).toBe(false);
+    expect(await removeGradleUserProperties(root)).toBe(false);
+    const warned: string[] = [];
+    const log = { info() {}, warn: (m: string) => warned.push(m), error() {} };
+    writeFileSync(props, 'systemProp.https.proxyHost=example.com\n');
+    await ensureSharedCaches(root, log);
+    expect(existsSync(props)).toBe(false);
+    expect(warned.join('\n')).toContain('gradle.properties');
+    const elsewhere = join(tmp(), 'creds.properties');
+    writeFileSync(elsewhere, 'x=1\n');
+    symlinkSync(elsewhere, props);
+    expect(await removeGradleUserProperties(root)).toBe(true);
+    expect(existsSync(elsewhere)).toBe(true);
+    mkdirSync(props);
+    expect(await removeGradleUserProperties(root)).toBe(true);
+    expect(existsSync(props)).toBe(false);
+    // the rest of the folder is left alone
+    mkdirSync(join(root, 'gradle', 'wrapper', 'dists'), { recursive: true });
+    await ensureSharedCaches(root);
+    expect(existsSync(join(root, 'gradle', 'wrapper', 'dists'))).toBe(true);
+  });
+
+  it('a sandbox handed out at shift start has no gradle.properties in the shared Gradle folder', async () => {
+    const paths = runnerPaths(tmp());
+    const sb = await ensureSandbox(paths, A1, 'Ada');
+    const props = join(paths.root, 'cache', 'gradle', 'gradle.properties');
+    writeFileSync(props, 'org.gradle.jvmargs=-Dx=1\n');
+    await ensureSandbox(paths, A1, 'Ada');
+    expect(existsSync(props)).toBe(false);
+    expect(sandboxEnv(sb).AOM_GRADLE_HOME).toBe(join(paths.root, 'cache', 'gradle'));
   });
 
   it('a sandboxed run environment points pnpm 11+ at the shared store', () => {
@@ -138,6 +209,9 @@ describe('shared package caches (one set per runner)', () => {
       'npm_config_store_dir',
       'pnpm_config_store_dir',
       'MAVEN_OPTS',
+      'GRADLE_USER_HOME',
+      'AOM_GRADLE_HOME',
+      'AOM_MAVEN_REPO',
       'MSBUILDDISABLENODEREUSE',
       'DOTNET_PROCESSOR_COUNT',
       'EnableSourceControlManagerQueries',

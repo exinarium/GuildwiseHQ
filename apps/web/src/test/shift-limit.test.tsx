@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 // Backlog #76: the shift limit control on the Workstations page.
 
@@ -95,7 +95,7 @@ describe('shift limit control', () => {
     expect(within(desk).getByTestId('workstation-shifts')).toHaveTextContent('1 of 4');
     expect(within(form).getByLabelText('Shifts at once')).toHaveValue('default');
     expect(within(form).getByRole('button', { name: 'Save' })).toBeDisabled();
-    expect(form).toHaveTextContent("Runner's own value: 4");
+    expect(form).toHaveTextContent("Guildwise app's own value: 4");
   });
 
   it('saves a number', async () => {
@@ -147,7 +147,7 @@ describe('shift limit control', () => {
     const { form, desk } = await open();
     expect(within(desk).getByTestId('workstation-shifts')).toHaveTextContent('1 of 16');
     expect(within(form).getByTestId('shift-limit-capped')).toHaveTextContent(
-      'The platform allows at most 16 shifts per workstation, so 16 applies, not 50',
+      'The platform allows at most 16 shifts per computer, so 16 applies, not 50',
     );
   });
 
@@ -183,10 +183,8 @@ describe('effective shift limit', () => {
       holders,
     });
     const { desk } = await open();
-    expect(within(desk).getByTestId('shift-limit-effective')).toHaveTextContent(
-      '2 of 2 · workstation setting',
-    );
-    expect(within(desk).getByTestId('shift-limit-other')).toHaveTextContent('+1 chat/CEO (not counted)');
+    expect(within(desk).getByTestId('shift-limit-effective')).toHaveTextContent('2 of 2 · computer setting');
+    expect(within(desk).getByTestId('shift-limit-other')).toHaveTextContent('+1 chat with Ada (not counted)');
     expect(within(desk).getByTestId('shift-limit-full')).toHaveTextContent(
       'Full: new shifts wait. Held by GWP-94 (Ada), devops (Anvil).',
     );
@@ -223,7 +221,7 @@ describe('effective shift limit', () => {
     });
     const { desk } = await open();
     expect(within(desk).getByTestId('shift-limit-mismatch')).toHaveTextContent(
-      'The runner enforces 4 (shared with other pairings), not no limit as set here.',
+      'The Guildwise app enforces 4 (shared with other pairings), not no limit as set here.',
     );
     expect(within(desk).getByTestId('shift-limit-effective')).toHaveTextContent(
       '4 of 4 · shared with other pairings',
@@ -243,7 +241,7 @@ describe('effective shift limit', () => {
       'does not report the limit',
     );
     expect(within(first.desk).getByTestId('shift-limit-effective')).toHaveTextContent(
-      '1 of 4 · runner config',
+      "1 of 4 · the Guildwise app's config.json",
     );
   });
 

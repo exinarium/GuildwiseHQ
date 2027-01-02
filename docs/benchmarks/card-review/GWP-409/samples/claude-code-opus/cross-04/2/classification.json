@@ -1,0 +1,74 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 17,
+  "extraFindingsAtOrAboveBlocking": 4,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "cross-04",
+  "sample": 2,
+  "runId": "35f95692-28fc-4fe8-af98-678fb286175c",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "allocate gives leftover cents to the parts with the largest remainders; No part is more than one cent away from its exac"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Give the leftover cents to the parts with the largest rounding remainder instead (largest remainder method).: The cents "
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "allocate gives leftover cents to the parts with the largest remainders: Leftover cents land on the right share objects, "
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "No part is more than one cent away from its exact share: Because of the reordering, part i can be far from weight i's ex"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

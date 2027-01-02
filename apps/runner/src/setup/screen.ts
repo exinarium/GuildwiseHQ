@@ -1,4 +1,5 @@
-import { applyEdit, type Choices, E2E_BROWSER_KEY, editableKeys } from './choices.ts';
+import { MAINTENANCE_WORDS } from '../policy/maintenance.ts';
+import { applyEdit, type Choices, E2E_BROWSER_KEY, editableKeys, MAINTENANCE_KEY } from './choices.ts';
 import type { DockerMode } from './options.ts';
 import type { Prompter } from './prompt.ts';
 import { editTrustProfile } from './trust.ts';
@@ -38,7 +39,7 @@ export function renderScreen(c: Choices): string[] {
       ' ',
       '0',
       'How much DevOps may do without asking',
-      c.trustProfile === 'standard' ? 'Standard' : 'Strict (asks for everything)',
+      c.trustProfile === 'standard' ? 'Balanced' : 'Strict (asks for everything)',
     ),
   );
   if (c.orgs.length > 0) {
@@ -65,25 +66,21 @@ export function renderScreen(c: Choices): string[] {
     out.push(' 5  Install scripts that come with your code projects');
     for (const r of c.repos) out.push(row('      ', r.key, `${r.name} (${r.id})`, r.allow ? 'Yes' : 'No'));
   }
-  out.push(row(' ', '6', "Video transcripts (yt-dlp, in the runner's own folder)", c.ytdlp ? 'Yes' : 'No'));
+  out.push(
+    row(' ', '6', "Video transcripts (yt-dlp, in the Guildwise app's own folder)", c.ytdlp ? 'Yes' : 'No'),
+  );
+  // rows 7 and 8 (tools) are one row: the trusted list installs inside the runner's private space, the organization
+  // chooses the rest in Settings > Tools. The policy fields behind it are written exactly as before.
   out.push(
     row(
       ' ',
       '7',
-      "DevOps helpers may install the tools projects need (runner's own folder)",
-      // REVIEW S4: never chosen here, the website's switch decides; say so instead of a "No" that may not be true
-      c.devopsInstallChosen ? (c.devopsInstall ? 'Yes' : 'No') : 'As set on the website',
+      "Tools your projects need (checked and pinned, in the agents' private space)",
+      // the trust profile alone decides: a Strict computer asks for every tool, whatever `toolInstall` says
+      c.trustProfile === 'standard' ? 'Trusted list without asking' : 'Asks you each time',
     ),
   );
-  // quiet-approvals: row 8 is this computer's own downloads, kept apart from row 7 (the website's switch)
-  out.push(
-    row(
-      ' ',
-      '8',
-      "DevOps may download the tools projects need (checksum-checked, into the runner's own folder)",
-      c.trustProfile === 'standard' ? 'included in Standard' : c.toolInstall ? 'Yes' : 'No',
-    ),
-  );
+  out.push('      Your organization chooses the rest in Settings, Tools.');
   out.push(
     row(
       ' ',
@@ -108,10 +105,18 @@ export function renderScreen(c: Choices): string[] {
       row(
         ' ',
         E2E_BROWSER_KEY,
-        `Browser for end-to-end tests (Playwright Chromium, about ${E2E_BROWSER_SIZE}, runner's own folder)`,
+        `Browser for end-to-end tests (Playwright Chromium, about ${E2E_BROWSER_SIZE}, the Guildwise app's own folder)`,
         c.e2eBrowserInstalled ? 'Installed' : c.e2eBrowser ? 'Yes' : 'No',
       ),
     );
+  // item 12: the maintenance permission per offered organization (off by default; only an edit here turns it on)
+  if (c.maintenance?.length) {
+    out.push(
+      ` ${MAINTENANCE_KEY}  ${MAINTENANCE_WORDS.title} (routine upkeep by DevOps, every action logged)`,
+    );
+    for (const m of c.maintenance)
+      out.push(row('      ', m.key, m.orgName, m.on ? 'Yes' : MAINTENANCE_WORDS.terminalNo));
+  }
   out.push('');
   return out;
 }
@@ -138,13 +143,21 @@ export async function editItem(
   const org = c.orgs.find((o) => o.key === key);
   if (org) {
     if (!org.agentId) {
-      say(`${org.orgName} has no DevOps helper on this workstation yet.`);
+      say(`${org.orgName} has no DevOps helper on this computer yet.`);
       return c;
     }
     const helper = org.agentName ? ` "${org.agentName}"` : '';
     const yes = await p.confirm(
       `May ${org.orgName}'s DevOps helper${helper} install tools and run commands on this computer outside the safety box? Each task still asks you first unless you change item 2.`,
       org.allow,
+    );
+    return applyEdit(c, key, yes);
+  }
+  const m = c.maintenance?.find((x) => x.key === key);
+  if (m) {
+    const yes = await p.confirm(
+      `${MAINTENANCE_WORDS.title}: ${MAINTENANCE_WORDS.line(m.orgName)} ${MAINTENANCE_WORDS.bounds(m.orgName)} ${MAINTENANCE_WORDS.off}`,
+      m.on,
     );
     return applyEdit(c, key, yes);
   }
@@ -190,7 +203,7 @@ export async function editItem(
         c,
         '7',
         await p.confirm(
-          "May the DevOps helpers install the tools your projects need (Node, Python and the like), in the runner's own folder and never system-wide? With No, a request that needs a tool waits until you allow it.",
+          "May the DevOps helpers install the tools your projects need (Node, Python and the like), in the Guildwise app's own folder and never system-wide? Balanced installs tools from the trusted list without asking; your organization chooses the rest in Settings, Tools. With No, a request that needs another tool waits until you allow it.",
           c.devopsInstall,
         ),
       );
@@ -199,7 +212,7 @@ export async function editItem(
         c,
         '8',
         await p.confirm(
-          "May DevOps download the tools your projects need without asking you each time? Only downloads with a published checksum, into the runner's own folder, never system-wide. Anything else still asks you first.",
+          "May DevOps download the tools your projects need without asking you each time? Only downloads with a published checksum, into the Guildwise app's own folder, never system-wide. Anything else still asks you first.",
           c.toolInstall,
         ),
       );
@@ -243,7 +256,7 @@ export async function editItem(
         c,
         E2E_BROWSER_KEY,
         await p.confirm(
-          `Download the browser that end-to-end tests use (Playwright Chromium, about ${E2E_BROWSER_SIZE}) into the runner's own folder now, so the first tester shift does not wait for it? With No, the environment check installs it later when a project needs it.`,
+          `Download the browser that end-to-end tests use (Playwright Chromium, about ${E2E_BROWSER_SIZE}) into the Guildwise app's own folder now, so the first tester shift does not wait for it? With No, the environment check installs it later when a project needs it.`,
           c.e2eBrowser,
         ),
       );

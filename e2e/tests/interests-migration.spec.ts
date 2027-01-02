@@ -14,6 +14,7 @@ import {
   SMTP_URL,
 } from '../support/env.ts';
 import { killRunner, pairRunner, startRunner } from '../support/runner.ts';
+import { openDeskItem } from '../support/ui.ts';
 import {
   approveVaultsBeforeStart,
   makeVault,
@@ -169,7 +170,7 @@ test('migrate: the feed project is hidden, four interests exist, the feed schedu
 
   // one note on the desk
   await page.goto('/desk');
-  await expect(page.getByRole('article', { name: 'Feed projects became interests' })).toBeVisible();
+  await openDeskItem(page, 'Feed projects became interests');
 });
 
 test('the vault: the first interest folder moved with its history, the others got INTEREST.md, taste rules and the imported ratings', async () => {

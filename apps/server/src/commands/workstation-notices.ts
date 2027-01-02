@@ -3,9 +3,14 @@ import {
   CEILING_SECTION,
   ceilingPageUrl,
   DESK_SUBKIND,
+  DISK_USAGE_LABEL,
+  type DiskStatusPayload,
+  formatDiskGb,
   localCommandOk,
   McpServerInfoSchema,
   mcpSignInInstruction,
+  type RunnerCliInfo,
+  runnerCommandText,
   streamId,
 } from '@aom/shared';
 import type { Ctx } from '../context.ts';
@@ -170,7 +175,7 @@ export async function sendMails(ctx: Ctx, ws: WsRef, mails: Mail[]): Promise<voi
 
 export const claudeAuthText = (workstation: string): { title: string; body: string } => ({
   title: `Claude login expired on ${workstation}`,
-  body: `Agents on ${workstation} cannot work until Claude Code is signed in again. On that machine run \`claude\` and then \`/login\` (or \`claude setup-token\` and set the token in the runner config, which does not expire the same way). Work waiting for ${workstation} is paused, not failed, and resumes by itself once the login works.`,
+  body: `Your team cannot work on ${workstation} until Claude Code is signed in again. On that computer run \`claude\` and then \`/login\` (or \`claude setup-token\` and save the token in the Guildwise app's settings, which does not expire the same way). Work waiting for ${workstation} is paused, not failed, and resumes by itself once the login works.`,
 });
 
 /** After a runtimes report or hello: raise or clear the "Claude login expired" notice of the workstation. */
@@ -179,9 +184,14 @@ export async function syncClaudeAuthNotice(
   ws: WsRef,
   runtimes: Array<{ id: string; auth?: string | undefined }>,
 ): Promise<void> {
-  const expired = runtimes.some((r) => r.id === 'claude-code' && r.auth === 'expired');
-  const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
+  const w = await one<{ name: string; model_override: unknown }>(
+    ctx.pool,
+    'SELECT name, model_override FROM workstations WHERE id=$1',
+    [ws.id],
+  );
   if (!w) return;
+  // While every agent runs on another backend (GWP-462) no shift needs the Claude sign-in: no false alarm, close it.
+  const expired = !w.model_override && runtimes.some((r) => r.id === 'claude-code' && r.auth === 'expired');
   const text = claudeAuthText(w.name);
   const key = `claude_auth:${ws.id}`;
   const mails = await withAppendTx(ctx.pool, async (tx) =>
@@ -361,11 +371,16 @@ export async function syncLocalStepNotices(
   ctx: Ctx,
   ws: WsRef,
   steps: LocalStepNoticeInput[],
-  sentenceOf: (kind: string) => string,
+  /** The sentence of a step kind on the workstation's operating system (a Mac gets no Linux advice). */
+  sentenceOf: (kind: string, platform?: string | null) => string,
   /** The port of the workstation's approvals page, for the address of a page-only step. */
   windowPort?: number | null,
 ): Promise<void> {
-  const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
+  const w = await one<{ name: string; platform: string | null }>(
+    ctx.pool,
+    'SELECT name, platform FROM workstations WHERE id=$1',
+    [ws.id],
+  );
   if (!w) return;
   const prefix = `local_step:${ws.id}:`;
   await withAppendTx(ctx.pool, async (tx) => {
@@ -383,13 +398,14 @@ export async function syncLocalStepNotices(
     const wanted = steps.map((s) => ({
       key: `${prefix}${s.key}`,
       subkind: DESK_SUBKIND.workstationLocalStep,
-      ...localStepText(w.name, s, sentenceOf(s.kind), windowPort),
+      ...localStepText(w.name, s, sentenceOf(s.kind, w.platform), windowPort),
       orgIds: ownOrgs,
       affectedCardIds: s.cardIds,
       data: {
         ...(s.command ? { command: s.command } : {}),
         stepKind: s.kind,
         workstationName: w.name,
+        ...(w.platform ? { platform: w.platform } : {}),
         ...(s.devopsRequestId ? { devopsRequestId: s.devopsRequestId } : {}),
         ...(s.command && heldDenyCommand(s.key, s.command)
           ? { denyCommand: heldDenyCommand(s.key, s.command) }
@@ -405,17 +421,17 @@ export async function syncLocalStepNotices(
 export const windowErrorText = (
   workstation: string,
   error: string,
-  cli: string | null,
+  local: RunnerCliInfo | null | undefined,
 ): { title: string; body: string } => ({
   title: `Approvals page could not start on ${workstation}`,
-  body: `Approvals page could not start on ${workstation}: ${error}. Stop that program, or run \`${cli ?? 'guildwise-runner'} approvals port <new port>\` on that computer and pair your browser again. The copy-paste commands keep working.`,
+  body: `Approvals page could not start on ${workstation}: ${error}. Stop that program, or run \`${runnerCommandText(local, 'approvals port <new port>').text}\` on that computer and pair your browser again. The copy-paste commands keep working.`,
 });
 
 /** After hello: raise the "Approvals page could not start" notice, or close it when the page runs again. */
 export async function syncWindowErrorNotice(
   ctx: Ctx,
   ws: WsRef,
-  local: { cli: string; windowError?: string | undefined } | undefined,
+  local: (RunnerCliInfo & { windowError?: string | undefined }) | undefined,
 ): Promise<void> {
   const w = await one<{ name: string }>(ctx.pool, 'SELECT name FROM workstations WHERE id=$1', [ws.id]);
   if (!w) return;
@@ -432,7 +448,7 @@ export async function syncWindowErrorNotice(
             {
               key,
               subkind: DESK_SUBKIND.workstationWindowError,
-              ...windowErrorText(w.name, local.windowError, local.cli),
+              ...windowErrorText(w.name, local.windowError, local),
               orgIds: await agentOrgs(tx, ws.id),
             },
           ]
@@ -480,7 +496,7 @@ export async function syncBrokenCloneNotices(ctx: Ctx, ws: WsRef, hits: BrokenCl
 
 Cards of ${projectNames} that need ${repoNames} cannot start on ${w.name} until the clone works again.
 
-How to fix it on ${w.name}: if the .git folder holds empty files left by an interrupted command (for example commondir, MERGE_HEAD, config.lock, or files named *.claude-sandbox-quarantine-*), move the empty ones aside. \`find ${localPath}/.git -maxdepth 1 -type f -empty\` lists them. Never delete a file that is not empty. If git still fails, clone the repository again. This notice closes by itself once the runner finds the clone healthy again (it re-checks every 10 minutes, and at every start).`;
+How to fix it on ${w.name}: if the .git folder holds empty files left by an interrupted command (for example commondir, MERGE_HEAD, config.lock, or files named \`*.claude-sandbox-quarantine-*\`), move the empty ones aside. \`find ${localPath}/.git -maxdepth 1 -type f -empty\` lists them. Never delete a file that is not empty. If git still fails, clone the repository again. This notice closes by itself once the Guildwise app finds the clone healthy again (it re-checks every 10 minutes, and at every start).`;
     wanted.push({
       key: `broken_clone:${ws.id}:${createHash('sha256').update(localPath).digest('hex').slice(0, 16)}`,
       subkind: DESK_SUBKIND.brokenClone,
@@ -494,5 +510,121 @@ How to fix it on ${w.name}: if the .git folder holds empty files left by an inte
   const mails = await withAppendTx(ctx.pool, async (tx) =>
     reconcile(ctx, tx, ws, DESK_SUBKIND.brokenClone, `broken_clone:${ws.id}:`, wanted),
   );
+  await sendMails(ctx, ws, mails);
+}
+
+/** The Desk text of a low-disk notice; fixed for the whole episode (`reconcile` would replace an item whose text changes). */
+export function lowDiskText(
+  workstation: string,
+  s: Pick<
+    DiskStatusPayload,
+    'freeBytes' | 'path' | 'warnBytes' | 'stopBytes' | 'resumeBytes' | 'warnClearBytes' | 'breakdown'
+  >,
+): { title: string; body: string } {
+  const free = s.freeBytes === null ? 'unknown' : formatDiskGb(s.freeBytes);
+  const b = s.breakdown;
+  let uses: string;
+  if (!b || b.state === 'pending' || (b.state === 'failed' && b.items.length === 0))
+    uses = `What uses the space could not be measured${b?.note ? ` (${b.note})` : ''}.`;
+  else {
+    const list = [...b.items]
+      .sort((x, y) => y.bytes - x.bytes)
+      .map(
+        (i) =>
+          `${DISK_USAGE_LABEL[i.category]} ${formatDiskGb(i.bytes)}${i.elsewhere ? ' (on another drive)' : ''}`,
+      )
+      .join(', ');
+    uses = `What uses the most: ${list}.`;
+    if (b.state !== 'complete')
+      uses += ` The breakdown is incomplete. Not measured: ${b.note ?? 'part of it'}.`;
+  }
+  return {
+    title: `Low disk space on ${workstation}: ${free} free`,
+    body: `${workstation} has ${free} free on the drive that holds the Guildwise app's data (${s.path}); the warning limit is ${formatDiskGb(s.warnBytes)}. Below ${formatDiskGb(s.stopBytes)} it starts no new shifts (running shifts go on) until ${formatDiskGb(s.resumeBytes)} is free again. ${uses} Free space by removing card folders of finished cards, pruning Docker or clearing caches; the Guildwise app deletes nothing itself. This notice closes by itself once ${formatDiskGb(s.warnClearBytes)} is free.`,
+  };
+}
+
+/** How long a notice waits for a pending breakdown at the start of an episode before it is raised without it. */
+export const LOW_DISK_BREAKDOWN_WAIT_MS = 5 * 60_000;
+
+/**
+ * After a `disk.status`: one Desk notice for the workstation's owner per low-disk episode. The episode starts with the
+ * first `warning` / `stop` report (`workstations.low_disk_since`) and ends with an `ok` report, which closes the notice.
+ * `unknown` (a failed reading) changes nothing. The notice goes to one organization, so the owner gets exactly one item;
+ * it is raised once and never re-worded during the episode, and one the owner dismissed stays dismissed.
+ */
+export async function syncLowDiskNotice(ctx: Ctx, ws: WsRef, s: DiskStatusPayload): Promise<void> {
+  if (s.level === 'unknown') return;
+  const prefix = `low_disk:${ws.id}:`;
+  if (s.level === 'ok') {
+    await withAppendTx(ctx.pool, async (tx) => {
+      const w = await one<{ low_disk_since: Date | null }>(
+        tx,
+        'SELECT low_disk_since FROM workstations WHERE id=$1',
+        [ws.id],
+      );
+      if (!w?.low_disk_since) return;
+      await reconcile(ctx, tx, ws, DESK_SUBKIND.workstationLowDisk, prefix, []);
+      await one(tx, 'UPDATE workstations SET low_disk_since=NULL WHERE id=$1 RETURNING id', [ws.id]);
+    });
+    return;
+  }
+  const now = ctx.clock.now();
+  const mails = await withAppendTx(ctx.pool, async (tx) => {
+    await one(
+      tx,
+      'UPDATE workstations SET low_disk_since=$2 WHERE id=$1 AND low_disk_since IS NULL RETURNING id',
+      [ws.id, now],
+    );
+    const w = await one<{ name: string; low_disk_since: Date | null }>(
+      tx,
+      'SELECT name, low_disk_since FROM workstations WHERE id=$1',
+      [ws.id],
+    );
+    if (!w?.low_disk_since) return [];
+    const since = new Date(w.low_disk_since);
+    if (s.breakdown?.state === 'pending' && now.getTime() - since.getTime() < LOW_DISK_BREAKDOWN_WAIT_MS)
+      return [];
+    const key = `${prefix}${since.toISOString()}`;
+    const existing = await one(
+      tx,
+      `SELECT id FROM desk_items WHERE subkind=$1 AND addressee_user_id=$2 AND data->>'key'=$3 LIMIT 1`,
+      [DESK_SUBKIND.workstationLowDisk, ws.userId, key],
+    );
+    if (existing) return [];
+    const orgs = (await agentOrgs(tx, ws.id)).sort();
+    const orgId = orgs[0];
+    if (!orgId) {
+      ctx.log.warn(
+        { workstationId: ws.id },
+        'low disk notice not raised: no organization uses this workstation',
+      );
+      return [];
+    }
+    const text = lowDiskText(w.name, s);
+    return reconcile(
+      ctx,
+      tx,
+      ws,
+      DESK_SUBKIND.workstationLowDisk,
+      prefix,
+      [
+        {
+          key,
+          subkind: DESK_SUBKIND.workstationLowDisk,
+          ...text,
+          orgIds: [orgId],
+          mail: { subject: text.title, text: `${text.body}\n` },
+          data: {
+            freeBytes: s.freeBytes,
+            warnBytes: s.warnBytes,
+            stopBytes: s.stopBytes,
+            ...(s.breakdown ? { breakdown: s.breakdown } : {}),
+          },
+        },
+      ],
+      [key],
+    );
+  });
   await sendMails(ctx, ws, mails);
 }

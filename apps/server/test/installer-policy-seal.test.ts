@@ -135,8 +135,8 @@ apply_root_choices; echo "not reached"`,
     expect(r.status).not.toBe(0);
     expect(r.stdout).not.toContain('not reached');
     expect(r.stderr).toContain('cannot record the shared Docker daemon in its sealed policy');
-    expect(r.stderr).toContain('the runner would refuse to start');
-    expect(r.stderr).toContain('Install the current runner release');
+    expect(r.stderr).toContain('the Guildwise app would refuse to start');
+    expect(r.stderr).toContain('Install the current release of the Guildwise app');
     expect(r.log).not.toContain('runner policy record-shared-docker');
   });
 

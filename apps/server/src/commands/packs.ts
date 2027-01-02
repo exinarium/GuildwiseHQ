@@ -44,7 +44,7 @@ import {
   wsHas,
 } from './pack-support.ts';
 import { refreshProjectSkillsNotice } from './project-skills-notice.ts';
-import { deliver } from './workstation-setup.ts';
+import { deliver, workstationIsProjectMember } from './workstation-setup.ts';
 
 /**
  * Capability packs (docs/ARCHITECTURE.md section 38.4). The owner adds a git URL and ref; a workstation fetches it, the first
@@ -411,20 +411,17 @@ export async function addPack(ctx: Ctx, who: Who, req: AddPackRequest): Promise<
     if (cred.kind === 'token' && ssh)
       throw badRequest('invalid_url', 'a token is for an https:// URL; use a deploy key for ssh');
     if (!chosen.length)
-      throw badRequest('workstations_required', 'choose the workstations that get the deploy key or token');
+      throw badRequest('workstations_required', 'choose the computers that get the deploy key or token');
   }
   await withAppendTx(ctx.pool, async (tx) => {
     if (chosen.length) {
       const ok = await packWorkstations(tx, who.orgId);
       const known = new Map(ok.map((w) => [w.id, w]));
       if (chosen.some((c) => !known.has(c)))
-        throw badRequest(
-          'unknown_workstation',
-          'choose workstations of this organization that can hold packs',
-        );
+        throw badRequest('unknown_workstation', 'choose computers of this organization that can hold packs');
       // only a workstation of the admin who adds the pack may pin it, so at least one of those must hold it
       if (!chosen.some((c) => known.get(c)?.user_id === who.userId))
-        throw badRequest('own_workstation_required', 'include at least one of your own workstations');
+        throw badRequest('own_workstation_required', 'include at least one of your own computers');
     }
     if (req.scope === 'project') {
       const p = await one(tx, 'SELECT id FROM projects WHERE id=$1 AND org_id=$2', [
@@ -507,11 +504,11 @@ export async function setPackWorkstations(
       // the author's workstation always holds it (and stays first): it is the source of the files
       const author = authorWorkstationOf(pack);
       if (!author || !ids.includes(author))
-        throw badRequest('author_workstation_required', "an authored pack stays on its author's workstation");
+        throw badRequest('author_workstation_required', "an authored pack stays on its author's computer");
       ids.splice(ids.indexOf(author), 1);
       ids.unshift(author);
     } else if (!ids.some((c) => known.get(c)?.user_id === pack.added_by)) {
-      throw badRequest('own_workstation_required', 'keep one of the adding admin’s own workstations');
+      throw badRequest('own_workstation_required', 'keep one of the adding admin’s own computers');
     }
     const me = await one(tx, 'SELECT display_name FROM users WHERE id=$1', [who.userId]);
     change = await applyHolders(
@@ -581,7 +578,10 @@ export async function checkPack(ctx: Ctx, who: Who, id: string, ref?: string): P
   );
   const first = holders.find((w) => ctx.services.runners.isOnline(w.id));
   if (!first)
-    throw conflict('no_workstation', 'no workstation that can fetch packs is online: start your runner');
+    throw conflict(
+      'no_workstation',
+      'no computer that can fetch packs is online: start the Guildwise app on yours',
+    );
   await enqueueRunnerCommand(ctx.pool, first.id, 'pack.check', { packId: id, ...(ref ? { ref } : {}) });
   deliver(ctx, [first.id]);
   return { queued: true };
@@ -948,7 +948,10 @@ async function integrityFailedOn(db: Queryable, packId: string, workstationId: s
   ));
 }
 
-/** `capabilities.project.report`: what a project's checkout carries. Only a member of the project's organization may report. */
+/**
+ * `capabilities.project.report`: what a project's checkout carries. Only an active member of the project, in its
+ * organization, may report (GWP-573: the GWP-536 membership rule). A refused report stores nothing and changes no notice.
+ */
 export async function applyProjectCapabilitiesReport(
   ctx: Ctx,
   ws: { id: string; userId: string },
@@ -956,7 +959,22 @@ export async function applyProjectCapabilitiesReport(
 ): Promise<void> {
   const p = await one(ctx.pool, 'SELECT id, org_id FROM projects WHERE id=$1', [msg.projectId]);
   if (!p) return;
-  if (!(await orgRoleOf(ctx.pool, ws.userId, p.org_id))) return;
+  const refused: 'not_org_member' | 'not_active_member' | null = !(await orgRoleOf(
+    ctx.pool,
+    ws.userId,
+    p.org_id,
+  ))
+    ? 'not_org_member'
+    : !(await workstationIsProjectMember(ctx.pool, ws.id, p.id))
+      ? 'not_active_member'
+      : null;
+  if (refused) {
+    ctx.log.warn(
+      { workstationId: ws.id, userId: ws.userId, projectId: msg.projectId, check: refused },
+      `project capabilities report refused: ${refused}`,
+    );
+    return;
+  }
   const m = msg as ProjectCapabilitiesReport;
   await ctx.store.append([
     {

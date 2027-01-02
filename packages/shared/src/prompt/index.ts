@@ -13,5 +13,6 @@ export * from './readable.ts';
 export * from './review-task.ts';
 export * from './shift-prompt.ts';
 export * from './standing-orders.ts';
+export * from './thread-notes.ts';
 export * from './untrusted.ts';
 export * from './work-ref.ts';

@@ -32,6 +32,7 @@ import {
   useScheduleList,
   useTestSchedule,
 } from '../api/queries/schedules.ts';
+import { useCeoName } from '../components/ceo/useCeoName.ts';
 import { BriefPlaybookDialog } from '../components/schedules/BriefPlaybookDialog.tsx';
 import { BriefPlaybooks } from '../components/schedules/BriefPlaybooks.tsx';
 import { RunHistory } from '../components/schedules/RunHistory.tsx';
@@ -277,6 +278,7 @@ function ScheduleRow({
   onEdit: () => void;
   onSecret: (v: { name: string; value: string; url?: string | undefined }) => void;
 }) {
+  const ceoName = useCeoName();
   const patch = usePatchSchedule();
   const run = useRunSchedule();
   const del = useDeleteSchedule();
@@ -300,7 +302,7 @@ function ScheduleRow({
     <Panel>
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="text-lg font-semibold text-fg [overflow-wrap:anywhere]">{s.name}</h3>
-        <Badge tone="brand">{actionLabel(s.action)}</Badge>
+        <Badge tone="brand">{actionLabel(s.action, ceoName)}</Badge>
         {s.action.kind === 'create_card' && s.action.playbook && <Badge>Playbook</Badge>}
         <Badge tone={s.enabled ? 'green' : 'amber'}>{s.enabled ? 'Enabled' : 'Paused'}</Badge>
         {s.orgLevel && (
@@ -321,12 +323,12 @@ function ScheduleRow({
         </p>
       )}
       <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]" data-testid="schedule-action">
-        {describeAction(s.action)}
+        {describeAction(s.action, ceoName)}
       </p>
       <dl className="mt-3 grid gap-x-6 gap-y-3 text-sm text-fg sm:grid-cols-2">
         <div>
           <dt className="text-xs text-subtle">When</dt>
-          <dd data-testid="schedule-when">{describeTrigger(s.trigger)}</dd>
+          <dd data-testid="schedule-when">{describeTrigger(s.trigger, ceoName)}</dd>
           {incoming && s.hookUrl && (
             <dd className="mt-1 font-mono text-xs break-all text-muted" data-testid="hook-url">
               {window.location.origin}
@@ -374,7 +376,7 @@ function ScheduleRow({
                 <span key={r.runId} className={r.ok || r.pending ? 'text-success' : 'text-danger'}>
                   {r.target}:{' '}
                   {r.pending
-                    ? 'sent to the workstation; the result appears in the history'
+                    ? 'sent to the computer; the result appears in the history'
                     : r.ok
                       ? 'delivered'
                       : `failed: ${r.error ?? 'unknown error'}`}

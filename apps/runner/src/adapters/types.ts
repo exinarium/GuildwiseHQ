@@ -4,16 +4,20 @@ import type {
   ClaudeAccountInfo,
   DevopsAuditEntry,
   ReportedBackend,
+  ReportedEndpoint,
   ReportedKey,
   ReportedModel,
   ReportedProvider,
+  RuntimeEnvironment,
   Usage,
 } from '@aom/shared';
 import type { GrantContext } from '../box/folder-check.ts';
 import type { GrantedSkill } from '../capabilities/materialize.ts';
 import type { GuardConfig } from '../devops/guard.ts';
 import type { ReviewerRun } from '../review/reviewer-sandbox.ts';
+import type { PathLimitedEnforcement } from '../sandbox/path-limited.ts';
 import type { Sandbox } from '../sandbox/sandbox.ts';
+import type { WriteScope } from '../sandbox/write-scope.ts';
 
 export interface RuntimeCapabilities {
   runtime: string;
@@ -39,6 +43,8 @@ export interface RuntimeCapabilities {
   keys?: ReportedKey[];
   /** Direct-model: the private-endpoint allow-list of this workstation (exact host:port entries). */
   privateEndpoints?: string[];
+  /** Direct-model: the local model endpoints, what uses each and the context window they report. */
+  endpoints?: ReportedEndpoint[];
   /** Claude Code: the backends (Bedrock, Vertex, gateway) with a credential on this workstation, with their models. */
   backends?: ReportedBackend[];
   /** Gemini CLI, opencode: the models this workstation offers. */
@@ -67,6 +73,8 @@ export interface DevopsGuardInput {
   shiftKind?: 'devops' | 'release_prep';
   /** Branches the session may not change at all (release prep: the release branch). */
   frozenBranches?: string[];
+  /** GWP-566: release prep never pushes (the guard's `push_through_runner` rule): the runner pushes the release work. */
+  noPush?: boolean;
   /** Repositories of the plan that post as an app (the guard's `app_repo` rule); absent without an app. */
   appRepos?: Array<{ remote: string; label: string; botEmail: string }>;
   /** The commit e-mail of the session's environment. */
@@ -126,6 +134,11 @@ export interface ShiftStartInput {
   instructionsMarkdown: string;
   /** Worktree path or agent scratch dir. */
   cwd: string;
+  /**
+   * Path-limited edit: the globs the session may write (the guard's `effectiveWritableGlobs`: the role's globs plus the
+   * architect's investigation folder and report path). Absent: the role's own `writableGlobs`.
+   */
+  writeScopeGlobs?: string[];
   sandbox: Pick<Sandbox, 'home' | 'configDir' | 'scratch' | 'tmp' | 'cacheRoot'>;
   agent: AgentRuntimeSpec;
   /** AOM_IPC_URL, AOM_SHIFT_TOKEN, AOM_SHIFT_ID, AOM_SHIFT_ENV_FILE, PATH prefix, plus the sandbox env. */
@@ -164,7 +177,7 @@ export interface ShiftStartInput {
   /** Continue this session (`claude --resume`): a chat's earlier turns, or a card shift that resumes its agent's session. */
   resumeSessionId?: string;
   /** The kind of shift (card shifts get the longer shell timeout for `aom question --wait`). */
-  kind?: 'card' | 'question' | 'devops' | 'ba_task' | 'ceo' | 'release_prep';
+  kind?: 'card' | 'question' | 'devops' | 'ba_task' | 'ceo' | 'release_prep' | 'consult';
   /** Short shifts (question, CEO, DevOps, QA steps) set the prompt cache to 5 minutes: a 1-hour write costs 2x. */
   promptCacheTtl?: '5m';
   /** The DevOps guard hook's inputs (a DevOps shift or chat only; see devops/guard.ts). */
@@ -181,6 +194,22 @@ export interface ShiftStartInput {
   boxRequestId?: string;
   /** quiet-approvals S7: paths inside the box's writable folder that stay read-only (a scratch clone's git config and hooks). */
   boxReadOnly?: string[];
+  /**
+   * GWP-600: a woken CEO shift in the runner's read box (`selectShiftProfile`): the outer box narrowed (no git credentials, no
+   * tool folder, no worktrees folder), the batch's project clones (`readDirs`) read-only with secret files masked, the model
+   * route as the only way out. Set by the supervisor only; an adapter that cannot start it falls back to the restricted profile.
+   */
+  ceoReadBox?: boolean;
+  /**
+   * GWP-600: the project clones among `readDirs` that only the read box opens. A read box that cannot start drops these (and
+   * only these): the organization vault folders a restricted CEO shift reads stay in `readDirs`.
+   */
+  ceoReadClones?: string[];
+  /**
+   * Serve the typed browser tool (`mcp__aom_browser__browser`, docs/RUNNER.md "Typed tool") in this shift. Set by the
+   * supervisor only for a browser shift whose `aom browser` is available, on an adapter with `browserMcp`, when switched on.
+   */
+  browserMcp?: true;
   /**
    * runner-bare-bin (S7): where the model proxy's ledger sends the boxed session's audit entries (each Bash call the model
    * requested, and the box's claim that it saw a result). The supervisor records and reports them, never through the box.
@@ -217,6 +246,12 @@ export interface ShiftStartInput {
    * item. The box opens each one as an Allow once folder through the same `openGrantFolder` (ceiling, deny lists, avoid).
    */
   onceWriteFolders?: string[];
+  /**
+   * GWP-566: a release-prep shift in the outer box. `worktree` (= cwd) is the box's only writable work folder, for this shift
+   * only (never recorded or remembered); `clone` is the project's main clone, read-only (git reads the worktree's objects and
+   * admin dir there). With it the box gets no credentials, no tool folder, no grants, no Docker and no egress besides the model.
+   */
+  releasePrepBox?: { worktree: string; clone: string };
   /** The Claude account this shift runs on (absent: `main`). Its config dir is `sandbox.configDir`, one per account per agent. */
   account?: string;
   /**
@@ -293,6 +328,23 @@ export interface RuntimeSession {
   grantContext?: GrantContext;
   /** gate-fixes-6: the folders the outer box opened read-write (once and Always), real paths. Absent: none. */
   grantFolders?: string[];
+  /**
+   * Path-limited edit: the write scope the session's box was started with (its bind mounts are fixed from then on). A merge of
+   * main during the session that conflicts outside it is undone. Absent: the session has no write scope.
+   */
+  writeScope?: WriteScope;
+  /**
+   * GWP-538: the session's sandbox kept other cards' branches read-only for its whole life (the main-clone shield on Linux,
+   * Seatbelt on macOS, the harness box). Absent or false: unfenced, so the runner puts back what changed on other cards'
+   * branches at the end of the shift.
+   */
+  otherBranchesFenced?: boolean;
+  /**
+   * GWP-652: the folders `aom file read|list` may read in this session. Set only by an adapter whose commands all run inside
+   * the runner's harness box with the shell limited to aom (the Codex CEO read box), so the box's masks apply to every read.
+   * Absent: `aom file` is not available.
+   */
+  inBoxReadRoots?: string[];
 }
 
 export interface ChatStartInput {
@@ -387,6 +439,11 @@ export interface OwnerTurnInput {
   env: Record<string, string>;
   /** `<runner root>/ceo-turns/<chatId>`: holds ceo-brief.md, aom-permission.json, floor.json, guard.json. */
   turnDir: string;
+  /**
+   * `<runner root>/ceo-conversations/<agentId>/<threadId>`: the kept `config/` (transcript) and `work/` of an owner conversation.
+   * Absent: both inside `turnDir` (order turns).
+   */
+  conversationDir?: string;
   resumeSessionId?: string;
   addDirs?: string[];
   logFile?: string;
@@ -404,8 +461,15 @@ export interface RuntimeAdapter {
    * (the direct-model runtime), so its instructions are rendered for tools and passed with `startChat` (`instructions`).
    */
   readonly instructionStyle?: 'cli' | 'tools';
+  /** The adapter can serve the typed browser tool (`ShiftStartInput.browserMcp`). Absent: it cannot. */
+  readonly browserMcp?: true;
   /** Probed at start and every 10 min. */
   capabilities(): Promise<RuntimeCapabilities>;
+  /**
+   * Path-limited edit: which enforcement an architect's or writer's shift would get here now (`pathLimitedEnforcement`, with the
+   * exact inputs the shift start uses). Absent: the runtime does not run path-limited sessions (direct-model, mock).
+   */
+  pathLimitedEnforcement?(): Promise<PathLimitedEnforcement>;
   /**
    * True when the runtime's CLI and its shell reach the network only through the runner's egress proxy (the harness box), so a
    * declared local test service can be opened there as an exact proxy entry. Absent: false.
@@ -415,7 +479,30 @@ export interface RuntimeAdapter {
    * quiet-approvals [B2]: a runtime that builds the DevOps safety box (`devopsBox`) implements this: why the box cannot
    * start here, or null. A runtime without it never runs a DevOps request inside the box (it is held: fail closed).
    */
-  boxMissing?(): string | null;
+  boxMissing?(agent?: { model: string; orgId?: string; account?: string }): string | null;
+  /**
+   * GWP-566: why a DevOps release prep cannot get the outer box narrowed for it on this computer though the box starts
+   * (Claude Code on macOS), or null. Absent: null. The route refuses the prep with it, before any yes.
+   */
+  prepBoxMissing?(): string | null;
+  /**
+   * GWP-600: why a woken CEO shift cannot get the read box on this computer with this runtime, or null. Absent: the runtime
+   * never holds it (the shift runs restricted, as before).
+   */
+  ceoReadBoxMissing?(): string | null;
+  /**
+   * GWP-519: a runtime whose outer DevOps box is guarded by the runner's guard shell (opencode) implements this: why the guard
+   * shell cannot run on this computer, or null. Claude Code (its own hook) does not. Fail closed: a reason refuses outer work.
+   */
+  guardShellMissing?(): string | null;
+  /** GWP-519: what this runtime's outer DevOps box cannot provide yet, with the reason; absent: nothing is missing. */
+  outerBoxLacks?(): { docker?: string; toolWrite?: string };
+  /**
+   * GWP-509: where the DevOps rule sees this runtime run here (Codex: the runner's harness sandbox or its own), for the
+   * runner's checks before it routes or holds anything; absent: nothing to add. GWP-650: and the version of the binary a box
+   * would start, for a runtime whose DevOps runs only on proven versions (Codex).
+   */
+  devopsEnvironment?(): Pick<RuntimeEnvironment, 'harness' | 'runtimeVersion'>;
   /**
    * Writes the instructions where a runtime reads them from a shared file (the mock). The CLI runtimes take them with the start
    * input (`instructionsMarkdown`) instead and implement this as a no-op.
@@ -438,6 +525,11 @@ export interface RuntimeAdapter {
    * `session` (to resume next time), `usage`, `final` and `exit`.
    */
   startChat?(input: ChatStartInput): Promise<RuntimeSession>;
+  /**
+   * Is the chat session `sessionId` on this workstation, so `resumeSessionId` can continue it? False: the runner starts a new
+   * session with the conversation history instead. Absent: assumed present.
+   */
+  hasSession?(input: { sandbox: Pick<Sandbox, 'configDir'>; cwd: string; sessionId: string }): boolean;
   /** The CEO's full-power turn (never used for a shift): only `ChatManager` calls it, after `selectChatProfile`. */
   startOwnerTurn?(input: OwnerTurnInput): Promise<RuntimeSession>;
 }

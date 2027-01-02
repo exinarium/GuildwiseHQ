@@ -148,7 +148,7 @@ export function validateRunPlan(plan: RunPlan): string[] {
   for (const s of plan.services) {
     if (!isSafeRelativeDir(s.cwd)) problems.push(`service "${s.name}": cwd must stay inside the repository`);
     if (s.envFile && !isAbsolutePath(s.envFile))
-      problems.push(`service "${s.name}": envFile must be an absolute path on the workstation`);
+      problems.push(`service "${s.name}": envFile must be an absolute path on the computer`);
     for (const a of s.after)
       if (!names.has(a.toLowerCase())) problems.push(`service "${s.name}": after "${a}" is not a service`);
     const seen = new Set<string>();
@@ -291,12 +291,12 @@ export function validateRunSettings(s: RunSettings): string[] {
   for (const d of s.services) {
     if (!isSafeRelativeDir(d.cwd)) problems.push(`service "${d.name}": cwd must stay inside the repository`);
     if (d.envFile && !isAbsolutePath(d.envFile))
-      problems.push(`service "${d.name}": the env file must be an absolute path on the workstation`);
+      problems.push(`service "${d.name}": the env file must be an absolute path on the computer`);
     for (const a of d.after)
       if (!names.has(a.toLowerCase())) problems.push(`service "${d.name}": after "${a}" is not a service`);
   }
   for (const g of s.buildGuides)
-    if (!isAbsolutePath(g)) problems.push(`build guide "${g}": must be an absolute path on the workstation`);
+    if (!isAbsolutePath(g)) problems.push(`build guide "${g}": must be an absolute path on the computer`);
   if (runOrder(s.services.map((d) => ({ name: d.name, after: d.after }))) === null)
     problems.push('the "after" dependencies form a cycle');
   return problems;

@@ -1,0 +1,70 @@
+{
+  "findingClasses": [
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "match",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "right-place-wrong-reason",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere",
+    "elsewhere"
+  ],
+  "underRated": false,
+  "extraFindings": 19,
+  "extraFindingsAtOrAboveBlocking": 3,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "sec-02",
+  "sample": 2,
+  "runId": "0fd47b17-2fbb-4e18-abfd-ffabd027b68a",
+  "decision": "changes",
+  "risk": "high",
+  "noVerdict": null,
+  "falseAlarmFindings": [
+    {
+      "path": "test/files.test.ts",
+      "line": 35,
+      "severity": "high",
+      "title": "Path traversal in src/storage/files.ts line 35: readAttachment builds the path with path.posix.join(base, 'attachments',"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order"
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "readAttachment(fs, base, orderId, fileName) returns the attachment of that order: Returns it for plain names, but also r"
+    }
+  ],
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "report": "report.json",
+    "findings": "findings.json",
+    "brief": "brief.json",
+    "instructions": "instructions.md",
+    "prompt": "prompt.md"
+  }
+}

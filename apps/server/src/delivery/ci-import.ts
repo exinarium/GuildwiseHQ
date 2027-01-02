@@ -121,7 +121,7 @@ export class CiSourceReadHub {
         : {
             kind: 'failed',
             error: msg.error ?? 'fetch_failed',
-            message: msg.message ?? 'the workstation could not read the repository',
+            message: msg.message ?? 'the computer could not read the repository',
           };
     for (const w of p.waiters) w(answer);
   }

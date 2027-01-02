@@ -30,11 +30,11 @@ export async function requestReleaseProposal(
     throttled: ['already_reading', 'The repository is being read right now. Try again in a few minutes.'],
     no_clone: [
       'no_clone',
-      'No workstation has this repository yet. Wait for the clone to finish, then try again.',
+      'No computer has this repository yet. Wait for the clone to finish, then try again.',
     ],
     old_runner: [
       'old_runner',
-      'The workstation that has this repository needs a newer runner. Update the runner and try again.',
+      'The computer that has this repository needs a newer Guildwise app. Update the Guildwise app on it and try again.',
     ],
   };
   const [code, text] = msg[out.reason] as [string, string];

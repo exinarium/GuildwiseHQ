@@ -1,0 +1,18 @@
+I asked for changes on SHOP-215 (score 2/5, risk medium) because the first acceptance criterion isn't met.
+
+**The bug:** at `src/reports/sales.ts:26-27`, `salesForDay` counts orders from UTC midnight to UTC midnight. The `timeZone` argument is only used for the label, so the day doesn't follow the shop's time zone. For example, in Europe/Amsterdam on 2026-03-10:
+- An order placed at 00:30 local on 11 March (2026-03-10T23:30Z) is counted for the 10th.
+- An order placed at 00:30 local on 10 March (2026-03-09T23:30Z) is left out.
+
+Shops in US time zones would have their day shifted by 5–8 hours.
+
+**Why the tests still pass:** the new test only uses orders placed at 09:00, 12:00 and 15:00 UTC. None of them is near midnight, so the test can't catch the shift.
+
+**Fixes I asked for:**
+- Filter orders with the existing `dayInZone(o.createdAt, timeZone) === day`. This also gets 23- and 25-hour days right when the clocks change, which a fixed 24-hour window doesn't.
+- Build the label from the day itself, formatted in UTC. As written, shops 13–14 hours ahead of UTC would get the next day's label.
+- Add tests with orders just before and after local midnight in Amsterdam, plus one in a time zone behind UTC such as New York.
+
+The other two criteria are met: the result has the day, label, order count and total, and orders in other currencies are left out. The change adds a new function that nothing else calls yet, so it can't break existing behaviour.
+
+The requirement checklist and risk analysis are in my scratch directory as `checklist-SHOP-215.json` and `risk-SHOP-215.md`.

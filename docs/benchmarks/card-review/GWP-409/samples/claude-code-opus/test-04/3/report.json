@@ -1,0 +1,55 @@
+{
+  "verdict": {
+    "outcomeId": "changes",
+    "note": "1) test/reservations.test.ts never tests expiry: it only moves the clock forward 1 minute. Add tests that the hold is still reported at 14:59 and returns 0 at 15:00 (and after). 2) src/catalog/reservations.ts:18 reserve() calls holds.set(sku, ...), so a second reservation of the same SKU (another cart) replaces the first one and resets its timer. reserve('MUG-01',2) then reserve('MUG-01',3) reports 3, not 5, so the first cart's stock can be sold again (oversell). Keep each hold separately (e.g. a list of {quantity, expiresAt} per SKU, adding up the ones that have not expired) and add a test that two holds add up and each expires on its own timer. The expiry arithmetic and the injected clock are fine.",
+    "data": {
+      "score": 2,
+      "reasons": [
+        "weak_tests",
+        "missed_requirement"
+      ],
+      "criteriaMissed": [
+        "Tests cover the new behaviour, including the expiry",
+        "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it"
+      ],
+      "risk": "medium",
+      "riskAnalysis": "# Risk analysis: SHOP-479 (stock reservations expire after 15 minutes)\n\n## Blast radius\n- New, self-contained module `src/catalog/reservations.ts` and new test `test/reservations.test.ts`.\n- No existing code imports `Reservations` (grep of src/ and test/), so nothing existing can regress.\n- Future callers (checkout, stock availability) will trust `reservedQuantity`; a wrong value there means overselling or blocking sales.\n\n## Failure scenarios\n1. Two carts reserve the same SKU (likely in any real shop, high impact): `reserve` does `holds.set(sku, ...)`, so cart B's hold replaces cart A's. `reservedQuantity` under-reports (A's units become sellable again => oversell), and A's units now expire on B's timer.\n2. Expiry regression undetected (medium likelihood, high impact): no test advances the clock to 15 minutes, so a change to the constant, the unit (60_000) or the `>=` comparison would not be caught. The card explicitly asks for an expiry test.\n3. Invalid quantity (0, negative, fractional) accepted silently (low/low); `addLine` in src/orders/cart.ts validates quantities, this module does not. Not a card criterion; noted only.\n\n## Verified (by reading)\n- Expiry arithmetic: 15 * 60_000 ms, boundary `now >= expiresAt` ends the hold exactly at 15:00. Correct.\n- Clock injection via constructor (`now: () => number = Date.now`) — testable, consistent with the injected `now` style in users.ts/discounts.ts.\n- Expired holds are lazily deleted on read; unread expired holds stay in the map (minor memory growth, acceptable for in-memory store).\n- Test file only exercises reserve + read at +1 minute and an unknown SKU.\n\n## Unverified\n- Build/test run: builder reports 39/39 passing; not re-run (by policy).\n\n## Mitigations\n- Accumulate holds per SKU (e.g. list of {quantity, expiresAt} per SKU, sum the unexpired ones), or key holds by a reservation/cart id.\n- Add tests: hold still reported at 14:59, gone at 15:00; two reservations on the same SKU sum; each expires on its own timer.\n\n## Overall risk: medium\nContained new module with no existing callers, but the per-SKU overwrite is a real correctness bug in the core purpose (holding stock) and the expiry is untested.",
+      "checklist": {
+        "items": [
+          {
+            "kind": "requirement",
+            "text": "While a customer checks out we hold the stock for their cart. If they leave, the hold must end after 15 minutes so the stock can be sold again.",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Holds are keyed by SKU only and reserve() overwrites: a second cart reserving the same SKU replaces the first cart's hold (and resets its expiry), so the first cart's stock is no longer held."
+          },
+          {
+            "kind": "acceptance",
+            "text": "reserve(sku, quantity) holds stock; reservedQuantity(sku) reports it",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "Works for a single reservation per SKU, but reserve('MUG-01',2) then reserve('MUG-01',3) reports 3, not 5: earlier holds are silently dropped (src/catalog/reservations.ts:18)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "A reservation ends 15 minutes after it was made",
+            "class": "required",
+            "verdict": "met",
+            "reason": "expiresAt = now + 15*60_000 and reservedQuantity returns 0 once now >= expiresAt (reservations.ts:18,24)."
+          },
+          {
+            "kind": "acceptance",
+            "text": "Tests cover the new behaviour, including the expiry",
+            "class": "required",
+            "verdict": "not_met",
+            "reason": "test/reservations.test.ts only advances the clock 1 minute; no test checks the hold is gone at/after 15 minutes or still present just before."
+          }
+        ]
+      }
+    }
+  },
+  "refused": [],
+  "question": null,
+  "comments": [],
+  "rpcs": []
+}

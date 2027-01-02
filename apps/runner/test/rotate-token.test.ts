@@ -41,7 +41,7 @@ describe('guildwise-runner rotate-token', () => {
           token: 'aomr_nope',
           timeoutMs: 3000,
         }),
-      ).rejects.toThrow(/rejected the runner token/);
+      ).rejects.toThrow(/^the server rejected the token of this computer( \(HTTP 40[13]\))?$/);
     } finally {
       await server.close();
     }

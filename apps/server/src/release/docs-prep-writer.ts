@@ -13,14 +13,10 @@ import type { Ctx } from '../context.ts';
 import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { changeListFor, changelogDispatchFor, changelogWriterInput } from './docs-prep-changelog.ts';
+import { registerPhaseTasksFinisher } from './docs-prep-finishers.ts';
 import type { ServerPhaseOutcome } from './docs-prep-phases.ts';
 import { guideCoveredSources, helpCoveredSources } from './docs-prep-steps.ts';
-import {
-  phaseTasks,
-  queueReleasePrepTasks,
-  registerPhaseTasksFinisher,
-  taskFailureText,
-} from './docs-prep-tasks.ts';
+import { phaseTasks, queueReleasePrepTasks, taskFailureText } from './docs-prep-tasks.ts';
 
 /**
  * Release prep, the writer phases of 'Write changelog', 'Update user guide' and 'Update Help articles' (`write`): the server queues one

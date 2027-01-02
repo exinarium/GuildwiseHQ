@@ -45,7 +45,7 @@ describe('offlineNoticeText for a journey case', () => {
       'We could not email the secure link. The email address has been deleted. Ask the client to open the form again.',
     );
     expect(offlineNoticeText({ ...base, kind: 'hold_expired', holdDays: 7 }).body).toBe(
-      'Your runner was offline for 7 days; we could not send the secure link and have deleted the email address.',
+      'Your computer was offline for 7 days; we could not send the secure link and have deleted the email address.',
     );
   });
 });

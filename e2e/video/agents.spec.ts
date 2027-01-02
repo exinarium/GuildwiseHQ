@@ -61,6 +61,8 @@ test('record the agents video', async ({ browser }) => {
   const form = page.getByRole('form', { name: 'Hire agent' });
   await narrate('c1-a', async () => {
     await click(page, page.locator('[data-tour="nav-agents"]'));
+    await expect(page).toHaveURL(/\/team$/);
+    await page.goto('/agents');
     await expect(page.getByTestId('agent-Max')).toBeVisible();
     await pause(800);
     await click(page, page.getByRole('button', { name: 'Hire agent' }).first());

@@ -50,6 +50,9 @@ export const DECISION_SUBJECTS: Readonly<Record<string, string | null>> = {
   [PLATFORM_DESK_SUBKIND.deployApproval]: null,
   [PLATFORM_DESK_SUBKIND.downtimeApproval]: null,
   ceo_permission: null,
+  // "<Env> is blocked: CI fails in …" (CI_BLOCKED_SUBKIND): the environment cannot be updated until CI passes or the
+  // owner acts; the item closes itself once CI passes again.
+  ci_blocked: null,
 };
 
 const quoted = (s: string) => `'${s.replace(/'/g, "''")}'`;
@@ -116,6 +119,7 @@ function actionOf(r: Row): { action: DeskHoldAction; label: string } {
     return { action: 'approve_release', label: LABEL.approve_release };
   if (sub === 'workstation_hold' || sub === 'devops' || sub === 'workstation_local_step')
     return { action: 'other', label: 'approve on your computer' };
+  if (sub === 'ci_blocked') return { action: 'other', label: 'fix CI' };
   if (r.kind === 'question') return { action: 'answer_question', label: LABEL.answer_question };
   if (r.kind === 'approval') return { action: 'other', label: 'approve' };
   return { action: 'other', label: LABEL.other };

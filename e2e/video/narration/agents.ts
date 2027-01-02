@@ -13,7 +13,7 @@ export const CHAPTERS: NarratedChapter[] = [
     title: 'Hire an agent',
     banner: 'Hire an agent',
     cues: [
-      { id: 'c1-a', text: 'Open Agents in the sidebar, then choose Hire agent.' },
+      { id: 'c1-a', text: 'Open Team in the sidebar, then choose Hire agent.' },
       {
         id: 'c1-b',
         text: 'Pick the role and the seniority. The runtime and the effort come from the role, and you can change them here.',

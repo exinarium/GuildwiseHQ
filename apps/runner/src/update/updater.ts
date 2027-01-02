@@ -244,7 +244,7 @@ export class Updater {
     ): RunnerUpdateCheckResult => ({ outcome, version, detail: detail ? detail.slice(0, 300) : null });
     if (this.stopped || this.status.state === 'unmanaged' || !this.opts.layout)
       return out('disabled', null, this.status.detail ?? this.unmanagedReason());
-    if (!this.opts.serverUrl()) return out('failed', null, 'this runner has no server to ask');
+    if (!this.opts.serverUrl()) return out('failed', null, 'this Guildwise app has no server to ask');
     let status: UpdateStatus;
     try {
       status = await this.check();
@@ -273,14 +273,14 @@ export class Updater {
     const { layout, mode, version } = this.opts;
     if (this.opts.disabled) return 'turned off on this machine (AOM_RUNNER_AUTO_UPDATE=0)';
     if (!layout)
-      return 'this runner was not started from the installer layout (a checkout or a hand-made copy)';
+      return 'this Guildwise app was not started from the layout setup installs (a checkout or a hand-made copy)';
     // `<version>/` or, after a rollback of a same-version rebuild, its kept `<version>~<sha8>/`
     if (
       layout.packageDir !== join(layout.versionDir(liveFolder(layout)), 'aom-runner') ||
       folderVersion(liveFolder(layout)) !== version
     )
       return `the folder ${layout.packageDir} does not match version ${version}`;
-    if (!mode) return 'this runner was not started by a service manager, so nothing would restart it';
+    if (!mode) return 'this Guildwise app was not started by a service manager, so nothing would restart it';
     return null;
   }
 
@@ -520,7 +520,7 @@ export class Updater {
       state: 'pending',
       latestVersion: release.version,
       lastCheckedAt: checkedAt,
-      detail: `${kind === 'rebuild' ? describeBuild(release.version, release.sha256) : release.version} is downloaded and installs as soon as this runner is idle`,
+      detail: `${kind === 'rebuild' ? describeBuild(release.version, release.sha256) : release.version} is downloaded and installs as soon as this Guildwise app is idle`,
     });
     this.waitForIdle(key, pkg, this.now(), kind);
     return this.status;

@@ -1,3 +1,4 @@
+import { blankTextExceptions, oldWordsPattern } from '@aom/shared/plain-words';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,7 +10,7 @@ import { TourProvider } from '../components/tour/Tour.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { ARTICLES, articleBySlug, buildArticle, RESERVED_SLUGS, searchHelp } from '../help/articles.ts';
 import { GLOSSARY } from '../help/glossary.ts';
-import { parseBlocks, parseFrontmatter, parseInline } from '../help/markdown.ts';
+import { type Block, type Inline, parseBlocks, parseFrontmatter, parseInline } from '../help/markdown.ts';
 import { PAGE_HELP } from '../help/page-help-content.ts';
 import { NO_PAGE_HELP, PAGE_HELP_ALIAS, pageHelpFor } from '../help/pageHelp.ts';
 import { tourSteps } from '../lib/tour.ts';
@@ -32,7 +33,7 @@ describe('the markdown reader', () => {
     const { meta, body } = parseFrontmatter(
       '---\ntitle: T\nsummary: S\nkeywords: [a, b c]\norder: 4\n---\nIntro **bold** and `code`.\n\n## One {#uno}\n- x\n- y\n\n1. a\n2. b\n\n> Note: hi\n\n```\nraw\n```\n\n### Sub\n',
     );
-    expect(meta).toEqual({ title: 'T', summary: 'S', keywords: ['a', 'b c'], order: 4 });
+    expect(meta).toEqual({ title: 'T', summary: 'S', keywords: ['a', 'b c'], formerly: [], order: 4 });
     const blocks = parseBlocks(body);
     expect(blocks.map((b) => b.t)).toEqual(['p', 'h', 'ul', 'ol', 'quote', 'code', 'h']);
     expect(blocks[1]).toMatchObject({ id: 'uno', level: 2 });
@@ -112,6 +113,17 @@ describe('the help articles', () => {
     expect(bad).toEqual([]);
   });
 
+  it('no help article or What is new entry sends the reader to an Ask DevOps button in the top bar', () => {
+    const files = import.meta.glob(['../help/articles/*.md', '../whats-new/entries/*.md'], {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    });
+    expect(Object.keys(files).length).toBeGreaterThan(10);
+    for (const [file, src] of Object.entries(files))
+      expect(String(src), file).not.toMatch(/Ask DevOps.{0,40}top bar/);
+  });
+
   it('every ? hint in the app points at an existing article section', () => {
     const files = import.meta.glob('../components/**/*.tsx', {
       query: '?raw',
@@ -157,8 +169,12 @@ describe('the help articles', () => {
       'taste',
       'devops engineer',
       'ba',
-      'runner',
-      'workstation',
+      'computer',
+      'guildwise app',
+      'private space',
+      'team',
+      'ada',
+      'balanced and strict',
       'allow-list',
       'focus',
       'budget',
@@ -224,6 +240,21 @@ describe('what is on this page', () => {
     expect(pageHelpFor('/cards/TOY-7')?.pattern).toBe('/cards/:ref');
     expect(pageHelpFor('/cards/new')?.pattern).toBe('/cards/new');
     expect(pageHelpFor('/platform/orgs/1')?.pattern).toBe('/platform/orgs/:id');
+  });
+
+  it('explains the Settings overview on /settings and the personal items on /settings/account', () => {
+    expect(pageHelpFor('/settings')?.help.title).toBe('Is everything working?');
+    const computers = pageHelpFor('/settings/computers');
+    expect(computers?.pattern).toBe('/settings/computers');
+    expect(computers?.help.article).toBe('workstations-and-installer#uninstalling');
+    expect(resolves(computers?.help.article ?? '')).toBe(true);
+    expect(computers?.help.controls.map((c) => c.name)).toContain('Remove Guildwise from this computer');
+    const tools = pageHelpFor('/settings/tools');
+    expect(tools?.pattern).toBe('/settings/tools');
+    expect(tools?.help.title).toBe('Tools');
+    const account = pageHelpFor('/settings/account');
+    expect(account?.pattern).toBe('/settings/account');
+    expect(account?.help.controls.map((c) => c.name)).toContain('Two-factor login');
   });
 });
 
@@ -297,10 +328,92 @@ describe('the Help centre', () => {
     expect(document.getElementById('focus')).not.toBeNull();
   });
 
+  it('has an Uninstalling section with the command per system, what stays and the app removal', () => {
+    const a = articleBySlug('workstations-and-installer');
+    const ids = a?.headings.map((h) => h.id) ?? [];
+    expect(ids).toContain('uninstalling');
+    expect(ids).toContain('uninstall-app');
+    // the section sits between Unpairing and Retiring a workstation
+    expect(ids.indexOf('unpairing')).toBeLessThan(ids.indexOf('uninstalling'));
+    expect(ids.indexOf('uninstalling')).toBeLessThan(ids.indexOf('retiring'));
+    const text = (a?.sections ?? [])
+      .filter((s) => s.id === 'uninstalling' || s.id === 'uninstall-app')
+      .map((s) => s.text)
+      .join('\n');
+    for (const want of [
+      'sudo /usr/local/lib/guildwise/guildwise-admin uninstall',
+      'sudo /usr/local/lib/guildwise/uat/guildwise-admin --instance uat uninstall',
+      'uninstall --user',
+      'wsl -d guildwise-runner -u root -- /usr/local/lib/guildwise/guildwise-admin uninstall',
+      '--dry-run',
+      'UNINSTALL',
+      'LOSE WORK',
+      'Docker Desktop',
+      'Claude Code',
+      'not pushed',
+      'could not be reached',
+      'Retire',
+      'Guildwise HQ runner',
+      'wsl --unregister guildwise-runner',
+      'Applications',
+      'Installed apps',
+      'sudo apt remove guildwise',
+      'sudo dnf remove guildwise',
+    ])
+      expect(text, want).toContain(want);
+    // since the uninstall tells Guildwise, retiring by hand is only for an offline computer or an older server
+    expect(text).toContain('The computer leaves Guildwise by itself.');
+    expect(text).toContain('only needed when the computer was offline');
+    expect(text).toContain('the server is older');
+    expect(text).not.toContain('cannot tell Guildwise');
+  });
+
+  it('names the 2.0 path to the Computers page, not the old sidebar group', () => {
+    const md = (articleBySlug('workstations-and-installer')?.sections ?? []).map((s) => s.text).join('\n');
+    expect(md).not.toContain('sidebar: Organization');
+    expect(md).toContain('Go to Settings > Computers and click Add a computer');
+  });
+
+  it('gives restart commands for both kinds of install in troubleshooting and cloud computers', () => {
+    const text = (slug: string) => (articleBySlug(slug)?.sections ?? []).map((s) => s.text).join('\n');
+    const t = text('troubleshooting');
+    expect(t).toContain('sudo systemctl restart guildwise-runner');
+    expect(t).toContain('sudo launchctl kickstart -k system/com.guildwisehq.runner');
+    expect(t).toContain('systemctl --user restart aom-runner');
+    expect(t).toContain('launchctl kickstart -k gui/$(id -u)/com.guildwisehq.runner');
+    expect(t).not.toContain('logging out and in again');
+    const c = text('cloud-workstations');
+    expect(c).toContain('sudo systemctl restart guildwise-runner');
+    expect(c).toContain('if the Guildwise app runs in your own account');
+  });
+
+  it('renders the Uninstalling section at its anchor', async () => {
+    wrap(<Help />, '/help/workstations-and-installer#uninstalling');
+    await screen.findByTestId('help-article-title');
+    const section = document.getElementById('uninstalling');
+    expect(section).not.toBeNull();
+    expect(section).toHaveTextContent('Uninstalling');
+    expect(document.getElementById('uninstall-app')).not.toBeNull();
+    expect(screen.getAllByText(/--instance uat uninstall/).length).toBeGreaterThan(0);
+  });
+
   it('shows the glossary', async () => {
     wrap(<Help />, '/help/glossary');
     const g = await screen.findByTestId('help-glossary');
     expect(within(g).getByText('Allow-list')).toBeInTheDocument();
+  });
+
+  it('names the earlier word of a renamed glossary term once', async () => {
+    wrap(<Help />, '/help/glossary');
+    const g = await screen.findByTestId('help-glossary');
+    const formerly = within(g)
+      .getAllByTestId('glossary-formerly')
+      .map((e) => e.textContent);
+    expect(formerly).toContain('earlier called workstation');
+    expect(formerly).toContain('earlier called sandbox, dedicated user or distro');
+    expect(formerly).toContain('earlier called runner or installer');
+    expect(within(g).getByText('Computer')).toBeInTheDocument();
+    expect(within(g).getByText('Private space')).toBeInTheDocument();
   });
 
   it('says so for an article that does not exist', async () => {
@@ -333,6 +446,21 @@ describe('the page help panel and the ? hints', () => {
     );
   });
 
+  it('links the Computers page help to the Uninstalling section', async () => {
+    wrap(
+      <Routes>
+        <Route path="/settings/computers" element={<PageHelpPanel open onOpenChange={() => undefined} />} />
+      </Routes>,
+      '/settings/computers',
+    );
+    const panel = await screen.findByTestId('page-help');
+    expect(within(panel).getByRole('heading', { name: 'Computers' })).toBeInTheDocument();
+    expect(within(panel).getByTestId('page-help-article')).toHaveAttribute(
+      'href',
+      '/help/workstations-and-installer#uninstalling',
+    );
+  });
+
   it('a hint opens a short explanation with a link to the article', async () => {
     const user = userEvent.setup();
     wrap(
@@ -346,5 +474,197 @@ describe('the page help panel and the ? hints', () => {
     await waitFor(() =>
       expect(screen.getByTestId('help-hint-link')).toHaveAttribute('href', '/help/phases#followups'),
     );
+  });
+});
+
+describe('Help while the version-1 videos are hidden', () => {
+  it('shows no player, no video-only section, no table of contents entry and no search hit for them', async () => {
+    const user = userEvent.setup();
+    wrap(<Help />, '/help/getting-started');
+    await screen.findByTestId('help-article-title');
+    expect(screen.queryByTestId('getting-started-video')).toBeNull();
+    expect(document.querySelector('video')).toBeNull();
+    expect(document.querySelector('[data-testid$="-player"]')).toBeNull();
+    for (const id of ['overview-video', 'training-video', 'videos'])
+      expect(document.getElementById(id)).toBeNull();
+    expect(screen.queryByText(/Watch the video/)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'The training video' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Videos' })).toBeNull();
+    // the sections after them are still there, and the tour section no longer promises the video
+    expect(document.getElementById('your-settings')).not.toBeNull();
+    // the heading's own link and its entry in "In this article"
+    expect(screen.getAllByRole('link', { name: 'Your settings' })).toHaveLength(2);
+    expect(document.getElementById('the-tour')?.parentElement?.textContent).not.toMatch(/video/i);
+    expect(screen.getByTestId('help-article-body')).not.toHaveTextContent(/getting-started video/i);
+    expect(vi.mocked(fetch)).not.toHaveBeenCalledWith('/videos/manifest.json', expect.anything());
+
+    await user.type(screen.getByTestId('help-search'), 'training video');
+    const results = await screen.findByTestId('help-results');
+    const hrefs = within(results)
+      .queryAllByTestId('help-result')
+      .map((r) => r.getAttribute('href'));
+    expect(hrefs.some((h) => /#(training-video|overview-video|videos)$/.test(h ?? ''))).toBe(false);
+  });
+
+  it('the Help home has no getting-started video and its page help has no video entry', async () => {
+    wrap(<Help />, '/help');
+    await screen.findByTestId('help-article-list');
+    expect(screen.queryByTestId('getting-started-video')).toBeNull();
+    wrap(<PageHelpPanel open onOpenChange={() => {}} />, '/help');
+    const controls = await screen.findByTestId('page-help-controls');
+    expect(controls).not.toHaveTextContent('Getting started video');
+    expect(controls).toHaveTextContent('Tour replay');
+    expect(controls).not.toHaveTextContent(/video/i);
+  });
+});
+
+describe('plain words in the help', () => {
+  const OLD = oldWordsPattern();
+  /** The visible words of inline text: code spans and link targets are names, not words. */
+  const words = (cs: Inline[]): string =>
+    cs.map((c) => (c.t === 'text' ? c.v : c.t === 'code' ? '' : words(c.c))).join('');
+  const blockWords = (b: Block): string[] => {
+    switch (b.t) {
+      case 'h':
+        return [b.text.replace(/`[^`]+`/g, '')];
+      case 'p':
+      case 'quote':
+        return [words(b.c)];
+      case 'ul':
+      case 'ol':
+        return b.items.map(words);
+      case 'table':
+        return [...b.head.map(words), ...b.rows.flat().map(words)];
+      default:
+        return [];
+    }
+  };
+
+  /** Every text a person reads in Help, with where it comes from. */
+  const visibleTexts = (): [string, string][] => {
+    const out: [string, string][] = [];
+    for (const a of ARTICLES) {
+      out.push([`${a.slug} title`, a.title], [`${a.slug} summary`, a.summary]);
+      for (const b of a.blocks) for (const t of blockWords(b)) out.push([a.slug, t]);
+    }
+    for (const [route, h] of Object.entries(PAGE_HELP)) {
+      out.push([`${route} title`, h.title], [`${route} intro`, h.intro]);
+      for (const c of h.controls ?? [])
+        out.push([`${route} ${c.name}`, c.name], [`${route} ${c.name}`, c.text]);
+      for (const tip of h.tips ?? []) out.push([`${route} tip`, tip]);
+    }
+    for (const g of GLOSSARY) {
+      out.push([`glossary ${g.term}`, g.term], [`glossary ${g.term}`, g.definition]);
+      for (const k of g.aka ?? []) out.push([`glossary ${g.term} aka`, k]);
+    }
+    return out;
+  };
+
+  it('no article, page help or glossary text uses an old word outside code, links and search data', () => {
+    const found: string[] = [];
+    for (const [where, text] of visibleTexts()) {
+      const m = OLD.exec(blankTextExceptions(text.replace(/\S*(guildwise|aom)-runner\S*/g, '')));
+      if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 40), m.index + 40)}`);
+      if (/\bAgents page\b/.test(text)) found.push(`${where}: ${text.slice(0, 120)}`);
+    }
+    for (const [route, h] of Object.entries(PAGE_HELP))
+      if (/^(Agents|Runners)$/.test(h.title)) found.push(`${route}: page title ${h.title}`);
+    expect(found).toEqual([]);
+  });
+
+  it('leaves no garbled sentence behind where an old word was swapped for a new one', () => {
+    const GARBLED = [
+      /\b([a-z]{3,})\s+\1\b/, // a word twice in a row, such as "private private space" (a label like **Only me** may follow "only")
+      /Guildwise HQ Guildwise app/,
+      /\bcomputer is a computer\b/i,
+      /\bkeeps its computer\b/i,
+      /\bcheck private space\b/i,
+      /\bcan be private space only\b/i,
+      /private-space-only/i,
+      /\bnon-Linux Guildwise apps?\b/i,
+      /\bas a private space for testing\b/i,
+      /\bnamed Guildwise app\b/i,
+      /\b(With|use|and|working:) terminal setup\b/,
+      /\brun setup command\b/,
+      /\bReinstalling a Guildwise app\b/,
+      /\bSimulated computer\b/, // the stored name is "Simulated workstation"; say "the simulated computer"
+      /\bDevOps engineer's private space\b/i, // DevOps works outside the private space
+      /\bclears its private space\b/i,
+    ];
+    const found: string[] = [];
+    for (const [where, text] of visibleTexts())
+      for (const re of GARBLED) {
+        const m = re.exec(text);
+        if (m) found.push(`${where}: ${text.slice(Math.max(0, m.index - 30), m.index + 50)}`);
+      }
+    expect(found).toEqual([]);
+  });
+
+  it('does not show the old profile name Standard, not even as a code span (the terminal says Balanced)', () => {
+    const spans = (cs: Inline[]): string[] =>
+      cs.flatMap((c) => (c.t === 'code' ? [c.v] : c.t === 'text' ? [] : spans(c.c)));
+    const found: string[] = [];
+    for (const a of ARTICLES)
+      for (const b of a.blocks) {
+        const inl =
+          b.t === 'p' || b.t === 'quote'
+            ? [b.c]
+            : b.t === 'ul' || b.t === 'ol'
+              ? b.items
+              : b.t === 'table'
+                ? [...b.head, ...b.rows.flat()]
+                : [];
+        for (const v of inl.flatMap(spans)) if (/\bStandard\b/.test(v)) found.push(`${a.slug}: ${v}`);
+        if (b.t === 'h' && /`[^`]*\bStandard\b[^`]*`/.test(b.text)) found.push(`${a.slug}: ${b.text}`);
+      }
+    expect(found).toEqual([]);
+    const text = (articleBySlug('private-space')?.blocks ?? []).flatMap(blockWords).join(' ');
+    expect(text).toContain('terminal setup offers the same two choices.');
+  });
+
+  it('names the Windows start-up task by its real name, as a code span', () => {
+    const blocks = articleBySlug('workstations-and-installer')?.blocks ?? [];
+    const setup = blocks.find((b) => b.t === 'p' && words(b.c).includes('names its start-up task'));
+    expect(setup?.t === 'p' && setup.c).toContainEqual({ t: 'code', v: 'Guildwise HQ runner' });
+  });
+
+  it('each new word has one glossary entry that names its old words, and no old word is named twice', () => {
+    const byTerm = Object.fromEntries(GLOSSARY.map((g) => [g.term, g]));
+    for (const t of ['Computer', 'Guildwise app', 'Private space', 'Team', 'Ada', 'Balanced and Strict'])
+      expect(byTerm[t]?.formerly?.length, t).toBeGreaterThan(0);
+    const old = GLOSSARY.flatMap((g) => (g.formerly ?? []).map((w) => w.toLowerCase()));
+    expect(new Set(old).size).toBe(old.length);
+  });
+
+  const top = (q: string, n = 3) =>
+    searchHelp(q)
+      .slice(0, n)
+      .map((h) => h.to);
+  it.each([
+    ['workstation', '/help/workstations-and-installer'],
+    ['workstations', '/help/workstations-and-installer'],
+    ['runner', '/help/workstations-and-installer'],
+    ['installer', '/help/workstations-and-installer'],
+    ['sandbox', '/help/private-space'],
+    ['distro', '/help/private-space'],
+    ['dedicated user', '/help/private-space'],
+    ['Standard profile', '/help/private-space'],
+    ['agents', '/help/agents'],
+    ['CEO agent', '/help/your-ceo'],
+  ])('searching %s finds %s among the first three', (q, to) => {
+    expect(top(q)).toContain(to);
+  });
+
+  it('reads the earlier names from the front matter and ranks them above an equal keyword', () => {
+    const a = buildArticle(
+      'new-name',
+      '---\ntitle: New name\nsummary: S\nformerly: [oldword]\norder: 2\n---\nIntro\n',
+    );
+    const b = buildArticle(
+      'other',
+      '---\ntitle: Another\nsummary: S\nkeywords: [oldword]\norder: 1\n---\nIntro\n',
+    );
+    expect(a.formerly).toEqual(['oldword']);
+    expect(searchHelp('oldword', [b, a])[0]?.to).toBe('/help/new-name');
   });
 });

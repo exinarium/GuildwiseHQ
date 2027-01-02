@@ -28,7 +28,9 @@ export function backlogLine(i: BacklogItemDto): string {
   const status = i.status === 'open' ? 'Open' : i.status === 'done' ? 'Done' : 'Dropped';
   const source =
     i.source.kind === 'owner'
-      ? 'owner'
+      ? i.outside?.title || i.outside?.description || i.source.operatorName
+        ? 'owner item, text by API key'
+        : 'owner'
       : `agent ${i.source.agentName}${i.source.cardRef ? ` on ${i.source.cardRef}` : ''}`;
   return `${i.id} ${i.projectKey} [${status}] ${BACKLOG_PRIORITY_LABEL[i.priority]}${i.flagged ? ' ★' : ''}${i.tags.length ? ` ${i.tags.join(',')}` : ''} "${i.title}" (${source})${i.cardRef ? ` -> ${i.cardRef}` : ''}`;
 }
@@ -101,11 +103,14 @@ const UpdateP = z.object({
   tags: Tags.optional(),
   flagged: z.coerce.boolean().optional(),
   drop: z.coerce.boolean().optional(),
+  /** Why it is dropped (shown on the Backlog page). */
+  reason: z.string().trim().max(500).optional(),
 });
 
 const update: ActionDef<z.infer<typeof UpdateP>> = {
   cls: 'backlog.manage',
   schema: UpdateP,
+  undoable: (p) => !!p.drop,
   describe: (p) => (p.drop ? 'Drop a backlog item' : 'Change a backlog item'),
   async prepare(env, p) {
     const hasChange =
@@ -131,8 +136,18 @@ const update: ActionDef<z.infer<typeof UpdateP>> = {
   },
   async execute(env, p) {
     if (p.drop) {
-      const item = await dropBacklogItem(env.ctx, env.owner, p.item);
-      return { message: `Dropped: ${backlogLine(item)}`, result: { itemId: item.id, status: item.status } };
+      const item = await dropBacklogItem(env.ctx, env.owner, p.item, p.reason, { agentId: env.agentId });
+      return {
+        message: `Dropped: ${backlogLine(item)}`,
+        result: { itemId: item.id, status: item.status },
+        inverse: {
+          kind: 'inverse',
+          action: 'backlog-reopen',
+          params: { item: item.id },
+          preconditions: { status: 'dropped' },
+          label: 'Back on the backlog',
+        },
+      };
     }
     const item = await editBacklogItem(env.ctx, env.owner, p.item, {
       ...(p.title !== undefined ? { title: p.title } : {}),

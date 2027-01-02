@@ -78,7 +78,7 @@ export function ApprovalsLink({
       rel="noopener noreferrer"
       className="inline-flex items-center gap-1 text-sm text-brand-text hover:underline"
       data-testid={testId}
-      title="Opens only on the workstation itself"
+      title="Opens only on the computer itself"
     >
       <ExternalLink aria-hidden="true" className="size-4" />
       Open Approvals on this computer

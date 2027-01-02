@@ -1,5 +1,6 @@
 import { RELAY_KINDS, type RelayKind } from '@aom/shared';
 import type { RunnerConfig } from '../config.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -16,7 +17,7 @@ export function addRelayIntegration(
   if (!(RELAY_KINDS as readonly string[]).includes(kind))
     return { ok: false, error: `'${kind}' is not a kind (${RELAY_KINDS.join(', ')})` };
   if (kind === 'whatsapp_cloud')
-    return { ok: false, error: 'use `guildwise-runner whatsapp-connect <integration-id>` for WhatsApp' };
+    return { ok: false, error: `use \`${cliHint('whatsapp-connect <integration-id>')}\` for WhatsApp` };
   const key = id.toLowerCase();
   const rest = config.relay.integrations.filter((i) => i.id.toLowerCase() !== key);
   const entry = { id: key, kind: kind as RelayKind, ...(label ? { label } : {}) };
@@ -26,7 +27,7 @@ export function addRelayIntegration(
 export function removeRelayIntegration(config: RunnerConfig, id: string): RelayChange {
   const key = id.toLowerCase();
   if (!config.relay.integrations.some((i) => i.id.toLowerCase() === key))
-    return { ok: false, error: `this workstation does not serve ${id}` };
+    return { ok: false, error: `this computer does not serve ${id}` };
   return {
     ok: true,
     config: {

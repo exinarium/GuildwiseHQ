@@ -171,10 +171,10 @@ describe('proposal task kinds (one writer mechanism)', () => {
       what: 'the timesheets video',
     });
     expect(c).toBe(
-      'Write changelog: no agent on ws-1 can write the changelog entries. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that workstation (not paused). Bring it back (or turn the step off), then Retry prep. Or write the entries under ## [Unreleased] by hand and Skip prep.',
+      'Write changelog: no agent on ws-1 can write the changelog entries. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that computer (not paused). Bring it back (or turn the step off), then Retry prep. Or write the entries under ## [Unreleased] by hand and Skip prep.',
     );
     expect(g).toContain('Update user guide: no agent on ws-1 can write the user guide update.');
-    expect(g).toContain('needs the active DevOps agent of that workstation');
+    expect(g).toContain('needs the active DevOps agent of that computer');
     expect(v).toContain('Generate videos: no agent on ws-1 can write the timesheets video.');
     for (const m of [c, g, v]) expect(m).toContain('then Retry prep.');
   });

@@ -83,7 +83,7 @@ export function ChooseComputerDialog({
           {options.length === 0 && (
             <p className="text-sm text-muted" data-testid="choose-computer-none">
               You have no other computer paired. Pair one on the Computers page, then come back.{' '}
-              <a href="/workstations" className="text-brand underline-offset-2 hover:underline">
+              <a href="/settings/computers" className="text-brand underline-offset-2 hover:underline">
                 Open Computers
               </a>
             </p>

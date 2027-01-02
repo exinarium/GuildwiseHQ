@@ -7,7 +7,7 @@ import type {
   JourneyValidation,
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { get, post, put, qs } from '../client.ts';
+import { get, patch, post, put, qs } from '../client.ts';
 
 export interface JourneyListItem {
   id: string;
@@ -28,6 +28,8 @@ export interface JourneyView {
   canEdit: boolean;
   definition: JourneyDefinition;
   validation: JourneyValidation;
+  /** Forms whose public link starts this journey; absent from an older server. */
+  startedByForms?: Array<{ formId: string; title: string }>;
 }
 export interface InstanceListItem {
   id: string;
@@ -70,6 +72,12 @@ export interface InstanceView {
     enteredAt: string | null;
     startedAt: string | null;
     endedAt: string | null;
+    /** The outcome the step ended with (`failed`, `approved`, ...); absent from an older server. */
+    outcome?: string | null;
+    /** The step failed (a 'Review on GitHub' step that could not run or post). */
+    failed?: boolean;
+    /** Why it failed, redacted by the server; null when no reason was stored (a step that failed before it was). */
+    failureReason?: string | null;
   }>;
 }
 export type { JourneyIssue };
@@ -160,6 +168,11 @@ export function useStartJourneyInstance() {
   });
 }
 
+/** Renames the record of an instance (`id` is the instance, so its page refreshes). */
+export const useRenameJourneyRecord = (id: string, recordId: string) =>
+  useInstanceMutation(id, (v: { displayName: string }) =>
+    patch<JourneyRecordDto>(`/journey-records/${recordId}`, v),
+  );
 export const useContinueJourneyStep = (id: string) =>
   useInstanceMutation(id, (v: { visit: number }) => post(`/journey-instances/${id}/continue`, v));
 export const useCancelJourneyInstance = (id: string) =>
@@ -185,6 +198,8 @@ export interface InstanceWait {
   linkUrl: string | null;
   linkExpiresAt: string | null;
   fellBack: boolean;
+  /** A form wait the submission that started the run already filled: no link, deadline or reminders. */
+  filledAtStart?: boolean;
   resolution: string | null;
   resolvedAt: string | null;
   events: Array<{ at: string; type: string; text: string }>;

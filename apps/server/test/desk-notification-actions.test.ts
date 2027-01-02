@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { sweepDeskActionTokens } from '../src/push/desk-actions.ts';
 import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 
 const send = vi.hoisted(() => vi.fn());
 vi.mock('web-push', () => ({ default: { sendNotification: send, generateVAPIDKeys: () => ({}) } }));
@@ -50,6 +51,7 @@ async function subscribe(user: { cookie: string }) {
   expect(r.status).toBe(201);
 }
 
+/** A routine approval (a plan rule): a plain approval without a sub-kind is passkey-level and gets Review / Not now. */
 async function approval(over: Record<string, unknown> = {}) {
   const deskItemId = randomUUID();
   await ctx().store.append([
@@ -57,7 +59,14 @@ async function approval(over: Record<string, unknown> = {}) {
       streamId: streamId.desk(deskItemId),
       event: {
         type: 'DeskItemCreated',
-        payload: { deskItemId, kind: 'approval', title: 'Ship the thing?', body: 'Details', ...over },
+        payload: {
+          deskItemId,
+          kind: 'approval',
+          subkind: 'taste_rule',
+          title: 'Ship the thing?',
+          body: 'Details',
+          ...over,
+        },
       } as never,
       actor: { kind: 'system', id: null } as never,
       scope: { orgId: owner.id, projectId: null, audience: 'org' },
@@ -278,7 +287,7 @@ describe('the confirm link', () => {
 
   it('a tampered or foreign token is not valid', async () => {
     const { token } = await link();
-    const bad = `${token.slice(0, -2)}xx`;
+    const bad = tamperEnd(token, 2);
     expect(
       (await t.req('GET', `/api/m/desk/${encodeURIComponent(bad)}`, { cookie: owner.cookie })).status,
     ).toBe(404);

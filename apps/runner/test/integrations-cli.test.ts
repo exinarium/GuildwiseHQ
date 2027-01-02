@@ -70,7 +70,7 @@ describe('guildwise-runner ceo full-power', () => {
       const on = await run(['ceo', 'full-power', 'on', '--data-dir', dir]);
       expect(on.exitCode, on.stderr).toBe(0);
       expect(on.stdout).toContain('CEO full power is ON');
-      expect(on.stdout).toContain('Restart the runner');
+      expect(on.stdout).toContain('Restart the Guildwise app');
       expect(loadConfig(join(dir, 'config.json')).ceo.fullPower).toBe(true);
       expect((await run(['ceo', 'full-power', 'status', '--data-dir', dir])).stdout).toContain('is ON');
       const off = await run(['ceo', 'full-power', 'off', '--data-dir', dir]);

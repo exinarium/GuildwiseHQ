@@ -48,7 +48,7 @@ export async function readCiSources(
     message: message.slice(0, 500),
   });
   const repo = await deps.findRepo(msg.remoteUrlNormalized);
-  if (!repo) return fail('no_clone', 'this workstation has no clone of the repository');
+  if (!repo) return fail('no_clone', 'this computer has no clone of the repository');
   if (!SAFE_BRANCH.test(msg.branch)) return fail('no_branch', `"${msg.branch}" is not a branch name`);
   const timeoutMs = Math.max(1000, Math.min(msg.deadlineMs - 1000, 20_000));
   const fetched = await git(repo.localPath, ['fetch', 'origin', msg.branch], { timeoutMs });

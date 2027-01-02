@@ -22,15 +22,20 @@ export const STANDARD_ALLOWS: Readonly<Record<ProfileAction, boolean>> = {
 
 /** Plain lines for the approvals page and the docs, one per entry of `STANDARD_ALLOWS`. */
 export const STANDARD_DESCRIPTION: Readonly<Record<ProfileAction, string>> = {
-  toolInstall: "Download checksum-verified tools into the runner's own toolchains folder.",
-  codeFolderWrites: "Clone and write in new folders inside the runner's code folder.",
+  toolInstall: "Download checksum-verified tools into the Guildwise app's own toolchains folder.",
+  codeFolderWrites: "Clone and write in new folders inside the Guildwise app's code folder.",
   dependencyInstalls: "Install a project's dependencies (pnpm install and the like).",
   dockerViaGatekeeper:
-    "Use Docker, only through the runner's Docker gatekeeper and only where this computer allows it.",
+    "Use Docker, only through the Guildwise app's Docker gatekeeper and only where this computer allows it.",
 };
 
-/** What the owner types to widen to Standard (exact, case-sensitive). */
-export const STANDARD_ACCEPT_PHRASE = 'I accept the Standard profile';
+/** What the owner types to choose Balanced (exact, case-sensitive). The older sentence is still accepted. */
+export const STANDARD_ACCEPT_PHRASE = 'I accept Balanced';
+/** The 1.x sentence, still accepted so an owner who follows older instructions is not refused. Never shown. */
+export const STANDARD_ACCEPT_PHRASE_OLD = 'I accept the Standard profile';
+/** Whether the typed sentence chooses Balanced: the current or the older sentence, both exact and case-sensitive. */
+export const isStandardAcceptance = (typed: string): boolean =>
+  typed === STANDARD_ACCEPT_PHRASE || typed === STANDARD_ACCEPT_PHRASE_OLD;
 
 export const profileOf = (p: Pick<Policy, 'trustProfile'>): TrustProfile => p.trustProfile ?? 'strict';
 
@@ -67,13 +72,13 @@ export function beyondKind(p: Pick<Policy, 'trustProfile'>, kind: string): strin
   switch (kind) {
     case 'deploy.exec':
     case 'deploy.commit_redeploy':
-      return 'a deploy is not part of the Standard profile';
+      return 'a deploy is not covered by Balanced';
     case 'recipe.write':
-      return 'writing a deploy recipe is not part of the Standard profile';
+      return 'writing a deploy recipe is not covered by Balanced';
     case 'devops.task':
-      return 'a DevOps run outside the safety box is not part of the Standard profile';
+      return 'a DevOps run outside the safety box is not covered by Balanced';
     default:
-      return `${kind} is not part of the Standard profile`;
+      return `${kind} is not covered by Balanced`;
   }
 }
 
@@ -94,7 +99,7 @@ export function depsAllowedFor(
 
 /** Beyond line for a repository whose dependency install still asks under Standard. */
 export const depsBeyond = (name: string): string =>
-  `install the dependencies of ${name}: this repository was added after the Standard profile was accepted, so its installs still ask`;
+  `install the dependencies of ${name}: this repository was added after Balanced was accepted, so its installs still ask`;
 
 /** Beyond line for an accepted repository's dependency step that waits only for a deferred tool. */
 export const waitsOnToolBeyond = (item: string, tools: readonly string[]): string =>

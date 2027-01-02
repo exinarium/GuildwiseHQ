@@ -12,7 +12,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { VideoScript } from '@aom/shared';
+import { addLocalDays, localDate, type VideoScript, type Weekday, weekdayOfDate } from '@aom/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { useReleaseSource } from '../src/blog/releases.ts';
 import { blogStreamVersion, publishPost, submitPost } from '../src/commands/blog.ts';
@@ -46,7 +46,7 @@ import {
 } from '../src/video/youtube.ts';
 import { createTestApp, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { blogContent, CaptureMailer, FakeSocial } from './helpers/blog.ts';
-import { closeAdminPool, q } from './helpers/db.ts';
+import { closeAdminPool, q as dbQuery } from './helpers/db.ts';
 import { clearPlatformTeam, designatePlatformTeam } from './helpers/platform-team.ts';
 import { coverImages } from './helpers/png.ts';
 import { ok } from './helpers/world.ts';
@@ -227,11 +227,35 @@ async function approved(kind: VideoScript['kind'], format: 'long' | 'short', ref
   return ok(api('POST', `/api/platform/video/posts/${p.id}/approve`));
 }
 const ALL_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const TZ = 'Africa/Johannesburg';
+/**
+ * The `n` weekdays that start with tomorrow in the schedule's zone, in week order. The first slot is then a day away
+ * whatever today is: past the minimum lead and inside every render lead used here.
+ */
+const nextDays = (n: number) => {
+  const tomorrow = localDate(t.clock.now().getTime() + 86_400_000, TZ);
+  const ticked = new Set(Array.from({ length: n }, (_, i) => weekdayOfDate(addLocalDays(tomorrow, i))));
+  return ALL_DAYS.filter((d) => ticked.has(d as Weekday));
+};
 /** Tick the days of the schedule: `long` and `short` days a week. */
 const days = (long: number, short = long) =>
   settings({
-    schedule: { long: { days: ALL_DAYS.slice(0, long) }, short: { days: ALL_DAYS.slice(0, short) } },
+    schedule: { long: { days: nextDays(long) }, short: { days: nextDays(short) } },
   });
+/** The schedule every test starts from and returns to. */
+const BASELINE_SCHEDULE = {
+  timezone: TZ,
+  long: { days: ALL_DAYS, time: '10:00', destinations: ['youtube'], renderLeadHours: 168 },
+  short: { days: ALL_DAYS, time: '16:00', destinations: ['youtube'], renderLeadHours: 168 },
+};
+/**
+ * A query in which `now()` is the app clock, not the database's: the app clock starts on a fixed day, so the times a
+ * test writes must be measured from it. The instant is the clock's own ISO string, never outside input.
+ */
+const q = <T extends Record<string, any> = Record<string, any>>(sql: string, params: unknown[] = []) =>
+  dbQuery<T>(sql.replaceAll('now()', `'${t.clock.now().toISOString()}'::timestamptz`), params);
+/** The clock offset the file starts from: a fixed weekday and time, so no test depends on the real date. */
+let base = 0;
 const preview = (id: string) => ok(api('POST', `/api/platform/video/posts/${id}/preview`));
 const softClean = async () => {
   await q(
@@ -264,16 +288,24 @@ beforeAll(async () => {
   t.app.ctx.youtube = yt;
   t.app.ctx.mailer = mail;
   t.app.ctx.social = social;
+  // Start on a Wednesday at 09:00 UTC (the most recent one, so real file times and database defaults are not in the
+  // app's future), unless AOM_TEST_CLOCK_START picks the day.
+  if (!process.env.AOM_TEST_CLOCK_START) {
+    const real = Date.now();
+    const d = new Date(real);
+    const wed = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 4) % 7), 9);
+    t.clock.setOffset((wed > real ? wed - 7 * 86_400_000 : wed) - real);
+  }
+  base = t.clock.offsetMs;
   sa = await t.superAdminSession();
   // every day a slot, and the render starts a week ahead: a test's few posts render at once
-  await ok(
-    api('PATCH', '/api/platform/video/settings', {
-      schedule: {
-        long: { days: ALL_DAYS, renderLeadHours: 168 },
-        short: { days: ALL_DAYS, renderLeadHours: 168 },
-      },
-    }),
-  );
+  await ok(api('PATCH', '/api/platform/video/settings', { schedule: BASELINE_SCHEDULE }));
+});
+// Always runs, also after a failed test: the clock, the session and the schedule go back to where every test starts.
+afterEach(async () => {
+  t.clock.setOffset(base);
+  if ((await api('GET', '/api/platform/video/status')).status !== 200) sa = await t.superAdminSession();
+  await ok(api('PATCH', '/api/platform/video/settings', { schedule: BASELINE_SCHEDULE }));
 });
 afterAll(async () => {
   useReleaseSource(null);
@@ -954,7 +986,7 @@ describe('the writer helpers', () => {
     expect(await articlesNeedingVideo(t.app.ctx)).toEqual([]);
     await q(`UPDATE social_channels SET connected_at = now() - interval '1 day' WHERE network='youtube'`);
     const dir = mkdtempSync(join(tmpdir(), 'rel-'));
-    const today = new Date().toISOString().slice(0, 10);
+    const today = t.clock.now().toISOString().slice(0, 10);
     writeFileSync(
       join(dir, 'CHANGELOG.md'),
       `# Changelog\n\n## [8.8.0] - ${today}\n\n### Added\n\n- A new thing.\n`,
@@ -1287,7 +1319,7 @@ describe('files, projection and cleanup', () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // Review round 2: library across app and worker, dead sessions, re-checks, heartbeat, bookkeeping, error classes, races.
 
-const iso = (ms: number) => new Date(Date.now() + ms).toISOString();
+const iso = (ms: number) => new Date(t.clock.now().getTime() + ms).toISOString();
 const shareOf = async (id: string) => (await q('SELECT * FROM social_shares WHERE post_id=$1', [id]))[0];
 
 describe('library: the app has no MP4s, the worker has the media folder', () => {
@@ -1564,7 +1596,9 @@ describe('library: the publish worker fetches help videos from the media service
     writeFileSync(join(dir, 'old.mp4.part'), 'x');
     writeFileSync(join(dir, 'fresh.mp4'), 'x');
     const old = (t.app.ctx.clock.now().getTime() - 7 * 3_600_000) / 1000;
+    const fresh = t.app.ctx.clock.now().getTime() / 1000;
     utimesSync(join(dir, 'old.mp4.part'), old, old);
+    utimesSync(join(dir, 'fresh.mp4'), fresh, fresh);
     expect(await cleanupLibraryTemps(t.app.ctx)).toBe(1);
     expect(readdirSync(dir)).toEqual(['fresh.mp4']);
     rmSync(dir, { recursive: true, force: true });
@@ -1602,7 +1636,7 @@ describe('upload recovery and re-checks', () => {
         JSON.stringify({
           sessionUri: 'https://upload.test/dead',
           sessionStartedAt: iso(-3600_000),
-          reservedAt: new Date().toISOString(),
+          reservedAt: t.clock.now().toISOString(),
           privacy: 'public',
           publishAt: iso(86_400_000),
           steps: {},
@@ -1738,7 +1772,7 @@ describe('slots and the upload gate', () => {
     await q(
       `INSERT INTO social_shares (post_id, network, source, status, external_id, url, created_at, updated_at, detail)
        VALUES ($1,'youtube','video','failed','vidFAILED001','https://www.youtube.com/watch?v=vidFAILED001', now(), now(), $2::jsonb)`,
-      [a.id, JSON.stringify({ videoId: 'vidFAILED001', uploadedAt: new Date().toISOString() })],
+      [a.id, JSON.stringify({ videoId: 'vidFAILED001', uploadedAt: t.clock.now().toISOString() })],
     );
     expect((await takenSlots(t.app.ctx, 'long')).has(Date.parse(a.slotAt))).toBe(true);
     const b = await approved('article', 'long', 'slot-after-failed');
@@ -1808,7 +1842,7 @@ describe('the app and the editing rules', () => {
   it('a YouTube-only setup cannot approve a release social post (409 no_channel)', async () => {
     await q(`DELETE FROM social_channels WHERE network <> 'youtube'`);
     const dir = mkdtempSync(join(tmpdir(), 'rel-yt-'));
-    const today = new Date().toISOString().slice(0, 10);
+    const today = t.clock.now().toISOString().slice(0, 10);
     writeFileSync(
       join(dir, 'CHANGELOG.md'),
       `# Changelog\n\n## [7.7.0] - ${today}\n\n### Added\n\n- A brand new thing that is good.\n`,
@@ -2003,7 +2037,7 @@ describe('scheduling: slots, render timing, destinations', () => {
     const b = await submit('article', 'long', 'sched-b');
     const first = await ok(sched(a.id));
     expect(first.slotAt).toBe(
-      list.slots.find((x: { at: string }) => Date.parse(x.at) >= Date.now() + 3 * H)?.at,
+      list.slots.find((x: { at: string }) => Date.parse(x.at) >= t.clock.now().getTime() + 3 * H)?.at,
     );
     const second = await ok(sched(b.id));
     expect(Date.parse(second.slotAt)).toBeGreaterThan(Date.parse(first.slotAt));
@@ -2014,7 +2048,8 @@ describe('scheduling: slots, render timing, destinations', () => {
     const taken = await sched(c.id, { slotAt: first.slotAt });
     expect([taken.status, taken.body.error.code]).toEqual([409, 'slot_taken']);
     const soon = list.slots.find(
-      (x: { at: string }) => Date.parse(x.at) < Date.now() + 3 * H && Date.parse(x.at) > Date.now(),
+      (x: { at: string }) =>
+        Date.parse(x.at) < t.clock.now().getTime() + 3 * H && Date.parse(x.at) > t.clock.now().getTime(),
     );
     if (soon) expect((await sched(c.id, { slotAt: soon.at })).body.error.code).toBe('slot_too_soon');
     const view = await slots('long');
@@ -2030,7 +2065,7 @@ describe('scheduling: slots, render timing, destinations', () => {
       await submit('article', 'long', 'race-slot-b'),
     ];
     const target = (await slots('long')).slots.find(
-      (x: { at: string; free: boolean }) => x.free && Date.parse(x.at) > Date.now() + 4 * H,
+      (x: { at: string; free: boolean }) => x.free && Date.parse(x.at) > t.clock.now().getTime() + 4 * H,
     ).at;
     const [ra, rb] = await Promise.all([sched(a.id, { slotAt: target }), sched(b.id, { slotAt: target })]);
     expect([ra.status, rb.status].sort()).toEqual([200, 409]);
@@ -2054,9 +2089,10 @@ describe('scheduling: slots, render timing, destinations', () => {
     expect(sch.render.notBefore).toBe(new Date(Date.parse(far) - 48 * H).toISOString());
     expect(await tick()).toMatchObject({ rendered: false, uploaded: false });
     expect((await post(p.id)).render.status).toBe('queued');
-    t.clock.advance(Date.parse(far) - 48 * H - Date.now() + 60_000);
+    const toRender = Date.parse(far) - 48 * H - t.clock.now().getTime() + 60_000;
+    t.clock.advance(toRender);
     expect(await tick()).toMatchObject({ rendered: true, uploaded: true });
-    t.clock.advance(-(Date.parse(far) - 48 * H - Date.now() + 60_000) - 0);
+    t.clock.advance(-toRender);
     expect(yt.uploads[0]?.status.publishAt).toBe(far);
     await settings({ schedule: { long: { renderLeadHours: 168 } } });
   });
@@ -2181,7 +2217,7 @@ describe('scheduling: slots, render timing, destinations', () => {
     const moved = await ok(
       api('POST', `/api/platform/video/posts/${s1.id}/move`, {
         slotAt: (await slots('short')).slots.find(
-          (x: { at: string; free: boolean }) => x.free && Date.parse(x.at) > Date.now() + 4 * H,
+          (x: { at: string; free: boolean }) => x.free && Date.parse(x.at) > t.clock.now().getTime() + 4 * H,
         ).at,
       }),
     );
@@ -2199,7 +2235,7 @@ describe('scheduling: slots, render timing, destinations', () => {
     const sch = await ok(sched(short.id));
     expect(Date.parse(sch.slotAt)).toBeGreaterThanOrEqual(Date.parse(long.slotAt));
     const earlier = (await slots('short')).slots.find(
-      (x: { at: string }) => Date.parse(x.at) >= Date.now() + H,
+      (x: { at: string }) => Date.parse(x.at) >= t.clock.now().getTime() + H,
     );
     expect(Date.parse(sch.slotAt)).toBeGreaterThanOrEqual(Date.parse(earlier.at));
     expect(new Date(sch.slotAt).getUTCHours()).toBe(14); // 16:00 SAST
@@ -2309,7 +2345,7 @@ describe('scheduling: slots, render timing, destinations', () => {
     const c = await approved('article', 'long', 'slip-c');
     const slotA = Date.parse(a.slotAt);
     // nothing is rendered (the worker never ticked); 29 minutes before a's slot
-    const jump = slotA - 29 * 60_000 - Date.now();
+    const jump = slotA - 29 * 60_000 - t.clock.now().getTime();
     t.clock.advance(jump);
     try {
       const out = await videoWatch(t.app.ctx);
@@ -2439,7 +2475,7 @@ describe('scheduling: slots, render timing, destinations', () => {
       ['GET', '/api/platform/video/slots?format=long', undefined],
       ['POST', `/api/platform/video/posts/${p.id}/schedule`, {}],
       ['POST', `/api/platform/video/posts/${p.id}/unschedule`, {}],
-      ['POST', `/api/platform/video/posts/${p.id}/move`, { slotAt: new Date().toISOString() }],
+      ['POST', `/api/platform/video/posts/${p.id}/move`, { slotAt: t.clock.now().toISOString() }],
       ['POST', `/api/platform/video/posts/${p.id}/swap`, { withId: p.id }],
       ['POST', `/api/platform/video/posts/${p.id}/preview`, {}],
     ] as const)
@@ -2498,7 +2534,7 @@ describe('review fixes: publishAt margin, the claim race, the render lock, the c
     const tickRenderOnly = () => videoTick(t.app.ctx, { render: fakeRender, role: 'render' });
     const a = await approved('article', 'short', 'claim-moved');
     const claimed = await claim(a.id);
-    const later = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    const later = new Date(t.clock.now().getTime() + 5 * 86_400_000).toISOString();
     await q(`UPDATE video_posts SET slot_at=$2 WHERE id=$1`, [a.id, later]); // moved after the claim
     await runUpload(t.app.ctx, claimed as never);
     expect(yt.uploads[0]?.status.publishAt).toBe(later);

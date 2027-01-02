@@ -170,6 +170,24 @@ describe('review scoping fails closed without a trusted base', () => {
     await expect(computeDiffStats({ ...STATS, worktree: c })).rejects.toBeInstanceOf(DiffBaseError);
     await expect(computeCardDiff(c, 'work')).rejects.toBeInstanceOf(DiffBaseError);
   });
+
+  it('T5d: no remote, the card in a linked worktree: the base the clone recorded is used; an unrecorded one is refused', async () => {
+    const { c, repo } = setup();
+    sh(c, 'git', ['remote', 'remove', 'origin']);
+    sh(c, 'git', ['checkout', '-q', '--detach']);
+    const wt = join(repo.root, 'card-wt');
+    sh(c, 'git', ['worktree', 'add', '-q', wt, 'aom/C-1']);
+    await knowClone(c); // as the start-up seeding does: records go through the clone path
+    const recorded = await computeCardDiff(wt, 'work');
+    expect(recorded.diff.base).toBe('work');
+    expect(recorded.refs?.baseFrom).toBe('recorded');
+    await expect(computeDiffStats({ ...STATS, worktree: wt })).resolves.toBeTruthy();
+    sh(c, 'git', ['checkout', '-q', 'work']);
+    write(c, 'hand.txt', 'hand\n');
+    commit(c, 'hand commit on the local base');
+    await expect(computeDiffStats({ ...STATS, worktree: wt })).rejects.toBeInstanceOf(DiffBaseError);
+    await expect(computeCardDiff(wt, 'work')).rejects.toThrow(/not one this runner made or recorded/);
+  });
 });
 
 describe('honest cards: the main branch now comes from origin (changes explained in the design report, section 5)', () => {

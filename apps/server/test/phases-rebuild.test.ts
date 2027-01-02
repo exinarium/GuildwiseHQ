@@ -92,6 +92,9 @@ describe('phase projections', () => {
     const t2 = randomUUID();
     const t3 = randomUUID();
     const t4 = randomUUID();
+    // a task that still waits for a free shift, and one whose wait ended without a dispatch
+    const t5 = randomUUID();
+    const t6 = randomUUID();
     const item = randomUUID();
     const results = randomUUID();
     const [f1, f2, f3] = a.followupDetails.map((f: any) => f.id);
@@ -135,7 +138,13 @@ describe('phase projections', () => {
         kind: 'phase_report',
         preferredAgentId: ba.id,
       }),
-      task(t1, 'BaTaskDispatched', { shiftId, agentId: ba.id, workstationId: w.workstationId }),
+      task(t1, 'BaTaskWaiting', { reason: 'shift_limit' }),
+      task(t1, 'BaTaskDispatched', {
+        shiftId,
+        agentId: ba.id,
+        workstationId: w.workstationId,
+        reserved: true,
+      }),
       task(t1, 'BaTaskRequeued', { reason: 'no_report' }),
       task(t1, 'BaTaskCompleted', { status: 'fallback', note: 'template report' }),
       {
@@ -234,6 +243,11 @@ describe('phase projections', () => {
         phaseId: a.id,
       }),
       task(t4, 'BaTaskCompleted', { status: 'cancelled' }),
+      task(t5, 'BaTaskQueued', { projectId: w.projectId, phaseId: a.id, kind: 'phase_report' }),
+      task(t5, 'BaTaskWaiting', { reason: 'shift_limit' }),
+      task(t6, 'BaTaskQueued', { projectId: w.projectId, phaseId: a.id, kind: 'phase_report' }),
+      task(t6, 'BaTaskWaiting', { reason: 'shift_limit' }),
+      task(t6, 'BaTaskWaiting', { reason: null }),
       {
         streamId: streamId.card(card.id),
         event: {
@@ -266,7 +280,26 @@ describe('phase projections', () => {
     const live = await snapshot();
     expect(live.phases?.length).toBe(2);
     expect(live.phase_followups?.length).toBeGreaterThanOrEqual(4);
-    expect(live.ba_tasks?.length).toBe(4);
+    expect(live.ba_tasks?.length).toBe(6);
+    const waits = async () =>
+      q(
+        `SELECT id, wait_reason, wait_since IS NOT NULL AS since FROM ba_tasks WHERE id = ANY($1::uuid[]) ORDER BY id`,
+        [[t1, t5, t6]],
+      );
+    const liveWaits = await waits();
+    expect(Object.fromEntries(liveWaits.map((r) => [r.id, [r.wait_reason, r.since]]))).toEqual({
+      [t1]: [null, false],
+      [t5]: ['shift_limit', true],
+      [t6]: [null, false],
+    });
+    expect((await q('SELECT reserved FROM shifts WHERE id=$1', [shiftId]))[0]?.reserved).toBe(true);
+    // the phase page lists the task that waits, and since when
+    const tasks = (await ok<any>(owner('GET', `/api/phases/${a.id}`))).tasks as any[];
+    expect(tasks.find((t) => t.id === t5)).toMatchObject({
+      waitReason: 'shift_limit',
+      waitSince: expect.any(String),
+    });
+    expect(tasks.find((t) => t.id === t6)).toMatchObject({ waitReason: null, waitSince: null });
     expect(live.deploy_targets?.length).toBe(2);
     expect((await q(`SELECT status FROM phases WHERE id=$1`, [a.id]))[0]?.status).toBe('done_with_failures');
     expect(
@@ -284,6 +317,7 @@ describe('phase projections', () => {
     await rebuildProjections(w.t.app.ctx.pool, w.t.app.ctx.store);
     const after = await snapshot();
     for (const t of PROJECTION_TABLES) expect(after[t], t).toEqual(live[t]);
+    expect(await waits()).toEqual(liveWaits);
     expect(
       (await q('SELECT default_followups, next_phase_number FROM projects WHERE id=$1', [w.projectId]))[0],
     ).toMatchObject({

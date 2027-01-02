@@ -1,4 +1,4 @@
-import { CLAUDE_ACCOUNTS_CAPABILITY, DESK_SUBKIND } from '@aom/shared';
+import { CLAUDE_ACCOUNTS_CAPABILITY, DESK_SUBKIND, type RunnerCliInfo, runnerCommandText } from '@aom/shared';
 import type { Ctx } from '../context.ts';
 import { one, rows } from '../db/sql.ts';
 import { type Tx, withAppendTx } from '../db/tx.ts';
@@ -119,12 +119,16 @@ export async function accountUsageNotices(
 
 type Problem = 'expired' | 'none' | 'old_runner' | 'needs_owner' | 'failed' | 'awaiting_login';
 
-/** The sign-in notice for a project's account: what is wrong and how to fix it, browser first. */
+/**
+ * The sign-in notice for a project's account: what is wrong and how to fix it, browser first. `local` is what the
+ * runner reported about its command, so the commands shown are the ones that work on that computer.
+ */
 export function claudeAccountLoginText(
   workstation: string,
   account: string,
   problem: Problem,
   opts: {
+    local?: RunnerCliInfo | null | undefined;
     configDir?: string | undefined;
     detail?: string | undefined;
     fallback: boolean;
@@ -135,22 +139,22 @@ export function claudeAccountLoginText(
   const effect = `Tickets of ${opts.projects.length === 1 ? 'project' : 'projects'} ${opts.projects.join(', ')} ${
     opts.fallback ? 'run on the main account meanwhile.' : 'are paused (not failed) until it works.'
   }`;
-  const browser = `Sign in from the browser: open the Integrations page of ${workstation} (link claude-code:${account}), choose "Sign in with your Claude subscription", open the link and paste the code back.`;
+  const browser = `Sign in from the browser: open Settings, AI accounts, ${workstation}, Claude (account ${account}), choose "Sign in with your Claude subscription", open the link and paste the code back.`;
   const terminal = `Or in a terminal on ${workstation}: \`claude-gw-${account}\` and then \`/login\` (the same as \`CLAUDE_CONFIG_DIR=${dir} claude auth login\`).`;
   if (problem === 'old_runner')
     return {
-      title: `Update the runner on ${workstation} to use Claude account ${account}`,
-      body: `Projects name the Claude account \`${account}\`, but the runner on ${workstation} is too old to use accounts: update the runner to 0.1.33 or later. ${effect}`,
+      title: `Update the Guildwise app on ${workstation} to use Claude account ${account}`,
+      body: `Projects name the Claude account \`${account}\`, but the Guildwise app on ${workstation} is too old to use accounts: update it to 0.1.33 or later. ${effect}`,
     };
   if (problem === 'needs_owner')
     return {
       title: `Claude account ${account} must be set up on ${workstation}`,
-      body: `The runner on ${workstation} may not change your home folder from the web. On that machine run \`guildwise-runner accounts add ${account}\` and then \`guildwise-runner accounts login ${account}\`. ${effect}`,
+      body: `The Guildwise app on ${workstation} may not change your home folder from the web. On that computer run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` and then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
     };
   if (problem === 'failed')
     return {
       title: `Claude account ${account} could not be set up on ${workstation}`,
-      body: `${opts.detail ?? 'The runner could not create the account.'} Run \`guildwise-runner accounts add ${account}\` on ${workstation}, then \`guildwise-runner accounts login ${account}\`. ${effect}`,
+      body: `${opts.detail ?? 'The Guildwise app could not create the account.'} Run \`${runnerCommandText(opts.local, `accounts add ${account}`).text}\` on ${workstation}, then \`${runnerCommandText(opts.local, `accounts login ${account}`).text}\`. ${effect}`,
     };
   const what = problem === 'expired' ? 'login has expired' : 'has not been signed in yet';
   return {
@@ -201,6 +205,7 @@ export async function syncClaudeAccountNotices(
           problem = ensure.state;
         if (!problem) continue;
         const text = claudeAccountLoginText(w.name, ref.key, problem, {
+          local: ctx.services.runners.get(ws.id)?.local,
           configDir: entry?.configDir ?? ensure?.configDir,
           detail: entry?.detail ?? ensure?.detail,
           fallback: ref.projects.every((p) => p.fallback),

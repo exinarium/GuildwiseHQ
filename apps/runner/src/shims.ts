@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { adminDirOf, currentUser, instanceOfUser } from './setup/admin-command.ts';
 
 /**
@@ -24,17 +24,49 @@ export function runnerNode(
  * How to run one of the runner's own scripts. Bundled (`dist/aom-runner.mjs` next to `dist/aom.mjs`): the install's own
  * Node (`runnerNode`). From source (dev, vitest): through the tsx CLI so no build is needed.
  */
-export function selfCommand(script: 'aom' | 'mock-agent'): string[] {
+export function selfCommand(script: 'aom' | 'mock-agent' | 'aom-runner' | 'graph-worker'): string[] {
   const here = dirname(fileURLToPath(import.meta.url));
   const bundled = join(here, `${script}.mjs`);
   if (existsSync(bundled)) return [runnerNode(), bundled];
-  const src = script === 'aom' ? join(here, 'aom', 'aom-cli.ts') : join(here, 'adapters', 'mock-agent.ts');
+  const src =
+    script === 'aom'
+      ? join(here, 'aom', 'aom-cli.ts')
+      : script === 'aom-runner'
+        ? join(here, 'cli.ts')
+        : script === 'graph-worker'
+          ? join(here, 'graph', 'worker.ts')
+          : join(here, 'adapters', 'mock-agent.ts');
+  const hook = tsxHook();
+  return hook ? [process.execPath, '--import', hook, src] : ['tsx', src];
+}
+
+/**
+ * tsx's ESM import hook (a file URL), or null when tsx is not installed. tsx registered as an import hook, not its CLI:
+ * the CLI opens an IPC socket (a unix socket in the temp folder) that a sandbox without unix sockets refuses, which
+ * crashed every script started this way.
+ */
+function tsxHook(): string | null {
   try {
     const pkg = createRequire(import.meta.url).resolve('tsx/package.json');
-    return [process.execPath, join(dirname(pkg), 'dist', 'cli.mjs'), src];
+    return pathToFileURL(join(dirname(pkg), 'dist', 'esm', 'index.mjs')).href;
   } catch {
-    return ['tsx', src];
+    return null;
   }
+}
+
+/**
+ * How to start one of the runner's own worker threads. Bundled (`dist/<name>.mjs` next to this file): the file itself.
+ * From source (dev, vitest): the TypeScript entry with tsx's import hook in the worker's `execArgv`.
+ */
+export function selfWorker(name: 'graph-index-worker'): { url: URL; execArgv: string[] } {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const bundled = join(here, `${name}.mjs`);
+  if (existsSync(bundled)) return { url: pathToFileURL(bundled), execArgv: [] };
+  const hook = tsxHook();
+  return {
+    url: pathToFileURL(join(here, 'graph', 'index-worker.ts')),
+    execArgv: hook ? ['--import', hook] : [],
+  };
 }
 
 const q = (s: string) => `"${s.replace(/(["\\$`])/g, '\\$1')}"`;

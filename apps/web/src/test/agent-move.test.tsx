@@ -26,7 +26,7 @@ const entry = (n: number, name: string, over: Record<string, unknown> = {}) => (
     hiredByUserId: USER,
     managerUserId: USER,
     workstationId: WS_DEAD,
-    workstationName: 'My workstation',
+    workstationName: 'My computer',
     workstationState: 'unpaired',
     name,
     roleKey: 'builder',
@@ -74,7 +74,7 @@ const entry = (n: number, name: string, over: Record<string, unknown> = {}) => (
 });
 
 const targets = {
-  current: { id: WS_DEAD, name: 'My workstation', state: 'unpaired' },
+  current: { id: WS_DEAD, name: 'My computer', state: 'unpaired' },
   workstations: [
     {
       id: WS_MINE,
@@ -186,22 +186,18 @@ describe('move an agent to another workstation', () => {
   it.each(['owner', 'admin'])('%s: every agent has Move, a needs_rehome agent has Re-home', async (r) => {
     role = r;
     wrap(<Agents />);
-    expect(
-      await screen.findByRole('button', { name: 'Move Una to another workstation' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Move Una to another computer' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Re-home Homeless' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Move Homeless to another workstation' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Move Homeless to another computer' })).toBeNull();
     // Devon is a DevOps engineer on an unpaired workstation: the only DevOps move there is.
-    expect(screen.getByRole('button', { name: 'Move Devon to another workstation' })).toBeInTheDocument();
-    expect(screen.getAllByText('workstation unpaired').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Move Devon to another computer' })).toBeInTheDocument();
+    expect(screen.getAllByText('computer unpaired').length).toBeGreaterThan(0);
   });
 
   it('a member who hired the agent sees Move and Re-home, but not Move for a DevOps engineer', async () => {
     role = 'member';
     wrap(<Agents />);
-    expect(
-      await screen.findByRole('button', { name: 'Move Una to another workstation' }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Move Una to another computer' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Re-home Homeless' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Move Devon/ })).toBeNull();
   });
@@ -209,13 +205,13 @@ describe('move an agent to another workstation', () => {
   it('the dialog lists the targets with their state and owner, and submits the move', async () => {
     const user = userEvent.setup();
     wrap(<Agents />);
-    await user.click(await screen.findByRole('button', { name: 'Move Una to another workstation' }));
+    await user.click(await screen.findByRole('button', { name: 'Move Una to another computer' }));
     const form = await screen.findByRole('form', { name: 'Move agent' });
-    expect(await screen.findByTestId('move-now-on')).toHaveTextContent('Now on: My workstation (unpaired)');
+    expect(await screen.findByTestId('move-now-on')).toHaveTextContent('Now on: My computer (unpaired)');
     expect(form).toHaveTextContent('Desk · you (connected)');
     expect(form).toHaveTextContent('Laptop · Pia (offline)');
-    await user.selectOptions(screen.getByLabelText('Workstation'), WS_HERS);
-    expect(screen.getByTestId('move-others-hint')).toHaveTextContent("Pia's workstation");
+    await user.selectOptions(screen.getByLabelText('Computer'), WS_HERS);
+    expect(screen.getByTestId('move-others-hint')).toHaveTextContent("Pia's computer");
     await user.click(screen.getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(rehomed).toBeDefined());
     expect(rehomed.path).toBe(`/api/agents/${ID(101)}/rehome`);
@@ -229,7 +225,7 @@ describe('move an agent to another workstation', () => {
     );
     const user = userEvent.setup();
     wrap(<Agents />);
-    await user.click(await screen.findByRole('button', { name: 'Move Una to another workstation' }));
+    await user.click(await screen.findByRole('button', { name: 'Move Una to another computer' }));
     await screen.findByRole('form', { name: 'Move agent' });
     await screen.findByText(/Desk · you/);
     await user.click(screen.getByRole('button', { name: 'Move' }));

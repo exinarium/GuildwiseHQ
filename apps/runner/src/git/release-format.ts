@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import { stripAnsi } from '../checks/attribute.ts';
+import { cliHint } from '../policy/local-command.ts';
 
 /** Runs one program of the repository (no shell); same shape as the Release prep exec. */
 export type ReleaseExec = (
@@ -201,11 +202,11 @@ export async function formatReleaseFiles(input: ReleaseFormatInput): Promise<Rel
   const spec = detectReleaseFormatter(input.worktree);
   if (!spec) return { state: 'skipped', reason: 'the repository has no biome or prettier configuration' };
   if (!input.exec)
-    return { state: 'skipped', reason: 'this runner cannot run programs for the release commit' };
+    return { state: 'skipped', reason: 'this Guildwise app cannot run programs for the release commit' };
   if ((input.platform ?? process.platform) === 'win32')
     return {
       state: 'skipped',
-      reason: `${spec.config} is in the repository but the ${spec.tool} check does not run on Windows runners yet`,
+      reason: `${spec.config} is in the repository but the ${spec.tool} check does not run on Windows computers yet`,
     };
   const bin = resolveFormatterBinary(spec.tool, input.repoPath, input.pathDirs);
   if (!bin)
@@ -217,10 +218,10 @@ export async function formatReleaseFiles(input: ReleaseFormatInput): Promise<Rel
     // the pin covers the configuration and the very program resolved above (the binary that will run)
     const hash = formatterConfigHash(input.worktree, spec, { repoPath: input.repoPath, bin });
     if (!input.formatterPinned(hash)) {
-      const command = input.onUnpinnedFormatter?.(hash) ?? `guildwise-runner formatter pin ${hash}`;
+      const command = input.onUnpinnedFormatter?.(hash) ?? cliHint(`formatter pin ${hash}`);
       return {
         state: 'skipped',
-        reason: `the ${spec.tool} configuration and program (${spec.config}, its package and lockfile, sha256 ${hash}) are not approved on this workstation, so the formatter did not run (approve it on that computer with \`${command}\`)`,
+        reason: `the ${spec.tool} configuration and program (${spec.config}, its package and lockfile, sha256 ${hash}) are not approved on this computer, so the formatter did not run (approve it on that computer with \`${command}\`)`,
       };
     }
   }

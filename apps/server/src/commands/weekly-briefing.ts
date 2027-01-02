@@ -282,7 +282,7 @@ export async function weeklyBriefingTick(ctx: Ctx): Promise<BriefingResult> {
             name: p.display_name,
             origin: ctx.config.publicOrigin,
             data,
-            unsubscribeUrl: `${ctx.config.publicOrigin}/settings`,
+            unsubscribeUrl: `${ctx.config.publicOrigin}/settings/account`,
           }),
           orgId: o.id,
           kind: 'briefing.weekly',

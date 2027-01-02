@@ -1,9 +1,10 @@
-import { ORG_TERMS, type OrgTerms, type ProjectDto, parseCardRef } from '@aom/shared';
+import { ORG_TERMS, type OrgTerms, type ProjectDto, parseCardRef, withCeoName } from '@aom/shared';
 import { ChevronRight } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link, matchPath, useLocation } from 'react-router';
 import { RELEASES_PATH } from '../../lib/paths.ts';
 import { useOrgTerms } from '../../lib/terms.ts';
+import { useConfiguredCeoName } from '../ceo/useCeoName.ts';
 
 interface Crumb {
   label: string;
@@ -17,9 +18,28 @@ export function crumbsFor(
   projects: ProjectDto[],
   card?: { ref: string; projectId: string },
   terms: OrgTerms = ORG_TERMS.dev,
+  ceoName = '',
 ): Crumb[] {
+  const ceoChat = ceoName ? `Chat with ${ceoName}` : 'CEO chat';
   const name = (k?: string) => projects.find((p) => p.key === k)?.name ?? k ?? '';
   const table: Array<[string, (p: Record<string, string | undefined>) => Crumb[]]> = [
+    ['/p/:key', (p) => [{ label: 'Projects', to: '/projects' }, { label: name(p.key) }]],
+    [
+      '/p/:key/stack',
+      (p) => [
+        { label: 'Projects', to: '/projects' },
+        { label: name(p.key), to: `/p/${p.key}` },
+        { label: 'Stack and tools' },
+      ],
+    ],
+    [
+      '/p/:key/where-it-runs',
+      (p) => [
+        { label: 'Projects', to: '/projects' },
+        { label: name(p.key), to: `/p/${p.key}` },
+        { label: 'Where it runs' },
+      ],
+    ],
     ['/p/:key/board', (p) => [{ label: name(p.key) }, { label: 'Board' }]],
     ['/p/:key/archive', (p) => [{ label: name(p.key), to: `/p/${p.key}/board` }, { label: 'Archive' }]],
     ['/p/:key/feed', (p) => [{ label: name(p.key), to: `/p/${p.key}/board` }, { label: 'Feed' }]],
@@ -63,9 +83,10 @@ export function crumbsFor(
         { label: 'Settings' },
       ],
     ],
-    ['/agents', () => [{ label: 'Organization' }, { label: 'Agents' }]],
-    ['/hr', () => [{ label: 'Organization' }, { label: 'Agents' }]],
-    ['/org/ceo', () => [{ label: 'Organization' }, { label: 'CEO' }]],
+    ['/team', () => [{ label: 'Team' }]],
+    ['/agents', () => [{ label: 'Team' }]],
+    ['/hr', () => [{ label: 'Team' }]],
+    ['/org/ceo', () => [{ label: 'Organization' }, { label: ceoName || 'CEO' }]],
     ['/org', () => [{ label: 'Organization' }, { label: 'Roles & workflows' }]],
     [
       '/org/workflows/:draftId',
@@ -76,28 +97,36 @@ export function crumbsFor(
       ],
     ],
     [
-      '/workstations/:id/integrations',
+      '/settings/computers/:id/integrations',
       () => [
-        { label: 'Organization' },
-        { label: 'Workstations', to: '/workstations' },
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/settings/computers' },
         { label: 'Integrations' },
       ],
     ],
     [
-      '/workstations/:id/approvals',
+      '/settings/computers/:id/approvals',
       () => [
-        { label: 'Organization' },
-        { label: 'Workstations', to: '/workstations' },
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/settings/computers' },
         { label: 'Approvals' },
       ],
     ],
+    [
+      '/settings/computers/:id/devops-log',
+      () => [
+        { label: 'Settings', to: '/settings' },
+        { label: 'Computers', to: '/settings/computers' },
+        { label: 'DevOps log' },
+      ],
+    ],
     ['/integrations', () => [{ label: 'Organization' }, { label: 'Integrations' }]],
-    ['/workstations', () => [{ label: 'Organization' }, { label: 'Workstations' }]],
     [RELEASES_PATH, () => [{ label: 'Organization' }, { label: 'Releases' }]],
     ['/metrics', () => [{ label: 'Organization' }, { label: 'Metrics' }]],
     ['/ledger', () => [{ label: 'Knowledge' }, { label: terms.ledger }]],
     ['/interests', () => [{ label: 'Knowledge' }, { label: 'Interests' }]],
     ['/settings/vaults', () => [{ label: 'Knowledge' }, { label: terms.vaultsPage }]],
+    ['/settings/tools', () => [{ label: 'Settings', to: '/settings' }, { label: 'Tools' }]],
     ['/settings', () => [{ label: 'Settings' }]],
     ['/help/contact', () => [{ label: 'Help', to: '/help' }, { label: 'Contact us' }]],
     [
@@ -112,12 +141,19 @@ export function crumbsFor(
     ['/help', () => [{ label: 'Help' }]],
     ['/intake/:id', () => [{ label: 'Intake', to: '/intake' }, { label: 'Conversation' }]],
     ['/intake', () => [{ label: 'Work' }, { label: 'Intake' }]],
-    ['/ceo-chat', () => [{ label: 'Desk', to: '/desk' }, { label: 'CEO chat' }]],
-    ['/ceo-chat/:threadId', () => [{ label: 'Desk', to: '/desk' }, { label: 'CEO chat' }]],
+    ['/ceo-chat', () => [{ label: 'Desk', to: '/desk' }, { label: ceoChat }]],
+    ['/ceo-chat/:threadId', () => [{ label: 'Desk', to: '/desk' }, { label: ceoChat }]],
     ['/chat/:threadId', () => [{ label: 'Desk', to: '/desk' }, { label: 'Chat' }]],
     ['/desk', () => [{ label: 'Desk' }]],
     ['/automations', () => [{ label: 'Work' }, { label: 'Automations' }]],
     ['/settings/org', () => [{ label: 'Settings', to: '/settings' }, { label: 'Organization' }]],
+    ['/settings/computers', () => [{ label: 'Settings', to: '/settings' }, { label: 'Computers' }]],
+    ['/settings/ai', () => [{ label: 'Settings', to: '/settings' }, { label: 'AI accounts' }]],
+    ['/settings/code', () => [{ label: 'Settings', to: '/settings' }, { label: 'Code hosting' }]],
+    ['/settings/devices', () => [{ label: 'Settings', to: '/settings' }, { label: 'Phones and watches' }]],
+    ['/settings/ada', () => [{ label: 'Settings', to: '/settings' }, { label: withCeoName('Ada', ceoName) }]],
+    ['/settings/account', () => [{ label: 'Settings', to: '/settings' }, { label: 'Your account' }]],
+    ['/settings/more', () => [{ label: 'Settings', to: '/settings' }, { label: 'More pages' }]],
   ];
   for (const [pattern, build] of table) {
     const m = matchPath(pattern, pathname);
@@ -135,7 +171,8 @@ export function Breadcrumbs({
 }) {
   const { pathname, search } = useLocation();
   const t = useOrgTerms();
-  const crumbs = crumbsFor(pathname, search, projects, card, t);
+  const ceoName = useConfiguredCeoName() ?? '';
+  const crumbs = crumbsFor(pathname, search, projects, card, t, ceoName);
   if (crumbs.length === 0) return <div />;
   return (
     <nav aria-label="Breadcrumb" className="min-w-0">

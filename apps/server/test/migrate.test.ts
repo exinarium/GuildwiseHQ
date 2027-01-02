@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -5,9 +6,11 @@ import pg from 'pg';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { planRestructure } from '../src/data-migrations/index.ts';
 import {
+  checksumMatches,
   defaultMigrationsDir,
   MigrationChecksumError,
   migrate,
+  SUPERSEDED_CHECKSUMS,
   withPendingMigrations,
 } from '../src/db/migrate.ts';
 import { MIGRATION_LOCK_ID } from '../src/db/tx.ts';
@@ -93,6 +96,42 @@ describe('migrate', () => {
     await expect(migrate(TEST_DB_URL, { schema: SCHEMA, dir })).rejects.toBeInstanceOf(
       MigrationChecksumError,
     );
+  });
+
+  it('keeps the released 3050_desktop_pairing_links.sql text: a database that applied it still migrates', async () => {
+    const body = await readFile(join(defaultMigrationsDir(), '3050_desktop_pairing_links.sql'), 'utf8');
+    const sum = createHash('sha256').update(body).digest('hex');
+    expect(sum).toBe('c4deee60c33ee577982a44d92d809770114e50c21287bccab1715f84165f13f2');
+    expect(SUPERSEDED_CHECKSUMS['3050_desktop_pairing_links.sql']?.restored).toBe(sum);
+  });
+
+  it('migrates a database that applied the edited 3050 text, and refuses any other edit of it', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'aom-mig-'));
+    await cp(defaultMigrationsDir(), dir, { recursive: true });
+    await migrate(TEST_DB_URL, { schema: SCHEMA, dir });
+    const [edited] = SUPERSEDED_CHECKSUMS['3050_desktop_pairing_links.sql']?.earlier ?? [];
+    expect(edited).toBeTruthy();
+    await client.query(
+      `UPDATE ${SCHEMA}.schema_migrations SET checksum = $1 WHERE version = '3050_desktop_pairing_links.sql'`,
+      [edited],
+    );
+    await expect(migrate(TEST_DB_URL, { schema: SCHEMA, dir })).resolves.toEqual([]);
+    const f = join(dir, '3050_desktop_pairing_links.sql');
+    await writeFile(f, `${await readFile(f, 'utf8')}\n-- tampered\n`);
+    await expect(migrate(TEST_DB_URL, { schema: SCHEMA, dir })).rejects.toBeInstanceOf(
+      MigrationChecksumError,
+    );
+    expect(checksumMatches('0002_users.sql', edited as string, 'other')).toBe(false);
+  });
+
+  it('a deleted fallback code clears installer_sessions.fallback_code_id (3055)', async () => {
+    await migrate(TEST_DB_URL, { schema: SCHEMA });
+    const { rows } = await client.query(
+      `SELECT confdeltype FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace
+       WHERE n.nspname = $1 AND c.conname = 'installer_sessions_fallback_code_id_fkey'`,
+      [SCHEMA],
+    );
+    expect(rows).toEqual([{ confdeltype: 'n' }]);
   });
 
   it('rolls back a failing migration and does not record it', async () => {

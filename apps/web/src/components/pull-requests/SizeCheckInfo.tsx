@@ -90,7 +90,9 @@ export function SizeCheckInfo({ pr }: { pr: PrReviewDto }) {
         <p data-testid={`pr-size-line-${pr.changeId}`}>Size check inactive: no size budget set</p>
       )}
       {!split && size?.state === 'unknown' && size.reason === 'no_size' && (
-        <p data-testid={`pr-size-line-${pr.changeId}`}>Size unknown (update the runner on the workstation)</p>
+        <p data-testid={`pr-size-line-${pr.changeId}`}>
+          Size unknown (update the Guildwise app on the computer)
+        </p>
       )}
     </div>
   );

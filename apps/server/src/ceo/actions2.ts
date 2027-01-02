@@ -3,7 +3,9 @@ import {
   type ActionClass,
   type CeoActionName,
   type CeoInverse,
+  CrewIdSchema,
   ceoLimitText,
+  crewPreset,
   effortBelowRoleMinimum,
   modelTier,
   rewordForOrg,
@@ -21,6 +23,7 @@ import {
 import { baIntakeIn, completeDraft as completeDraftIn } from '../commands/ba-intake.ts';
 import { cancelCard, specifyCardIn } from '../commands/cards.ts';
 import { cardMessage, orgScope, userActor } from '../commands/common.ts';
+import { defaultCrewWorkstation, hireCrew } from '../commands/crews.ts';
 import { isNearDuplicate } from '../commands/ledger-checks.ts';
 import { retireLedgerEntryAs } from '../commands/ledger-retire.ts';
 import { cardMissing } from '../commands/spec-card.ts';
@@ -31,7 +34,7 @@ import { landedSql } from '../dispatcher/dependencies.ts';
 import { conflict } from '../errors.ts';
 import { applyRecommendation, listRecommendations } from '../hr/hr.ts';
 import { agentByName, appendLocked, cardOf, ceoBy, deskItem, refuse, truncate } from './actions.ts';
-import { budgetBlock, hireEvidenceMissing } from './staffing.ts';
+import { budgetBlock, hireCompletesApprovedCrew, hireEvidenceMissing, hireFillsGap } from './staffing.ts';
 import type { ActionDef, ActionEnv, Executed, Prepared } from './types.ts';
 
 const who = (env: ActionEnv) => ({ userId: env.owner.id, orgId: env.orgId, role: 'owner' as const });
@@ -177,6 +180,7 @@ const CancelP = z.object({
 });
 const cancelCardAction: ActionDef<z.infer<typeof CancelP>> = {
   cls: 'card.cancel',
+  undoable: true,
   schema: CancelP,
   describe: (p, pr) => `Cancel ${pr.subjectLabel}${p.note ? ` (${p.note})` : ''}`,
   async prepare(env, p) {
@@ -222,6 +226,7 @@ const ModelP = z.object({
 });
 const modelAction: ActionDef<z.infer<typeof ModelP>> = {
   cls: 'agent.change_model',
+  undoable: true,
   schema: ModelP,
   describe: (p, pr) => `Move ${pr.subjectLabel} to ${p.to}${p.effort ? ` (${p.effort})` : ''}`,
   async prepare(env, p) {
@@ -232,6 +237,7 @@ const modelAction: ActionDef<z.infer<typeof ModelP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s model is not changed this way` };
@@ -285,6 +291,7 @@ const modelAction: ActionDef<z.infer<typeof ModelP>> = {
 const SeniorityP = z.object({ agent: z.string().min(1), to: z.enum(['junior', 'senior']) });
 const seniority: ActionDef<z.infer<typeof SeniorityP>> = {
   cls: 'agent.change_seniority',
+  undoable: true,
   schema: SeniorityP,
   describe: (p, pr) => `${p.to === 'senior' ? 'Promote' : 'Demote'} ${pr.subjectLabel} to ${p.to}`,
   async prepare(env, p) {
@@ -295,6 +302,7 @@ const seniority: ActionDef<z.infer<typeof SeniorityP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s seniority is not changed this way` };
@@ -326,6 +334,7 @@ const seniority: ActionDef<z.infer<typeof SeniorityP>> = {
 const AllowP = z.object({ agent: z.string().min(1), projects: csv });
 const allow: ActionDef<z.infer<typeof AllowP>> = {
   cls: 'agent.allow_list',
+  undoable: true,
   schema: AllowP,
   describe: (p, pr) => `Let ${pr.subjectLabel} work on ${p.projects.join(', ') || 'no project'}`,
   async prepare(env, p) {
@@ -336,6 +345,7 @@ const allow: ActionDef<z.infer<typeof AllowP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name}'s projects are not set this way` };
@@ -364,6 +374,7 @@ const allow: ActionDef<z.infer<typeof AllowP>> = {
 const AgentOnlyP = z.object({ agent: z.string().min(1), reason: z.string().max(500).optional() });
 const bench: ActionDef<z.infer<typeof AgentOnlyP>> = {
   cls: 'agent.bench',
+  undoable: true,
   schema: AgentOnlyP,
   describe: (_p, pr) => `Bench ${pr.subjectLabel} (no new work; it can be restored)`,
   async prepare(env, p) {
@@ -374,6 +385,7 @@ const bench: ActionDef<z.infer<typeof AgentOnlyP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name} cannot be benched` };
@@ -410,6 +422,7 @@ const retire: ActionDef<z.infer<typeof AgentOnlyP>> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     if (a.status !== 'active' || a.is_devops || a.role_key === 'ceo')
       return { ...base, refuse: `${a.name} cannot be retired this way` };
@@ -448,7 +461,8 @@ const HireP = z.object({
 async function countHiredToday(env: ActionEnv): Promise<number> {
   const r = await one<{ n: string }>(
     env.ctx.pool,
-    `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND class IN ('agent.hire','agent.scale') AND mode='decided' AND status='done' AND created_at > $2`,
+    `SELECT count(*)::text AS n FROM ceo_actions WHERE org_id=$1 AND class IN ('agent.hire','agent.scale') AND mode='decided' AND status='done' AND created_at > $2
+        AND COALESCE(result->>'planCrew','false') <> 'true'`,
     [env.orgId, new Date(env.now.getTime() - 86_400_000)],
   );
   return Number(r?.n ?? 0);
@@ -458,7 +472,8 @@ async function ceoHiredActive(env: ActionEnv): Promise<number> {
     env.ctx.pool,
     `SELECT count(DISTINCT a.id)::text AS n FROM agents a
        JOIN ceo_actions x ON x.org_id = a.org_id AND x.mode='decided' AND x.status='done' AND x.result::text LIKE '%' || a.id::text || '%'
-      WHERE a.org_id=$1 AND a.status='active' AND x.class IN ('agent.hire','agent.scale')`,
+      WHERE a.org_id=$1 AND a.status='active' AND x.class IN ('agent.hire','agent.scale')
+        AND COALESCE(x.result->>'planCrew','false') <> 'true'`,
     [env.orgId],
   );
   return Number(r?.n ?? 0);
@@ -478,7 +493,9 @@ export async function hireChecks(
   projectIds: string[],
   count: number,
   model?: string,
-): Promise<{ refuse?: string; limit?: string }> {
+  /** Agents the whole action hires, for the org-wide limits (a crew hires several roles at once). Default: `count`. */
+  total: number = count,
+): Promise<{ refuse?: string; limit?: string; gap?: boolean; planCrew?: boolean }> {
   const role = await loadRole(env.ctx.pool, env.orgId, roleKey);
   if (!role || roleKey === 'ceo' || role.definition.key === 'devops')
     return { refuse: `the role ${roleKey} cannot be hired by the CEO` };
@@ -491,22 +508,30 @@ export async function hireChecks(
         refuse: `the model may not be above the role default (${role.definition.defaultModel.model})`,
       };
   }
-  if (await hireEvidenceMissing(env))
+  if (await hireEvidenceMissing(env, { roleKey, projectIds }))
     return {
       refuse:
-        'a hire must cite a current HR recommendation or open signal as evidence (--evidence hr:<id> or signal:<id>)',
+        'a hire must cite a current HR recommendation, open signal or staffing gap as evidence (--evidence hr:<id>, signal:<id> or gap:<role>)',
     };
   const lim = env.ceo.policy.limits;
-  const hiredToday = await countHiredToday(env);
-  if (hiredToday + count > lim.maxHiresPerDay)
-    return {
-      limit: ceoLimitText('maxHiresPerDay', lim.maxHiresPerDay, { n: hiredToday, window: 'today' }),
-    };
-  const hiredActive = await ceoHiredActive(env);
-  if (hiredActive + count > lim.maxCeoHiredActive)
-    return {
-      limit: ceoLimitText('maxCeoHiredActive', lim.maxCeoHiredActive, { n: hiredActive, window: 'now' }),
-    };
+  const single = count === 1 && total === 1;
+  // A role a workflow step needs and nobody on the project has is evidence for the hire, but the hire still counts.
+  const gap = single && (await hireFillsGap(env, { roleKey, projectIds }));
+  // Only one person the crew the owner approved on the plan still misses is not an extra hire: the daily and total
+  // limits of Ada's own hires do not apply to it (nor count it later). The per-role limit and the budget still do.
+  const planCrew = single && (await hireCompletesApprovedCrew(env, { roleKey, projectIds }));
+  if (!planCrew) {
+    const hiredToday = await countHiredToday(env);
+    if (hiredToday + total > lim.maxHiresPerDay)
+      return {
+        limit: ceoLimitText('maxHiresPerDay', lim.maxHiresPerDay, { n: hiredToday, window: 'today' }),
+      };
+    const hiredActive = await ceoHiredActive(env);
+    if (hiredActive + total > lim.maxCeoHiredActive)
+      return {
+        limit: ceoLimitText('maxCeoHiredActive', lim.maxCeoHiredActive, { n: hiredActive, window: 'now' }),
+      };
+  }
   for (const pid of projectIds) {
     const onProject = await roleCountOn(env, roleKey, pid);
     if (onProject + count > lim.maxAgentsPerRolePerProject)
@@ -519,7 +544,27 @@ export async function hireChecks(
   }
   const budget = await budgetBlock(env, projectIds, 'hire');
   if (budget) return { limit: budget };
-  return {};
+  return { ...(gap ? { gap } : {}), ...(planCrew ? { planCrew } : {}) };
+}
+
+/**
+ * The numbers of the `add_to_role` recommendation the hire cites for its role (waiting time, busy share, room), so the
+ * hire message always quotes them; undefined when the hire cites none.
+ */
+async function growthNumbers(env: ActionEnv, roleKey: string): Promise<string | undefined> {
+  const ids = env.evidence
+    .filter((e) => e.startsWith('hr:add_to_role:'))
+    .map((e) => e.slice(3))
+    .filter((id) => id.endsWith(`:${roleKey}`));
+  if (ids.length === 0) return undefined;
+  const { computeRecommendations } = await import('../hr/recommendations.ts');
+  const rec = (await computeRecommendations(env.ctx, env.orgId)).find((r) => ids.includes(r.id));
+  if (!rec) return undefined;
+  const numbers = rec.evidence.metrics.map((m) => `${m.label} ${m.value}`).join('; ');
+  const turns = /take turns/.test(rec.summary)
+    ? ` ${rec.summary.slice(rec.summary.indexOf('With one more'))}`
+    : '';
+  return `${numbers}.${turns}`;
 }
 
 async function hireOne(
@@ -548,6 +593,7 @@ async function hireOne(
 
 const hire: ActionDef<z.infer<typeof HireP>> = {
   cls: 'agent.hire',
+  undoable: true,
   schema: HireP,
   describe: (p) => `Hire a ${p.seniority} ${p.role} for ${p.projects.join(', ')}`,
   async prepare(env, p) {
@@ -580,13 +626,35 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
       p.model,
     );
     if (c.refuse) return { ...base, refuse: c.refuse };
-    return { ...base, limitReached: c.limit, data: { ws, ids: ps.map((x) => x.id) } };
+    return {
+      ...base,
+      limitReached: c.limit,
+      data: {
+        ws,
+        ids: ps.map((x) => x.id),
+        gap: c.gap === true,
+        planCrew: c.planCrew === true,
+        growth: await growthNumbers(env, p.role),
+      },
+    };
   },
   async execute(env, p, pr) {
     const h = await hireOne(env, p, pr.data?.ws as Row, pr.data?.ids as string[]);
+    const gap = pr.data?.gap === true;
+    const planCrew = pr.data?.planCrew === true;
+    const growth = pr.data?.growth as string | undefined;
     return {
-      message: `${h.name} is hired (${p.seniority} ${p.role}).`,
-      result: { agentId: h.id, name: h.name },
+      message: gap
+        ? `${h.name} is hired (${p.seniority} ${p.role}): the workflow or the crew approved on the plan needs a ${p.role} the project did not have.`
+        : growth
+          ? `${h.name} is hired (${p.seniority} ${p.role}) for ${p.projects.join(', ')}: ${growth}`
+          : `${h.name} is hired (${p.seniority} ${p.role}).`,
+      result: {
+        agentId: h.id,
+        name: h.name,
+        ...(gap ? { evidence: `gap:${p.role}` } : {}),
+        ...(planCrew ? { planCrew: true } : {}),
+      },
       inverse: {
         kind: 'inverse',
         action: 'unhire',
@@ -594,6 +662,84 @@ const hire: ActionDef<z.infer<typeof HireP>> = {
         preconditions: { active: true },
         label: `Retire ${h.name} (benched if it has already worked)`,
       },
+    };
+  },
+};
+
+const HireCrewP = z.object({
+  crew: CrewIdSchema,
+  projects: csv,
+  workstation: z.string().min(1).max(120).optional(),
+});
+
+/** The terminal's one-step crew hire: the same command as the Team screen's "Hire a crew". */
+const hireCrewAction: ActionDef<z.infer<typeof HireCrewP>> = {
+  cls: 'agent.hire',
+  schema: HireCrewP,
+  describe: (p) => `Hire the ${crewPreset(p.crew).name} for ${p.projects.join(', ')}`,
+  async prepare(env, p) {
+    const preset = crewPreset(p.crew);
+    const base = {
+      subjectKind: 'crew',
+      subjectId: `${p.crew}:${p.projects.join(',')}`,
+      subjectLabel: `${preset.name} for ${p.projects.join(', ')}`,
+    };
+    if (p.projects.length !== 1) return { ...base, refuse: 'a crew is hired for exactly one project' };
+    const ps = await projectsByKey(env.ctx.pool, env.orgId, p.projects);
+    if (typeof ps === 'string') return { ...base, refuse: ps };
+    const ws = p.workstation
+      ? await one(
+          env.ctx.pool,
+          `SELECT id, name FROM workstations WHERE status='active' AND (lower(name)=lower($2) OR id::text=$2) AND (user_id=$3 OR simulation_org_id=$1)`,
+          [env.orgId, p.workstation, env.owner.id],
+        )
+      : await one(env.ctx.pool, `SELECT id, name FROM workstations WHERE id=$1`, [
+          await defaultCrewWorkstation(env.ctx.pool, env.owner.id, env.orgId),
+        ]);
+    if (!ws)
+      return {
+        ...base,
+        refuse: p.workstation
+          ? `no workstation named ${p.workstation} of yours`
+          : 'no workstation of yours is connected',
+      };
+    const counts = new Map<string, number>();
+    for (const s of preset.slots) counts.set(s.roleKey, (counts.get(s.roleKey) ?? 0) + 1);
+    let limit: string | undefined;
+    for (const [roleKey, n] of counts) {
+      const c = await hireChecks(env, roleKey, [ps[0]!.id], n, undefined, preset.slots.length);
+      if (c.refuse) return { ...base, refuse: c.refuse };
+      limit ??= c.limit;
+    }
+    return { ...base, limitReached: limit, data: { ws, projectId: ps[0]!.id } };
+  },
+  async execute(env, p, pr) {
+    const ws = pr.data?.ws as Row;
+    const out = await hireCrew(
+      env.ctx,
+      env.owner,
+      { id: env.orgId },
+      {
+        crewId: p.crew,
+        projectId: pr.data?.projectId as string,
+        workstationId: ws.id,
+      },
+    );
+    const byId = new Map(
+      (
+        await rows<{ id: string; name: string }>(
+          env.ctx.pool,
+          'SELECT id, name FROM agents WHERE id = ANY($1::uuid[])',
+          [out.agentIds],
+        )
+      ).map((r) => [r.id, r.name]),
+    );
+    const names = out.agentIds.map((id) => byId.get(id) ?? '');
+    const preset = crewPreset(p.crew);
+    const list = names.map((n, i) => `${n} (${preset.slots[i]?.title})`).join(', ');
+    return {
+      message: `${preset.name} is hired: ${list}.`,
+      result: { agentIds: out.agentIds, names },
     };
   },
 };
@@ -606,6 +752,7 @@ const ScaleP = z.object({
 });
 const scale: ActionDef<z.infer<typeof ScaleP>> = {
   cls: 'agent.scale',
+  undoable: true,
   schema: ScaleP,
   describe: (p) => `Scale ${p.role} on ${p.project} to ${p.to}`,
   async prepare(env, p) {
@@ -714,13 +861,23 @@ const REC_CLASS: Record<string, ActionClass> = {
 };
 const applyRec: ActionDef<z.infer<typeof RecP>> = {
   cls: 'hr.apply_recommendation',
+  // Only a model change returns an inverse; fire, split_role and standing_order cannot be undone.
+  undoable: (_p, pr) =>
+    (pr.data?.rec as { action?: { type?: string } } | undefined)?.action?.type === 'change_model',
   schema: RecP,
   describe: (_p, pr) => `Apply the HR recommendation: ${pr.subjectLabel}`,
   async prepare(env, p) {
     const listed = (await listRecommendations(env.ctx, who(env))).find((l) => l.rec.id === p.id);
     if (!listed) return refuse('that recommendation no longer applies');
     const rec = listed.rec;
-    const base = { subjectKind: 'hr', subjectId: rec.id, subjectLabel: truncate(rec.title, 120) };
+    // GWP-600: a recommendation about the CEO's own agent is a change to its own rights (the owner-only floor records it)
+    const target = (rec.action as { agentId?: string }).agentId;
+    const base = {
+      subjectKind: 'hr',
+      subjectId: rec.id,
+      subjectLabel: truncate(rec.title, 120),
+      ...(target ? { targetAgentId: target } : {}),
+    };
     if (rec.action.type === 'none' || !rec.canApply)
       return { ...base, refuse: 'this recommendation is advice only' };
     return { ...base, classOverride: REC_CLASS[rec.action.type] ?? 'hr.apply_recommendation', data: { rec } };
@@ -790,6 +947,7 @@ async function duplicateOrder(
 
 const proposeOrder: ActionDef<z.infer<typeof OrderP>> = {
   cls: 'standing_order.propose',
+  undoable: true,
   schema: OrderP,
   describe: (p) => `Propose a standing order: ${truncate(p.text, 100)}`,
   async prepare(env, p) {
@@ -928,6 +1086,7 @@ const completeDraft = (env: ActionEnv, tx: Tx, cardId: string, missing: string[]
 
 const intake: ActionDef<z.infer<typeof IntakeP>> = {
   cls: 'card.create_via_ba',
+  undoable: true,
   schema: IntakeP,
   describe: (p) => `Ask the BA to take on in ${p.project.toUpperCase()}: ${truncate(p.text, 100)}`,
   async prepare(env, p) {
@@ -1032,6 +1191,7 @@ export const ACTIONS2: Partial<Record<CeoActionName, ActionDef>> = {
   bench,
   retire,
   hire,
+  'hire-crew': hireCrewAction,
   scale,
   'apply-rec': applyRec,
   'propose-order': proposeOrder,

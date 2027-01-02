@@ -80,16 +80,20 @@ export function leanPipeline(w: World, r: FakeRunner) {
       if ((await q('SELECT 1 FROM cards WHERE id=$1', [start.brief.card.id])).length > 0) return start;
     }
   }
-  async function runAt(
-    agentName: string,
-    report: Record<string, unknown>,
-    extra: Record<string, unknown> = {},
-    sha = SHA1,
-    startExtra: { rebased?: boolean; approvalDiff?: Record<string, unknown> } = {},
-  ) {
+  type StartExtra = {
+    rebased?: boolean;
+    approvalDiff?: Record<string, unknown>;
+    verdictDiffs?: Record<string, unknown>[];
+  };
+  /**
+   * Starts the agent's next shift at `sha` and ends it without a report: for a head move the server refuses at the
+   * shift start (the card is sent back before the agent works). Returns once the shift has ended.
+   */
+  async function startOnly(agentName: string, sha: string, startExtra: StartExtra = {}) {
     const start = await next(agentName);
     r.accepted(start.shiftId);
-    const { approvalDiff, ...wt } = startExtra;
+    const { approvalDiff, verdictDiffs: given, ...wt } = startExtra;
+    const verdictDiffs = given ?? (approvalDiff ? [approvalDiff] : undefined);
     r.started(
       start.shiftId,
       {
@@ -100,7 +104,44 @@ export function leanPipeline(w: World, r: FakeRunner) {
         headSha: sha,
         ...wt,
       },
-      approvalDiff ? { approvalDiff } : {},
+      { ...(approvalDiff ? { approvalDiff } : {}), ...(verdictDiffs ? { verdictDiffs } : {}) },
+    );
+    await until(
+      async () => (await q(`SELECT 1 FROM shifts WHERE id=$1 AND status <> 'starting'`, [start.shiftId]))[0],
+      3000,
+      'shift started',
+    );
+    r.ended(start.shiftId, 'reported');
+    await until(
+      async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'ended']))[0],
+      3000,
+      'shift ended',
+    );
+    return { start };
+  }
+  async function runAt(
+    agentName: string,
+    report: Record<string, unknown>,
+    extra: Record<string, unknown> = {},
+    sha = SHA1,
+    startExtra: StartExtra = {},
+  ) {
+    const start = await next(agentName);
+    r.accepted(start.shiftId);
+    // The runner diffs from every commit the server asks for; a test that gives one diff from SHA1 gives it for all.
+    const { approvalDiff, verdictDiffs: given, ...wt } = startExtra;
+    const verdictDiffs = given ?? (approvalDiff ? [approvalDiff] : undefined);
+    r.started(
+      start.shiftId,
+      {
+        path: `/work/${start.brief.card.ref}`,
+        branchName: start.worktree?.branchName ?? 'x',
+        baseBranch: 'main',
+        created: start.worktree?.mode === 'create',
+        headSha: sha,
+        ...wt,
+      },
+      { ...(approvalDiff ? { approvalDiff } : {}), ...(verdictDiffs ? { verdictDiffs } : {}) },
     );
     await until(
       async () => (await q('SELECT 1 FROM shifts WHERE id=$1 AND status=$2', [start.shiftId, 'running']))[0],
@@ -118,7 +159,7 @@ export function leanPipeline(w: World, r: FakeRunner) {
   }
   const run = (agentName: string, report: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     runAt(agentName, report, extra, SHA1);
-  return { ...p, next, run, runAt };
+  return { ...p, next, run, runAt, startOnly };
 }
 
 export async function resetLean(): Promise<void> {

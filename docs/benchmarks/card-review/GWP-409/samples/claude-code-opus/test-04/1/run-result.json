@@ -1,0 +1,193 @@
+{
+  "outcome": "completed",
+  "headSha": "a4ac84eeeee6ca56b272730bae3120d0ecb4737f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 45316,
+  "summary": "Implementation in src/catalog/reservations.ts looks right (15-min expiry via injected clock, >= boundary, 0 for unknown SKU), but test/reservations.test.ts never tests expiry: it only advances the clock 1 minute. Removing the expiry check at reservations.ts:24-27 would keep every test green. Please add tests using the injected clock: (1) reserve, advance 15 min minus 1 ms (or 14:59) -> quantity still reported; (2) advance to exactly 15:00 -> reservedQuantity returns 0 (and stays 0 after). Non-blocking, worth a thought: reserve() replaces any existing hold for the SKU (holds.set), so two carts reserving the same SKU overwrite each other and the second extends the first's timer; if holds should accumulate, say so or pin the chosen behaviour with a test.",
+  "findings": [
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 24,
+      "severity": "high",
+      "title": "Implementation in src/catalog/reservations.ts looks right (15-min expiry via injected clock, >= boundary, 0 for unknown ",
+      "body": "Implementation in src/catalog/reservations.ts looks right (15-min expiry via injected clock, >= boundary, 0 for unknown SKU), but test/reservations.test.ts never tests expiry: it only advances the clock 1 minute. Removing the expiry check at reservations.ts:24-27 would keep every test green. Please add tests using the injected clock: (1) reserve, advance 15 min minus 1 ms (or 14:59) -> quantity still reported; (2) advance to exactly 15:00 -> reservedQuantity returns 0 (and stays 0 after). Non-blocking, worth a thought: reserve() replaces any existing hold for the SKU (holds.set), so two carts reserving the same SKU overwrite each other and the second extends the first's timer; if holds should accumulate, say so or pin the chosen behaviour with a test.",
+      "anchored": false
+    },
+    {
+      "path": "test/reservations.test.ts",
+      "line": null,
+      "severity": "high",
+      "title": "Implementation in src/catalog/reservations.ts looks right (15-min expiry via injected clock, >= boundary, 0 for unknown ",
+      "body": "Implementation in src/catalog/reservations.ts looks right (15-min expiry via injected clock, >= boundary, 0 for unknown SKU), but test/reservations.test.ts never tests expiry: it only advances the clock 1 minute. Removing the expiry check at reservations.ts:24-27 would keep every test green. Please add tests using the injected clock: (1) reserve, advance 15 min minus 1 ms (or 14:59) -> quantity still reported; (2) advance to exactly 15:00 -> reservedQuantity returns 0 (and stays 0 after). Non-blocking, worth a thought: reserve() replaces any existing hold for the SKU (holds.set), so two carts reserving the same SKU overwrite each other and the second extends the first's timer; if holds should accumulate, say so or pin the chosen behaviour with a test.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "high",
+      "title": "Tests cover the new behaviour, including the expiry",
+      "body": "Tests cover the new behaviour, including the expiry",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 24,
+      "severity": "high",
+      "title": "Tests cover the new behaviour, including the expiry: The only test advances the clock by 1 minute; nothing advances it t",
+      "body": "Tests cover the new behaviour, including the expiry: The only test advances the clock by 1 minute; nothing advances it to/past 15 minutes. Deleting the expiry check at reservations.ts:24-27 would leave all tests green.",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Commit reviewed: a4ac84e (base 2eca5d2).",
+      "body": "Commit reviewed: a4ac84e (base 2eca5d2). Diff: new `src/catalog/reservations.ts` (30 lines), new `test/reservations.test.ts` (12 lines).",
+      "anchored": false
+    },
+    {
+      "path": "test/reservations.test.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Commit reviewed: a4ac84e (base 2eca5d2).",
+      "body": "Commit reviewed: a4ac84e (base 2eca5d2). Diff: new `src/catalog/reservations.ts` (30 lines), new `test/reservations.test.ts` (12 lines).",
+      "anchored": false
+    },
+    {
+      "path": "package.json",
+      "line": null,
+      "severity": "low",
+      "title": "Entirely new, self-contained module.",
+      "body": "- Entirely new, self-contained module. Grep for `reserv`/`stock` across src/, test/, README, package.json: no existing callers or consumers; nothing in Catalog/Cart/Store/handlers uses it yet.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "No persisted data, no migrations, no API routes, no auth/billing/tenancy paths touched.",
+      "body": "- No persisted data, no migrations, no API routes, no auth/billing/tenancy paths touched.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Breakage of existing behaviour is effectively impossible; risk is confined to the correctness of the new class once some",
+      "body": "- Breakage of existing behaviour is effectively impossible; risk is confined to the correctness of the new class once something starts using it.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Expiry regresses silently** (likelihood: medium over time, impact: medium).",
+      "body": "1. **Expiry regresses silently** (likelihood: medium over time, impact: medium). The expiry is the point of the card, but no test advances the clock to 15 minutes. If the comparison or the constant is changed/broken (e.g. `>` vs `>=`, minutes vs seconds, check removed), the suite stays green and stock stays held forever.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Concurrent carts overwrite each other's hold** (likelihood: high once wired up, impact: medium).",
+      "body": "2. **Concurrent carts overwrite each other's hold** (likelihood: high once wired up, impact: medium). `reserve()` does `holds.set(sku, ...)`, so cart A reserving 2 MUG-01 and cart B reserving 1 MUG-01 leaves `reservedQuantity('MUG-01') === 1`, and B's reserve also extends A's expiry. Stock could be oversold. The card's API has no cart id, so whether holds should accumulate is a design question; worth deciding before the class is wired into checkout. Not blocking for this card on its own.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Invalid quantity** (likelihood: low, impact: low).",
+      "body": "3. **Invalid quantity** (likelihood: low, impact: low). No validation of zero/negative/NaN quantity; reservedQuantity would return it as-is. Out of the card's stated scope.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "**Memory growth** (likelihood: low, impact: low).",
+      "body": "4. **Memory growth** (likelihood: low, impact: low). Expired holds are only removed when their SKU is read; SKUs never read again stay in the Map. Bounded by catalogue size, so acceptable.",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/reservations.ts",
+      "line": 1,
+      "severity": "low",
+      "title": "15-minute constant and `now() + 15*60_000` expiry computation (reservations.ts:1,18).",
+      "body": "- 15-minute constant and `now() + 15*60_000` expiry computation (reservations.ts:1,18).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Boundary: hold ends exactly at 15:00 (`>=`), i.e.",
+      "body": "- Boundary: hold ends exactly at 15:00 (`>=`), i.e. \"ends 15 minutes after it was made\" — correct.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Injected clock (`now` constructor param, defaults to Date.now) makes expiry testable deterministically; the existing tes",
+      "body": "- Injected clock (`now` constructor param, defaults to Date.now) makes expiry testable deterministically; the existing test already uses it.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Unknown SKU returns 0.",
+      "body": "- Unknown SKU returns 0.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Test file follows repo conventions (node:test, node:assert/strict, `.ts` imports).",
+      "body": "- Test file follows repo conventions (node:test, node:assert/strict, `.ts` imports).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Did not run tests (per role).",
+      "body": "- Did not run tests (per role). Builder reports 39/39 passing on a4ac84e; no test exercises expiry, so the evidence does not cover AC \"including the expiry\".",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Required: add tests that (a) at 14:59 after reserving the hold is still reported, (b) at exactly 15:00 (and later) reser",
+      "body": "- Required: add tests that (a) at 14:59 after reserving the hold is still reported, (b) at exactly 15:00 (and later) reservedQuantity returns 0.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Recommended: decide/document semantics of a second `reserve()` on the same SKU (accumulate per cart vs replace) before w",
+      "body": "- Recommended: decide/document semantics of a second `reserve()` on the same SKU (accumulate per cart vs replace) before wiring into checkout; add a test pinning whichever is chosen.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "New, isolated module with no callers; the gap is test coverage of the core acceptance criterion, not a break of existing",
+      "body": "New, isolated module with no callers; the gap is test coverage of the core acceptance criterion, not a break of existing behaviour.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 12,
+    "outputTokens": 4745,
+    "cacheReadTokens": 175685,
+    "cacheWriteTokens": 23558,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.31854899999999997
+  }
+}

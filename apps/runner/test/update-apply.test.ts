@@ -69,7 +69,9 @@ describe('stageRelease', () => {
           mkdirSync(join(into, 'aom-runner'), { recursive: true });
         },
       }),
-    ).rejects.toThrow(/does not hold a runner/);
+    ).rejects.toThrow(
+      'the downloaded archive does not hold the Guildwise app (no aom-runner/dist/aom-runner.mjs)',
+    );
     expect(existsSync(join(root, '0.1.1'))).toBe(false);
   });
 

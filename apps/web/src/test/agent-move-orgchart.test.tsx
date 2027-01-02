@@ -142,7 +142,7 @@ const openAgent = async (name: RegExp) => {
   return { user, dialog: await screen.findByTestId('org-agent-card') };
 };
 const moveButton = (name: string) =>
-  screen.queryByRole('button', { name: `Move ${name} to another workstation` });
+  screen.queryByRole('button', { name: `Move ${name} to another computer` });
 
 describe('canMoveAgent', () => {
   const base = {
@@ -177,8 +177,8 @@ describe('Move to workstation on the org chart', () => {
   it.each(['owner', 'admin'] as const)('%s sees it for an agent in a running shift', async (role) => {
     show(role, role === 'owner' ? OWNER : U(2));
     await openAgent(/^Sam /);
-    expect(screen.getByRole('button', { name: 'Move Sam to another workstation' })).toHaveTextContent(
-      'Move to workstation',
+    expect(screen.getByRole('button', { name: 'Move Sam to another computer' })).toHaveTextContent(
+      'Move to computer',
     );
     expect(screen.getByTestId('org-agent-move-hint')).toBeInTheDocument();
   });
@@ -236,7 +236,7 @@ describe('Move to workstation on the org chart', () => {
     await user.click(moveButton('Sam')!);
     await screen.findByRole('form', { name: 'Move agent' });
     expect(screen.queryByTestId('move-runtime-changes')).toBeNull();
-    await user.selectOptions(screen.getByLabelText('Workstation'), WS_NEW2);
+    await user.selectOptions(screen.getByLabelText('Computer'), WS_NEW2);
     expect(screen.getByTestId('move-runtime-changes')).toHaveTextContent(
       'claude-code is not available on Bare box: the agent will use mock.',
     );
@@ -248,10 +248,10 @@ describe('Move to workstation on the org chart', () => {
     await user.click(moveButton('Dev')!);
     await screen.findByRole('form', { name: 'Move agent' });
     expect(await screen.findByTestId('move-devops-warning')).toHaveTextContent(
-      'One DevOps engineer per workstation: Desk already has Dora',
+      'One DevOps engineer per computer: Desk already has Dora',
     );
     expect(screen.getByRole('button', { name: 'Move' })).toBeDisabled();
-    await user.selectOptions(screen.getByLabelText('Workstation'), WS_NEW2);
+    await user.selectOptions(screen.getByLabelText('Computer'), WS_NEW2);
     expect(screen.queryByTestId('move-devops-warning')).toBeNull();
     expect(screen.getByRole('button', { name: 'Move' })).toBeEnabled();
     expect(calls).toHaveLength(0);
@@ -266,7 +266,7 @@ describe('Move to workstation on the org chart', () => {
       const { user } = await openAgent(/^Sam /);
       await user.click(moveButton('Sam')!);
       await screen.findByRole('form', { name: 'Move agent' });
-      await user.selectOptions(screen.getByLabelText('Workstation'), WS_NEW2);
+      await user.selectOptions(screen.getByLabelText('Computer'), WS_NEW2);
       expect(await screen.findByTestId('rehome-sandbox-warning')).toBeInTheDocument();
     } finally {
       targets.workstations[1]!.runtimes = [rt('mock')];

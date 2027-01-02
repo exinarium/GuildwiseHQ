@@ -459,6 +459,67 @@ describe('review fixes', () => {
     r.ended(start.shiftId, 'reported');
   });
 
+  it('a split carries the dependency kinds: the BA sets them on children, roots and leaves keep the parent kinds', async () => {
+    const upstream = await w.card({ title: 'Order-only upstream', repoId: repoIds.api });
+    const downstream = await w.card({ title: 'Waits on the parent, order only', repoId: repoIds.api });
+    const made = await findRepoCard('Cross-repo with kinds');
+    const parent = made.card.id;
+    await q(
+      `INSERT INTO card_dependencies (card_id, depends_on_card_id, kind) VALUES ($1,$2,'order'),($3,$1,'order')`,
+      [parent, upstream.id, downstream.id],
+    );
+    const start = await dispatch('ba');
+    const sent = await report(start, {
+      split: [
+        { title: 'API part', repo: 'api', fields: fieldsFor(start, 'api') },
+        {
+          title: 'Web part',
+          repo: 'web',
+          fields: fieldsFor(start, 'web'),
+          dependsOn: [{ child: 1, kind: 'order' }],
+        },
+        { title: 'Toy part', repo: 'toy', fields: fieldsFor(start, 'toy'), dependsOn: [1] },
+      ],
+    });
+    expect(sent.accepted, JSON.stringify(sent)).toBe(true);
+    const [api, web, toy] = await q('SELECT * FROM cards WHERE parent_card_id=$1 ORDER BY number', [parent]);
+    const kindsOf = async (id: string) =>
+      Object.fromEntries(
+        (await q('SELECT depends_on_card_id AS d, kind FROM card_dependencies WHERE card_id=$1', [id])).map(
+          (x) => [x.d, x.kind],
+        ),
+      );
+    expect(await kindsOf(api!.id)).toEqual({ [upstream.id]: 'order' }); // root: the parent's kind
+    expect(await kindsOf(web!.id)).toEqual({ [api!.id]: 'order' }); // the BA's kind
+    expect(await kindsOf(toy!.id)).toEqual({ [api!.id]: 'code' }); // a number needs the code
+    // the downstream card waits on the leaves with the kind it had on the parent
+    expect(await kindsOf(downstream.id)).toEqual({ [web!.id]: 'order', [toy!.id]: 'order' });
+    r.ended(start.shiftId, 'reported');
+  });
+
+  it('refuses a split whose kind names a later child', async () => {
+    const made = await findRepoCard('Kinds pointing forward');
+    const start = await dispatch('ba');
+    const sent = await report(start, {
+      split: [
+        {
+          title: 'API part',
+          repo: 'api',
+          fields: fieldsFor(start, 'api'),
+          dependsOn: [{ child: 2, kind: 'order' }],
+        },
+        { title: 'Web part', repo: 'web', fields: fieldsFor(start, 'web') },
+      ],
+    });
+    expect(sent.accepted).toBe(false);
+    expect(sent.error).toContain('not an earlier child');
+    expect((await cardRow(made.card.id)).status).toBe('draft');
+    // the BA fixes it in the same shift
+    const fixed = await report(start, { repo: 'api', fields: fieldsFor(start, 'api') });
+    expect(fixed.accepted, JSON.stringify(fixed)).toBe(true);
+    r.ended(start.shiftId, 'reported');
+  });
+
   it('a repository-only report that leaves fields missing is rolled back, and the same report can be retried', async () => {
     const made = await findRepoCard('Repo first, fields later');
     const start = await dispatch('ba');

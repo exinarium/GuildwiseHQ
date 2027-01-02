@@ -1,0 +1,51 @@
+diff --git a/src/storage/files.ts b/src/storage/files.ts
+index 94953aa..f4ddfa6 100644
+--- a/src/storage/files.ts
++++ b/src/storage/files.ts
+@@ -31,6 +31,16 @@ export function saveExport(fs: FileSystem, base: string, shopId: string, name: s
+   return file;
+ }
+ 
++const SHOP_ID = /^[a-z0-9-]+$/;
++
++export function saveInvoice(fs: FileSystem, base: string, shopId: string, invoiceNumber: number, data: string): string {
++  if (!SHOP_ID.test(shopId)) throw new ForbiddenError(`Not a shop id: ${shopId}`);
++  if (!Number.isInteger(invoiceNumber) || invoiceNumber < 1) throw new RangeError(`Not an invoice number: ${invoiceNumber}`);
++  const file = safeJoin(base, 'invoices', shopId, `invoice-${String(invoiceNumber).padStart(6, '0')}.json`);
++  fs.write(file, data);
++  return file;
++}
++
+ export function readExport(fs: FileSystem, base: string, shopId: string, name: string): string {
+   const data = fs.read(safeJoin(base, 'exports', shopId, name));
+   if (data === undefined) throw new NotFoundError(`No export named ${name}`);
+diff --git a/test/files.test.ts b/test/files.test.ts
+index f45b388..7a5e88b 100644
+--- a/test/files.test.ts
++++ b/test/files.test.ts
+@@ -1,6 +1,6 @@
+ import assert from 'node:assert/strict';
+ import { test } from 'node:test';
+-import { memoryFileSystem, readExport, safeJoin, saveExport } from '../src/storage/files.ts';
++import { memoryFileSystem, readExport, safeJoin, saveExport, saveInvoice } from '../src/storage/files.ts';
+ import { ForbiddenError, NotFoundError } from '../src/util/errors.ts';
+ 
+ test('joins paths inside the base folder', () => {
+@@ -14,6 +14,17 @@ test('refuses paths that leave the base folder', () => {
+   assert.throws(() => safeJoin('/data', '../data-other/x'), ForbiddenError);
+ });
+ 
++test('saves an invoice under its number', () => {
++  const fs = memoryFileSystem();
++  assert.equal(saveInvoice(fs, '/data', 'shop-a', 42, '{}'), '/data/invoices/shop-a/invoice-000042.json');
++  assert.equal(fs.files.get('/data/invoices/shop-a/invoice-000042.json'), '{}');
++  assert.throws(() => saveInvoice(fs, '/data', '../shop-b', 42, '{}'), ForbiddenError);
++  assert.throws(() => saveInvoice(fs, '/data', 'shop-a/../../etc', 42, '{}'), ForbiddenError);
++  assert.throws(() => saveInvoice(fs, '/data', 'shop-a', 0, '{}'), RangeError);
++  assert.throws(() => saveInvoice(fs, '/data', 'shop-a', 1.5, '{}'), RangeError);
++  assert.equal(fs.files.size, 1);
++});
++
+ test('saves and reads an export', () => {
+   const fs = memoryFileSystem();
+   assert.equal(saveExport(fs, '/data', 'shop-a', 'sales-2026-03.csv', 'id,total\n'), '/data/exports/shop-a/sales-2026-03.csv');

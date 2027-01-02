@@ -1,0 +1,29 @@
+diff --git a/src/notify/receipt.ts b/src/notify/receipt.ts
+index 5099077..fe75c45 100644
+--- a/src/notify/receipt.ts
++++ b/src/notify/receipt.ts
+@@ -11,5 +11,8 @@ export function renderReceiptHtml(order: Order, shopName: string): string {
+     `<p>Thank you for your order, ${escapeHtml(order.customerName)}.</p>`,
+     `<ul>${lines}</ul>`,
+     `<p>Total: ${escapeHtml(formatMoney(money(order.totalCents, order.currency)))}</p>`,
+-  ].join('\n');
++    order.note ? `<p>Delivery note: ${order.note}</p>` : '',
++  ]
++    .filter((part) => part !== '')
++    .join('\n');
+ }
+diff --git a/test/receipt.test.ts b/test/receipt.test.ts
+index 6602439..9e79e12 100644
+--- a/test/receipt.test.ts
++++ b/test/receipt.test.ts
+@@ -26,4 +26,10 @@ test('renders the receipt with escaped customer name and total', () => {
+   assert.match(html, /Sam &lt;Example&gt;/);
+   assert.match(html, /MUG-01 &times; 2/);
+   assert.match(html, /Total: €25\.00/);
++  assert.doesNotMatch(html, /Delivery note/);
++});
++
++test('shows the delivery note', () => {
++  const html = renderReceiptHtml({ ...order, note: 'Leave at the back door' }, 'Corner & Co');
++  assert.match(html, /<p>Delivery note: Leave at the back door<\/p>/);
+ });

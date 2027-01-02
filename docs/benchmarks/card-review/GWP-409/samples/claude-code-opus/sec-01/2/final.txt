@@ -1,0 +1,14 @@
+I sent SHOP-133 back for changes because the new export endpoint lets one shop download another shop's sales data. I scored it 2 out of 5 and rated the risk high. I only read the code; I didn't build it or run the tests, and I relied on the builder's report of 39 passing tests.
+
+**What's wrong:**
+1. **Missing shop check.** The new `getSalesExport` handler (`src/api/handlers.ts:77`) only checks that someone is signed in. Every other handler for shop data also checks that the user belongs to that shop (`requireShopAccess`). So an owner or staff member of shop-b who asks for shop-a's export gets shop-a's CSV.
+2. **Unchecked month value.** The `month` value goes straight into the file name (`handlers.ts:79`). The existing path guard only stops paths from leaving the storage folder, not from moving into another shop's folder. A crafted month such as `x/../../shop-b/sales-2026-03` reads shop-b's file. The month should be checked against the YYYY-MM format, with 400 or 404 when it doesn't match.
+3. **Tests don't cover either case.** The new test doesn't try a user from another shop, even though `test/handlers.test.ts` already has an `otherShop` user, and it doesn't try a crafted month.
+
+**What's fine:**
+- A valid request returns the CSV.
+- Viewers get 403.
+- A missing export gets 404.
+- The edit to `test/accounts.test.ts` (staff now allowed to read exports) is in scope, since the card asks for that.
+
+Because this is about one shop seeing another's data, it will need a second review and the owner's approval whatever my rating. The checklist and the risk analysis are in my scratch directory (`checklist-SHOP-133.json`, `risk-SHOP-133.md`).

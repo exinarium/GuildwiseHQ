@@ -2,6 +2,8 @@ services:
   postgres:
     image: postgres:18
     container_name: aom-postgres
+    # An init process as PID 1 reaps a health check left behind by its timeout; Postgres as PID 1 would treat it as a crash.
+    init: true
     # Parallel E2E workers need more than Docker's default 64 MB /dev/shm
     # ("could not resize shared memory segment"); see docs/RUNNER.md "Local test services".
     shm_size: 1g

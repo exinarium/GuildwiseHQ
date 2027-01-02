@@ -32,8 +32,8 @@ export function UsageLimitBanner({ limit }: { limit: ProjectDto['usageLimit'] })
         className="mb-3"
       >
         The {who} account {account ? <code className="font-mono">{account}</code> : 'of this project'} reached
-        its usage limit on {limit.workstationName}. Tickets use the workstation's main account until it
-        resets, then go back by themselves.
+        its usage limit on {limit.workstationName}. Tickets use that computer's main account until it resets,
+        then go back by themselves.
       </Callout>
     );
   return (

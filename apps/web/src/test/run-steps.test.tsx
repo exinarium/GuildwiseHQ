@@ -665,7 +665,7 @@ describe('consent and the review fixes', () => {
         {
           error: {
             code: 'already_running',
-            message: 'this branch is already running on that workstation',
+            message: 'this branch is already running on that computer',
             details: { envId: ID(51) },
           },
         },

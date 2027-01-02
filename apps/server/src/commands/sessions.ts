@@ -169,18 +169,18 @@ export async function assertWorkstation(
     workstationId,
   ]);
   if (!w || !(await orgRoleOf(db, w.user_id, orgId)))
-    throw badRequest('unknown_workstation', 'workstation not found');
+    throw badRequest('unknown_workstation', 'computer not found');
   const viaAgent = !!who?.agentWorkstationIds?.includes(workstationId);
   if (who && w.user_id !== who.actorId && w.user_id !== who.creatorId && !viaAgent)
-    throw new HttpError(403, 'workstation_not_yours', 'choose one of your own workstations for this session');
+    throw new HttpError(403, 'workstation_not_yours', 'choose one of your own computers for this session');
   if (!(await workstationServesOrg(db, workstationId, orgId))) {
     // R9 (audit F4): a real workstation works for an organization only once its user switched it on.
     if (await realPairNotServing(db, workstationId, orgId))
       throw conflict(
         'workstation_not_serving',
-        'that workstation does not work for this organization yet: its owner switches it on under Works for on the Workstations page',
+        'that computer does not work for this organization yet: its owner switches it on under Works for on the Computers page',
       );
-    throw badRequest('simulation_workstation', 'that workstation does not serve this organization');
+    throw badRequest('simulation_workstation', 'that computer does not serve this organization');
   }
   return { userId: w.user_id as string, viaAgent };
 }

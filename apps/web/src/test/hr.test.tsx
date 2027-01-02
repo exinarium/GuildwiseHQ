@@ -198,6 +198,40 @@ describe('RecommendationList', () => {
     expect(call[1].method).toBe('POST');
   });
 
+  it('clears the timer that hides an applied item when the list goes away', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            JSON.stringify({
+              applied: true,
+              effect: 'Bea moved from sonnet to opus',
+              deskItemId: null,
+              agentIds: [],
+            }),
+            { status: 200 },
+          ),
+      ),
+    );
+    const view = wrap(<RecommendationList recommendations={[rec({})]} />);
+    const setSpy = vi.spyOn(globalThis, 'setTimeout');
+    const clearSpy = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      await userEvent.click(screen.getByTestId('apply-model_up'));
+      await waitFor(() => expect(screen.getByTestId('rec-applied')).toBeTruthy());
+      const hide = setSpy.mock.results.find(
+        (_r, i) => (setSpy.mock.calls[i] as unknown as [unknown, number])[1] === 3000,
+      )?.value;
+      expect(hide).toBeDefined();
+      view.unmount();
+      expect(clearSpy).toHaveBeenCalledWith(hide);
+    } finally {
+      setSpy.mockRestore();
+      clearSpy.mockRestore();
+    }
+  });
+
   it('a standing-order proposal shows its text and points to the desk once applied', async () => {
     vi.stubGlobal(
       'fetch',

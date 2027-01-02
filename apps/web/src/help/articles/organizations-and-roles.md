@@ -13,10 +13,33 @@ Each role has different permissions. Here is what each can do:
 
 - **Owner**: Everything an Admin can do, plus invite Admins, change roles, require two-factor login, reset an Admin's password or a member's two-factor login, manage billing where a hosting service provides it, and hand ownership to an Admin. There is exactly one Owner per organization.
 - **Admin**: Create projects, invite Members and remove them, manage vaults, design roles and workflows, hire and fire any agent, set budgets, and see the plan and limits. Admins can also give a Member a temporary password (see below). Admins cannot invite Admins, change roles, reset another Admin's password or change the organization's security settings.
-- **Member**: Work in the projects they were added to: create cards, hire agents onto their own workstations for those projects, and answer the desk items they are allowed to (by default only on cards they own).
+- **Member**: Work in the projects they were added to: create cards, hire agents onto their own computers for those projects, and answer the desk items they are allowed to (by default only on cards they own).
 - **Guest**: Not a member. Has access to one or more projects that were shared with them. Guests see nothing at organization level.
 
 Only the Owner and Admins create projects and add people to the organization. Members and guests cannot do either.
+
+### Small crews {#small-crews}
+
+A crew does not need every role to finish a card. When nobody on the project does a step, another member of the crew
+takes it: the BA writes the planning note, the reviewer also tests, and the builder writes the docs. Without an
+architect there is no design step. When you hire the missing role later, the next card that reaches that step goes to
+it, with no setting to change. The builder of a card never reviews or tests that same card. If a card still waits for a
+role nobody on the team has, the board says so with a Hire button, and Ada raises it once on the Desk.
+
+### How many people per role {#crew-size}
+
+The plan for a new project lists every role with a count and a one-line reason. Guildwise works out the least the
+workflow needs (for code: a BA, a planner, an architect, a builder, a pre-reviewer, a separate reviewer and a tester;
+a writer when Docs is on) and Ada may only propose more, such as a second builder when two first cards can be built
+side by side. You can change any count with the buttons; setup hires exactly that, and people already in your
+organization with time to spare join first. The plan says how many people can work at the same time on your computer
+and AI plan, and that a bigger team takes turns. With two reviewers the pre-reviewer never does the final review of the
+same card; with one, the card says the same person did both. A role a workflow step needs and nobody has is enough
+reason for Ada to hire one, but that hire counts against her daily and total limits. Only the team you approved does
+not count, including a hire that brings a role back to the count you approved.
+When cards keep waiting for a busy role while the computer and AI plan have room, the Team page suggests adding one
+person to that role and quotes the numbers (cards waiting and for how long, each person's busy share, the room left);
+people Ada adds that way do count against her limits. Nobody is removed by it.
 
 ## Switching organizations {#switching-organizations}
 
@@ -39,7 +62,7 @@ The **Invitations** tab shows pending and past invitations. You can **Resend** o
 
 Invitations have limits: 20 per organization per hour, 50 per person inviting per day, 50 pending per organization, and **Resend** 3 an hour per invitation. Over a limit you see "invite_limit" or "pending_invitations_cap"; wait or **Revoke** old ones. An address on the platform's block list is refused. If you invite a platform administrator's address, it is listed as normal but no email is sent.
 
-When someone accepts an invitation, a **Works for** box asks whether their workstations may work for your organization. It is ticked for a new organization they create and off when they join as a member. See [Workstations](/help/workstations-and-installer#works-for).
+When someone accepts an invitation, a **Works for** box asks whether their computers may work for your organization. It is ticked for a new organization they create and off when they join as a member. See [Computers](/help/workstations-and-installer#works-for).
 
 Everyone can reset their own password with **Forgot your password?** on the sign-in page (see [Getting started](/help/getting-started#forgot-password)). If a member cannot get the reset email, the Owner or an Admin can open the actions menu on their row and choose **Email a reset link**. This is the main action: it mails the member a reset link that names your organization (3 an hour per person). The other action, **Reset password**, gives you a temporary password to copy and pass on yourself (it is shown once and the member is mailed a notice without it). Both need **Confirm it's you**.
 
@@ -55,14 +78,14 @@ The Owner hands over ownership with **Transfer ownership** on the **General** ta
 
 ## DevOps commands {#devops-commands}
 
-The Owner sees the commands the organization's DevOps shifts ran on the **DevOps commands** tab of **Organization** (organization settings). The platform sees counts only, and the owner of a workstation sees everything on that workstation's own log. See [DevOps](/help/devops-and-hygiene#devops-log).
+The Owner sees the commands the organization's DevOps shifts ran on the **DevOps commands** tab of **Organization** (organization settings). The platform sees counts only, and the owner of a computer sees everything on that computer's own log. See [DevOps](/help/devops-and-hygiene#devops-log).
 
 ## Removing a member: offboarding {#offboarding}
 
 The remove dialog lists an **offboarding checklist** and, once the person is removed, a report shows what was done:
 
-- Notification links of this organization are revoked. If it was their **last** organization, they are signed out everywhere, their workstations are unlinked and their notification devices removed; otherwise those stay.
-- The organization's packs come off their workstations and sealed pack credentials are deleted. The organization's key is cleared from their workstations (rotate it if you do not trust them: an unlinked machine never gets the command).
+- Notification links of this organization are revoked. If it was their **last** organization, they are signed out everywhere, their computers are unlinked and their notification devices removed; otherwise those stay.
+- The organization's packs come off their computers and sealed pack credentials are deleted. The organization's key is cleared from their computers (rotate it if you do not trust them: an unlinked machine never gets the command).
 - Their agents and cards go to the Owner. Sessions and organization packs they owned move to you (to the Owner when they left).
 - Private chats and private packs are kept for **30 days**, then deleted.
 
@@ -91,7 +114,7 @@ Only the Owner can still sign in, with read access plus organization settings an
 
 ## Platform area {#platform-area}
 
-Platform administrators sign in at the same address but see only the **Platform** area instead of organizations. The Platform area has these entries: **Organizations**, **Invitations**, **Accounts**, **Billing**, **Support**, **Blog**, **API keys** (keys for outside tools that use `/api/v1`), **Runners** (pause the automatic runner updates), **Platform team** (which organization and project receive the platform's own bugs and reports), **Inbound mail** (whether inbound e-mail works and what arrived in the last 24 hours), **Security** and **Audit log**. Administrators can view and manage all organizations, accounts, invitations, billing, the blog and support requests. They never see a specific organization's cards, desk or vaults. Since 1.10.0 they also cannot read or change an organization's projects, cards, workstations, secrets, vaults or runner commands, and they have no reach into the platform team's bugs and pins. Their powers are the organization's details, plan, limits and dates, suspend, reactivate and cancel, invitations, deactivating users, sending a reset mail, the audit log, the runner update switch, the blog and video. Which organization is the platform team is set by the server (`AOM_PLATFORM_TEAM_ORG_ID`, `AOM_PLATFORM_TEAM_PROJECT_ID`); the **Platform team** page is read-only. The **Security** page is described in [Account security](/help/account-security#security-page).
+Platform administrators sign in at the same address but see only the **Platform** area instead of organizations. The Platform area has these entries: **Organizations**, **Invitations**, **Accounts**, **Billing**, **Support**, **Blog**, **API keys** (keys for outside tools that use `/api/v1`), **Guildwise apps** (pause the automatic Guildwise app updates), **Platform team** (which organization and project receive the platform's own bugs and reports), **Inbound mail** (whether inbound e-mail works and what arrived in the last 24 hours), **Security** and **Audit log**. Administrators can view and manage all organizations, accounts, invitations, billing, the blog and support requests. They never see a specific organization's cards, desk or vaults. Since 1.10.0 they also cannot read or change an organization's projects, cards, computers, secrets, vaults or Guildwise app commands, and they have no reach into the platform team's bugs and pins. Their powers are the organization's details, plan, limits and dates, suspend, reactivate and cancel, invitations, deactivating users, sending a reset mail, the audit log, the Guildwise app update switch, the blog and video. Which organization is the platform team is set by the server (`AOM_PLATFORM_TEAM_ORG_ID`, `AOM_PLATFORM_TEAM_PROJECT_ID`); the **Platform team** page is read-only. The **Security** page is described in [Account security](/help/account-security#security-page).
 
 When the platform changes a feature of your organization, the Owner gets a desk item and an email, and the **Plan & limits** tab says **set by the platform** next to it. A change of the support address mails the previous addresses. [Contact us](/help/contact) if you need a platform administrator.
 
@@ -102,3 +125,7 @@ Everything that reaches the platform area by **Contact us** is also emailed to t
 ### The landing-page assistant {#landing-assistant}
 
 The public landing page can show a small **Ask Guildwise** chat that answers questions about the product. It is paid by Guildwise (the server needs an Anthropic API key), answers in English only, cannot see any account or data, and keeps no conversations, only counts. It answers only from a reviewed list of product facts (the plans and prices included) and an outline of these help articles, never promises discounts, dates or anything not written there, and sends people to Contact us for sales, support, legal and account questions. On **Platform, Support** a platform administrator sees a panel with a **Turn off** / **Turn on** button, today's message count and the spend against the daily budget (two dollars a day by default; change it with **Daily budget** in the same panel). When the budget is used up the chat says so and the landing page offers Contact us until the next day (UTC).
+
+## Who reads consultations
+
+The Owner and Admins read every consultation of the organization. A member reads a consultation only when they are on every project it touches; a consultation without a project is for the Owner and Admins only. An agent reads the consultations it took part in, and those whose every project it may work on.

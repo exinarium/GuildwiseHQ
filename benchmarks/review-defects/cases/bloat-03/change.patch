@@ -1,0 +1,55 @@
+diff --git a/src/orders/discounts.ts b/src/orders/discounts.ts
+index 0b8f5c6..54c943c 100644
+--- a/src/orders/discounts.ts
++++ b/src/orders/discounts.ts
+@@ -5,11 +5,13 @@ export interface DiscountCode {
+   value: number;
+   validFrom: Date;
+   validUntil: Date;
++  /** Smallest subtotal, in cents, the code applies to. */
++  minSpendCents?: number;
+ }
+ 
+ export type DiscountResult =
+   | { ok: true; discountCents: number }
+-  | { ok: false; reason: 'unknown_code' | 'not_started' | 'expired' };
++  | { ok: false; reason: 'unknown_code' | 'not_started' | 'expired' | 'below_minimum' };
+ 
+ export function applyDiscount(
+   codes: readonly DiscountCode[],
+@@ -22,6 +24,14 @@ export function applyDiscount(
+   if (!found) return { ok: false, reason: 'unknown_code' };
+   if (now < found.validFrom) return { ok: false, reason: 'not_started' };
+   if (now >= found.validUntil) return { ok: false, reason: 'expired' };
++  if (found.minSpendCents !== undefined && subtotalCents < found.minSpendCents)
++    return { ok: false, reason: 'below_minimum' };
+   const raw = found.kind === 'percent' ? Math.round((subtotalCents * found.value) / 100) : found.value;
+   return { ok: true, discountCents: Math.min(raw, subtotalCents) };
+ }
++
++/** How much more the customer has to spend before `code` applies; 0 when it already does. */
++export function amountToMinimum(code: DiscountCode, subtotalCents: number): number {
++  if (code.minSpendCents === undefined) return 0;
++  return Math.max(0, code.minSpendCents - subtotalCents);
++}
+diff --git a/test/discounts.test.ts b/test/discounts.test.ts
+index c28f1fb..336cb28 100644
+--- a/test/discounts.test.ts
++++ b/test/discounts.test.ts
+@@ -6,6 +6,7 @@ const window = { validFrom: new Date('2026-01-01T00:00:00Z'), validUntil: new Da
+ const codes: DiscountCode[] = [
+   { code: 'WINTER10', kind: 'percent', value: 10, ...window },
+   { code: 'FIVEOFF', kind: 'fixed', value: 500, ...window },
++  { code: 'BIG20', kind: 'percent', value: 20, minSpendCents: 5000, ...window },
+ ];
+ const now = new Date('2026-01-15T12:00:00Z');
+ 
+@@ -26,3 +27,8 @@ test('refuses unknown, early and expired codes', () => {
+   });
+   assert.deepEqual(applyDiscount(codes, 'FIVEOFF', 4000, window.validUntil), { ok: false, reason: 'expired' });
+ });
++
++test('refuses a code below its minimum spend', () => {
++  assert.deepEqual(applyDiscount(codes, 'BIG20', 4999, now), { ok: false, reason: 'below_minimum' });
++  assert.deepEqual(applyDiscount(codes, 'BIG20', 5000, now), { ok: true, discountCents: 1000 });
++});

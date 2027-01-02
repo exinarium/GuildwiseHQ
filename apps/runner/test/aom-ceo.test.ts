@@ -112,6 +112,38 @@ describe('aom ceo', () => {
     expect(t.calls).toHaveLength(0);
   });
 
+  it("desk present and owner-word send the owner's message, item, choice and words; a refusal is exit 1", async () => {
+    const t = await cli({}, { text: '1. GWP-1: Which database?' });
+    expect(await t.run('ceo', 'desk', 'present', '--item', 'i1', '--item', 'i2')).toBe(0);
+    expect(t.calls[0]?.params).toEqual({ op: 'desk_present', items: ['i1', 'i2'] });
+    const refused = await cli(
+      {},
+      { status: 'refused', code: 'needs_passkey', message: 'needs your passkey', link: '/desk/i1' },
+    );
+    const code = await refused.run(
+      'ceo',
+      'owner-word',
+      '--message',
+      'm1',
+      '--item',
+      'i1',
+      '--choice',
+      'approve',
+      '--words',
+      'yes, ship it',
+    );
+    expect(code).toBe(1);
+    expect(refused.calls[0]?.params).toEqual({
+      op: 'owner_word',
+      message: 'm1',
+      item: 'i1',
+      choice: 'approve',
+      words: 'yes, ship it',
+    });
+    expect(refused.out.join('')).toContain('/desk/i1');
+    await expect(t.run('ceo', 'owner-word', '--item', 'i1')).resolves.not.toBe(0);
+  });
+
   it('a refusal is exit code 1, a recommendation is not an error', async () => {
     const refused = await cli({}, { status: 'refused', message: 'the card is not claimed' });
     expect(

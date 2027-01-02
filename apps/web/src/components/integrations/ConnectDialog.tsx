@@ -18,7 +18,10 @@ import {
 import { blockReason, type PageCtx } from '../../lib/integrations.ts';
 import { sealIntegration } from '../../lib/runner-seal.ts';
 import { canSealHere, newId } from '../../lib/secure.ts';
+import { useWaitTimeout } from '../../lib/useAnswerWait.ts';
+import { GitHubAfterSignIn } from '../github/GitHubAfterSignIn.tsx';
 import { SecureContextNotice } from '../SecureContextNotice.tsx';
+import { WaitStatus } from '../ui/WaitStatus.tsx';
 import { Button, Callout, Dialog, ErrorBox, TextInput } from '../ui.tsx';
 import { SignInSession } from './SignInSession.tsx';
 
@@ -69,7 +72,7 @@ export function MethodSteps({ method }: { method: IntegrationMethod }) {
 
 /**
  * Connect or replace one integration. Fields methods: the values are sealed in the browser for this workstation's runner
- * (the button reads "Encrypting for <workstation>...", then "Checking with <provider>...") and only the envelope is sent.
+ * (the button reads "Encrypting for <workstation>...", then the wait says "Checking with <provider>…") and only the envelope is sent.
  * Interactive methods start a runner-driven sign-in (SignInSession). Values live in this component's state only and are
  * cleared the moment they are sealed.
  */
@@ -107,6 +110,10 @@ export function ConnectDialog({
   const begin = useBeginIntegrationSession(ctx.workstationId);
   const refresh = useRefreshIntegrations(ctx.workstationId);
   const result = useIntegrationRequest(ctx.workstationId, requestId);
+  // the computer checks the sealed values with the provider; a late end state still shows its result
+  const late = useWaitTimeout(
+    stage === 'checking' && !isRequestTerminal(result.data?.state) ? requestId : null,
+  );
 
   // Nothing typed survives the dialog closing.
   useEffect(() => {
@@ -141,7 +148,7 @@ export function ConnectDialog({
   const submitFields = async () => {
     const key = ctx.page.key;
     if (!key) {
-      setError('This workstation has not announced its encryption key yet. Try again in a moment.');
+      setError('This computer has not announced its encryption key yet. Try again in a moment.');
       return;
     }
     setError(null);
@@ -198,6 +205,16 @@ export function ConnectDialog({
   };
 
   const title = `Connect ${kind.label}${instance && multi ? ` (${instance})` : ''}`;
+  // GitHub: the two questions straight after the sign-in (Skip and Close leave; nothing is sent)
+  const afterSignIn =
+    kind.id === 'github' ? (
+      <GitHubAfterSignIn
+        workstationId={ctx.workstationId}
+        workstationName={ctx.workstationName}
+        host={multi ? instance : ''}
+        onDone={() => onOpenChange(false)}
+      />
+    ) : null;
   const failed = rState === 'failed' || rState === 'expired';
 
   return (
@@ -212,17 +229,21 @@ export function ConnectDialog({
       <div className="flex flex-col gap-4" data-testid={`connect-dialog-${kind.id}`}>
         {sessionId ? (
           <SignInSession
+            key={sessionId}
             ctx={ctx}
             kind={kind}
             instance={multi ? instance : ''}
             sessionId={sessionId}
             onClose={() => onOpenChange(false)}
+            connectedExtra={afterSignIn}
+            onRetry={() => void startSession()}
           />
         ) : rState === 'done' ? (
           <>
             <Callout tone="success" role="status" data-testid="connect-result">
               Connected{result.data?.status?.account ? ` as ${result.data.status.account}` : ''}.
             </Callout>
+            {afterSignIn}
             <div className="flex justify-end">
               <Button variant="primary" onClick={() => onOpenChange(false)}>
                 Close
@@ -279,7 +300,7 @@ export function ConnectDialog({
             <MethodSteps method={method} />
             {method.flow === 'local_only' ? (
               <p className="text-sm text-muted" data-testid="local-only">
-                This one is set up on the workstation itself; the steps above show how.
+                This one is set up on the computer itself; the steps above show how.
               </p>
             ) : method.flow === 'fields' ? (
               <form
@@ -326,18 +347,22 @@ export function ConnectDialog({
                   <Button
                     type="submit"
                     variant="primary"
-                    loading={stage === 'sealing' || checking}
                     disabled={
                       !!block || missing || !instanceOk || stage === 'sealing' || checking || !canSealHere()
                     }
                   >
-                    {stage === 'sealing'
-                      ? `Encrypting for ${ctx.workstationName}...`
-                      : checking
-                        ? `Checking with ${kind.label}...`
-                        : 'Connect'}
+                    {stage === 'sealing' ? `Encrypting for ${ctx.workstationName}...` : 'Connect'}
                   </Button>
                 </div>
+                <WaitStatus
+                  phase={checking ? (late ? 'no_answer' : 'waiting') : 'idle'}
+                  label={`Checking with ${kind.label}…`}
+                  computer={ctx.workstationName}
+                  // the sealed values were cleared on purpose: back to the form to type them again
+                  onTryAgain={() => setStage('form')}
+                  className="self-end"
+                  data-testid="connect-wait-status"
+                />
                 <p className="text-xs text-subtle">
                   Encrypted in this browser for {ctx.workstationName}; the server only relays ciphertext.
                 </p>
@@ -356,7 +381,6 @@ export function ConnectDialog({
                   </Button>
                   <Button
                     variant="primary"
-                    loading={begin.isPending}
                     disabled={!!block || !instanceOk || begin.isPending}
                     onClick={() => void startSession()}
                   >

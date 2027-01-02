@@ -1,4 +1,4 @@
-import { rmSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Outbox } from '../src/connection/outbox.ts';
@@ -47,5 +47,43 @@ describe('outbox', () => {
     o.add({ ...frame('r2', 'shift.ended'), shiftId: 's1' });
     expect(o.discard((e) => e.type === 'shift.report' && e.frame.shiftId === 's1')).toBe(1);
     expect(o.list().map((e) => e.id)).toEqual(['r2']);
+  });
+});
+
+describe('outbox lookups on a missing or unreadable folder', () => {
+  it('a missing folder: has() is false, ack() is a no-op, nothing throws', () => {
+    const dir = join(tmp(), 'outbox');
+    const o = new Outbox(dir);
+    o.add(frame('x'));
+    rmSync(dir, { recursive: true, force: true });
+    expect(() => o.has('x')).not.toThrow();
+    expect(o.has('x')).toBe(false);
+    expect(o.lookup('x')).toBe('gone');
+    expect(() => o.ack('x')).not.toThrow();
+    expect(o.ack('x')).toBe(false);
+    expect(o.discard(() => true)).toBe(0);
+  });
+
+  it('an unreadable folder (a file in its place): nothing throws, and the entry is never read as acknowledged', () => {
+    const dir = join(tmp(), 'outbox');
+    const o = new Outbox(dir);
+    o.add(frame('x'));
+    rmSync(dir, { recursive: true, force: true });
+    writeFileSync(dir, 'not a folder'); // readdirSync now fails with ENOTDIR, whoever runs the test
+    expect(() => o.has('x')).not.toThrow();
+    expect(o.has('x')).toBe(true);
+    expect(o.lookup('x')).toBe('unreadable');
+    expect(() => o.ack('x')).not.toThrow();
+    expect(o.ack('x')).toBe(false);
+  });
+
+  it('lookup tells a queued entry from an acknowledged one', () => {
+    const o = new Outbox(join(tmp(), 'outbox'));
+    o.add(frame('x'));
+    expect(o.lookup('x')).toBe('queued');
+    expect(o.has('x')).toBe(true);
+    o.ack('x');
+    expect(o.lookup('x')).toBe('gone');
+    expect(o.has('x')).toBe(false);
   });
 });

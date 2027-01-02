@@ -1,0 +1,42 @@
+{
+  "outcome": "completed",
+  "headSha": "28c9e4603903b915be46cd60efa7a9af17350c16",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 14072,
+  "summary": "Adds splitEvenly to divide a Money amount into equal shares. It drops the remainder cents instead of distributing them, so the shares don't add up to the total.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 31,
+      "severity": "high",
+      "title": "Remainder cents are lost, so shares don't sum to the total",
+      "body": "Every share is Math.floor(total.cents / ways), and the leftover cents are discarded. For example, splitEvenly(money(1000,'EUR'), 3) returns 333+333+333 = 999, so one cent disappears. The bill is under-collected. The existing `allocate` in this file already hands the leftover cents to the first parts. Build on it, for example `allocate(total.cents, Array(ways).fill(1)).map(c => money(c, total.currency))`, so the shares always sum to the total.",
+      "anchored": true
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": 31,
+      "severity": "medium",
+      "title": "Negative totals round the wrong way",
+      "body": "Math.floor rounds toward negative infinity. splitEvenly(money(-1000,'EUR'), 3) gives -334 each, which sums to -1002. Refunds and credits would be over-credited by the rounding. Reusing `allocate` fixes the positive case. Check how `allocate` behaves for negative totals before relying on it, since its remainder loop only runs while rest > 0.",
+      "anchored": true
+    },
+    {
+      "path": "test/money.test.ts",
+      "line": 22,
+      "severity": "medium",
+      "title": "Tests only cover totals that divide evenly",
+      "body": "All the cases (900/3, 450/1, and ways=0) divide with no remainder, so the bug above is not caught. Add a non-divisible case such as 1000/3 that asserts the shares sum to the total. Also add a negative-total case, and ways values that are non-integer or negative.",
+      "anchored": true
+    }
+  ],
+  "changedLines": 15,
+  "usage": {
+    "inputTokens": 8,
+    "outputTokens": 996,
+    "cacheReadTokens": 95654,
+    "cacheWriteTokens": 13008,
+    "model": "claude-sonnet-5-5",
+    "costUsd": 0.07157340000000001
+  }
+}

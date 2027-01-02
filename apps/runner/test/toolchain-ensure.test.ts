@@ -2,14 +2,19 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { DevOpsAccess, EnvEnsurePayload } from '@aom/shared';
 import { describe, expect, it } from 'vitest';
+import { InstalledStore } from '../src/toolbox/installed.ts';
+import { type ComputerLevel, ToolManager, type ToolPolicy } from '../src/toolbox/manager.ts';
+import { detectStacks, viewOf } from '../src/toolchain/detect.ts';
 import {
+  checkTools,
   type DockerDaemonResult,
   type EnsureDeps,
   ensureEnvironment,
+  planEnvironment,
   SYSTEM_DEPENDENCY,
 } from '../src/toolchain/ensure.ts';
 import type { ExecOptions, ExecResult, Executor } from '../src/toolchain/exec.ts';
-import { androidHome } from '../src/toolchain/stacks.ts';
+import { androidHome, pinParams } from '../src/toolchain/stacks.ts';
 import type { Platform } from '../src/toolchain/types.ts';
 import {
   toolchainsRoot,
@@ -251,16 +256,17 @@ describe('env.ensure', () => {
     expect(r.tools[0]?.fix).toContain('Guildwise does not install system packages');
   });
 
-  it('no step runs as root: user-space installs and `any` steps only (pnpm into the toolchains folder)', async () => {
+  it('no step runs as root: user-space installs only (pnpm as a checked download into the toolchains folder)', async () => {
     const { m, installer, deps, payload } = setup({ 'package.json': '{}', 'pnpm-lock.yaml': '' });
     m.managers = ['apt-get'];
     m.answers.set('node --version', ok('v22.1.0'));
-    m.installs.set(`npm install -g --prefix ${toolchainsRoot()} pnpm`, {
-      effect: { 'pnpm --version': ok('9.12.0') },
-    });
+    installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
     const r = await ensureEnvironment(payload(access()), deps);
     expect(r.state).toBe('ready');
-    expect(installer.calls).toEqual([]);
+    expect(installer.calls).toEqual(['node-pnpm']);
+    expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({ status: 'installed', version: '12.30.1' });
+    // no npm recipe for pnpm any more
+    expect(m.calls.some((c) => c.includes('install -g --prefix'))).toBe(false);
     // package managers are only probed (`--version`) to name an owner's command; none runs
     const managerRuns = m.calls.filter(
       (c) => /^(sudo|apt-get|dnf|yum|pacman|zypper|apk|choco)\b/.test(c) && !c.endsWith(' --version'),
@@ -388,7 +394,87 @@ describe('env.ensure', () => {
     expect(r.state).toBe('ready');
     expect(r.stacks.map((s) => s.id)).toContain('android');
     expect(m.calls.some((c) => c.endsWith('platforms;android-35'))).toBe(true);
-    expect(m.calls.some((c) => c.endsWith('build-tools;35.0.0'))).toBe(true);
+    // no buildToolsVersion: the Android Gradle plugin's default applies, nothing is invented or installed
+    const bt = r.tools.find((t) => t.tool === 'Android build-tools');
+    expect(bt?.status).toBe('skipped');
+    expect(bt?.detail).toMatch(/buildToolsVersion is not set in build\.gradle: .*default build-tools/);
+    expect(m.calls.some((c) => c.includes('build-tools;'))).toBe(false);
+  });
+
+  /** The Android project of the devbox find: app in `android/`, plugin through the catalog, block-form compileSdk. */
+  const SUBFOLDER_APP = (compileSdk: string, extra = ''): Record<string, string> => ({
+    'README.md': '# caller\n',
+    'android/settings.gradle.kts': 'rootProject.name = "caller"\ninclude(":app")\n',
+    'android/build.gradle.kts': 'plugins {\n  alias(libs.plugins.app) apply false\n}\n',
+    'android/gradle/libs.versions.toml':
+      '[versions]\nagp = "9.5.3"\n\n[plugins]\napp = { id = "com.android.application", version.ref = "agp" }\n',
+    'android/app/build.gradle.kts': `plugins {\n  alias(libs.plugins.app)\n}\nandroid {\n  ${compileSdk}\n${extra}}\n`,
+    'android/app/src/main/AndroidManifest.xml': '<manifest/>',
+  });
+
+  it('an unreadable API level: the check fails naming the file, says unknown, and never installs android-34', async () => {
+    const files = SUBFOLDER_APP('compileSdk = Versions.sdk');
+    const { m, installer, deps, payload } = setup(files);
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    androidSdkInstalls(m, installer, '34', '34.0.0');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(r.state).toBe('failed');
+    const platform = r.tools.find((t) => t.tool === 'Android SDK platform');
+    expect(platform?.status).toBe('failed');
+    expect(platform?.detail).toContain('android/app/build.gradle.kts');
+    expect(platform?.detail).toContain('unknown');
+    expect(platform?.fix).toContain('compileSdk');
+    expect(r.summary).toMatch(
+      /^Not ready: .*Android SDK platform \(Android API level unknown: android\/app\/build\.gradle\.kts/,
+    );
+    expect(m.calls.some((c) => c.includes('android-34'))).toBe(false);
+    expect(m.calls.some((c) => c.includes('platforms;'))).toBe(false);
+    // no buildToolsVersion either: the plugin default, named with the catalog's AGP version
+    const bt = r.tools.find((t) => t.tool === 'Android build-tools');
+    expect(bt?.status).toBe('skipped');
+    expect(bt?.detail).toContain('Android Gradle plugin 9.5.3 uses its default build-tools');
+  });
+
+  it('the unknown level is reported even while the SDK command-line tools are missing (no access to install)', async () => {
+    const { m, deps, payload } = setup(SUBFOLDER_APP('compileSdk = Versions.sdk'));
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    const r = await ensureEnvironment(payload(access({ allowInstall: false })), deps);
+    expect(r.state).not.toBe('ready');
+    expect(r.tools.find((t) => t.tool === 'Android SDK platform')?.detail).toContain(
+      'android/app/build.gradle.kts',
+    );
+  });
+
+  it('the block form release(37) { minorApiLevel = 2 } in a subfolder app installs platforms;android-37.2 and build-tools when set', async () => {
+    const files = SUBFOLDER_APP(
+      'compileSdk {\n    version = release(37) {\n      minorApiLevel = 2\n    }\n  }',
+      '  buildToolsVersion = "37.0.0"\n',
+    );
+    const { m, installer, deps, payload } = setup(files);
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    androidSdkInstalls(m, installer, '37.2', '37.0.0');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(r.state).toBe('ready');
+    expect(r.stacks.map((s) => s.id)).toContain('android');
+    expect(m.calls.some((c) => c.endsWith('platforms;android-37.2'))).toBe(true);
+    expect(m.calls.some((c) => c.endsWith('build-tools;37.0.0'))).toBe(true);
+  });
+
+  it('checkTools and planEnvironment: an unknown level is missing / a problem; absent build-tools is left out', async () => {
+    const files = SUBFOLDER_APP('compileSdk = Versions.sdk');
+    const { m, deps, payload, repoDir } = setup(files);
+    m.answers.set('javac -version', ok('javac 17.0.12'));
+    const checked = await checkTools(detectStacks(viewOf(repoDir, 'linux')), deps);
+    const platform = checked.find((t) => t.id === 'android-platform');
+    expect(platform?.state).toBe('missing');
+    expect(platform?.note).toContain('android/app/build.gradle.kts');
+    expect(checked.find((t) => t.id === 'android-build-tools')).toBeUndefined();
+    const plan = await planEnvironment(payload(access()), deps);
+    expect(plan.problems.some((p) => p.startsWith('Android SDK platform: Android API level unknown'))).toBe(
+      true,
+    );
+    expect(plan.problems.some((p) => p.startsWith('Android build-tools'))).toBe(false);
+    expect(JSON.stringify(plan.actions)).not.toContain('android-34');
   });
 
   it('D6: after the tools, the project dependencies are installed (pnpm install)', async () => {
@@ -552,20 +638,34 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
   it('a checksum-verified download runs; a tool without one is not run and is deferred for a local yes', async () => {
     const { m, installer, deps, payload } = setup({
       'package.json': '{}',
-      'pnpm-lock.yaml': '',
+      'yarn.lock': '',
       '.nvmrc': '22',
     });
     answerAll(m, ownNode('v18.19.0'));
     installer.effects.set('node', { answers: ownNode('v22.4.0') });
-    m.installs.set(`npm install -g --prefix ${toolchainsRoot()} pnpm`, {
-      effect: { 'pnpm --version': ok('9.12.0') },
+    m.installs.set(`${TC_NPM} install -g --prefix ${toolchainsRoot()} yarn`, {
+      effect: { 'yarn --version': ok('1.22.22') },
     });
     const r = await ensureEnvironment(payload(access()), { ...deps, toolsOnly: true });
     expect(installer.calls).toEqual(['node']);
     expect(r.tools.find((t) => t.tool.toLowerCase().includes('node'))?.status).toBe('installed');
-    // pnpm comes from an npm step (no published checksum): never run in a tools-only run
-    expect(m.calls.some((c) => c.startsWith('npm install -g'))).toBe(false);
-    expect(r.deferred?.some((d) => /pnpm/i.test(d))).toBe(true);
+    // Yarn comes from an npm step (no published checksum): never run in a tools-only run
+    expect(m.calls.some((c) => c.includes('install -g'))).toBe(false);
+    expect(r.deferred?.some((d) => /yarn/i.test(d))).toBe(true);
+  });
+
+  it('pnpm is a checksum-verified download: a tools-only run installs it without a local yes', async () => {
+    const { m, installer, deps, payload } = setup({
+      'package.json': '{}',
+      'pnpm-lock.yaml': '',
+      '.nvmrc': '22',
+    });
+    answerAll(m, ownNode('v22.4.0'));
+    installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
+    const r = await ensureEnvironment(payload(access()), { ...deps, toolsOnly: true });
+    expect(installer.calls).toEqual(['node-pnpm']);
+    expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({ status: 'installed', version: '12.30.1' });
+    expect(r.deferred?.some((d) => /pnpm/i.test(d) && d !== 'pnpm install')).toBeFalsy();
   });
 
   it('dependency steps never run in a tools-only run; each is listed for the local yes', async () => {
@@ -626,8 +726,9 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
     });
 
     it('a deferred tool defers every dependency step, even an allowed one', async () => {
+      // Yarn still comes from an npm step, so a tools-only run defers it (pnpm is a checked download now)
       const { m, installer, deps, payload } = setup(
-        { 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '22' },
+        { 'package.json': '{}', 'yarn.lock': '', '.nvmrc': '22' },
         { dependencies: true },
       );
       answerAll(m, ownNode('v18.19.0'));
@@ -637,12 +738,13 @@ describe('quiet-approvals [D3]: a tools-only run (the local toolInstall tick)', 
         toolsOnly: true,
         depsAllowed: () => true,
       });
-      expect(m.calls).not.toContain('pnpm install');
-      expect(r.deferred).toContain('pnpm install');
-      expect(r.deferred?.some((d) => /pnpm/i.test(d) && d !== 'pnpm install')).toBe(true);
+      expect(m.calls.some((c) => c.startsWith('yarn install'))).toBe(false);
+      const step = r.deferred?.find((d) => d.startsWith('yarn install'));
+      expect(step).toBeDefined();
+      expect(r.deferred?.some((d) => /yarn/i.test(d) && d !== step)).toBe(true);
       // an accepted repository is held only by the deferred tool: it is not "added after Standard"
       expect(r.deferredDeps).toBeUndefined();
-      expect(r.waitingOnTools?.['pnpm install']?.some((t) => /pnpm/i.test(t))).toBe(true);
+      expect(r.waitingOnTools?.[step as string]?.some((t) => /yarn/i.test(t))).toBe(true);
     });
 
     it('without depsAllowed the report is the same as before', async () => {
@@ -692,6 +794,39 @@ describe('gate-fixes-3 (S2): `extraTools` adds a catalogued tool no repository u
     expect(installer.calls).toEqual(['node-bun']);
     expect(r.tools.map((t) => [t.tool, t.status])).toEqual([['Bun', 'installed']]);
   });
+
+  it("a starter's Node.js pin (extraToolVersions): the system Node.js does not count, the pinned version is installed", async () => {
+    const { m, installer, deps, payload } = setup({ 'README.md': '# app' });
+    m.answers.set('node --version', ok('v22.24.0'));
+    m.answers.set('npm --version', ok('10.9.4'));
+    // without the pin the system Node.js passes (the "done 1 of 1" with no Node.js installed)
+    const loose = await ensureEnvironment(payload(access()), {
+      ...deps,
+      toolsOnly: true,
+      onlyTools: ['node'],
+      extraTools: ['node'],
+    });
+    expect(loose.tools.map((t) => t.status)).toEqual(['ok']);
+    expect(installer.calls).toEqual([]);
+    installer.effects.set('node', { answers: ownNode('v22.23.5') });
+    const r = await ensureEnvironment(payload(access()), {
+      ...deps,
+      toolsOnly: true,
+      onlyTools: ['node'],
+      extraTools: ['node'],
+      extraToolVersions: { node: '22.23.5' },
+    });
+    expect(installer.calls).toEqual(['node']);
+    expect(r.tools.map((t) => [t.tool, t.status, t.version])).toEqual([['Node.js', 'installed', '22.23.5']]);
+  });
+
+  it('pinParams: Node.js exact, Python major.minor, .NET major; nothing without a version', () => {
+    expect(pinParams('node', '22.23.5')).toEqual({ nodeVersion: '22.23.5', nodeMajor: '22', nodeExact: '1' });
+    expect(pinParams('python', '3.13.9')).toEqual({ pythonVersion: '3.13' });
+    expect(pinParams('dotnet-sdk', '10.0.100')).toEqual({ sdkMajor: '10' });
+    expect(pinParams('go', '1.25.5')).toEqual({});
+    expect(pinParams('node', undefined)).toEqual({});
+  });
 });
 
 describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => {
@@ -701,21 +836,20 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     '.nvmrc': '22.23\n',
   };
 
-  it("T1: an older system Node.js without npm is not accepted: Guildwise's own Node.js is installed and pnpm uses its npm", async () => {
+  it("T1: an older system Node.js without npm is not accepted: Guildwise's own Node.js is installed, then pnpm as a checked download", async () => {
     const { m, installer, deps, payload } = setup(PINNED);
     m.answers.delete('npm --version');
     m.answers.set('node --version', ok('v22.22.1'));
     installer.effects.set('node', { answers: ownNode('v22.23.4') });
-    const pnpmStep = `${TC_NPM} install -g --prefix ${toolchainsRoot()} pnpm@12.8.1`;
-    m.installs.set(pnpmStep, { effect: { 'pnpm --version': ok('12.8.1') } });
+    installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
     const r = await ensureEnvironment(payload(access()), deps);
     expect(r.state).toBe('ready');
-    expect(installer.calls).toEqual(['node']);
+    expect(installer.calls).toEqual(['node', 'node-pnpm']);
     expect(r.tools[0]).toMatchObject({ tool: 'Node.js', status: 'installed', version: '22.23.4' });
-    expect(r.tools[1]).toMatchObject({ tool: 'pnpm', status: 'installed', version: '12.8.1' });
-    expect(m.calls).toContain(pnpmStep);
-    // never a bare (system) npm
-    expect(m.calls.filter((c) => c.startsWith('npm '))).toEqual([]);
+    // the repository pins the vulnerable pnpm 12.8.1: the safe pinned version is installed instead
+    expect(r.tools[1]).toMatchObject({ tool: 'pnpm', status: 'installed', version: '12.30.1' });
+    // never a bare (system) npm, and no npm recipe for pnpm
+    expect(m.calls.filter((c) => c.startsWith('npm ') || c.includes('install -g'))).toEqual([]);
     expect(r.logTail.join('\n')).toContain(
       "Node.js 22.23 is pinned: Guildwise's own Node.js is not installed yet (the system Node.js 22.22.1 is not used)",
     );
@@ -731,13 +865,59 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
 
     const b = setup(PINNED);
     answerAll(b.m, ownNode('v22.23.4'));
-    b.m.answers.set('pnpm --version', ok('12.8.1'));
+    b.m.answers.set('pnpm --version', ok('12.30.1'));
     const r2 = await ensureEnvironment(b.payload(access()), b.deps);
     expect(r2.state).toBe('ready');
     expect(r2.tools[0]).toMatchObject({ tool: 'Node.js', status: 'ok', version: '22.23.4' });
     expect(b.installer.calls).toEqual([]);
     expect(b.m.calls).toContain(`${TC_NPM} --version`);
     expect(b.m.calls.some((c) => c.startsWith('node ') || c.startsWith('npm '))).toBe(false);
+  });
+
+  it.each([
+    ['the repository pins 12.8.1', PINNED],
+    ['no pin', { 'package.json': '{}', 'pnpm-lock.yaml': '', '.nvmrc': '22.23\n' }],
+  ])(
+    'GHSA-jg5c-8mvg-5wph: pnpm 12.8.1 is upgraded in a tools-only run through the checked download (%s)',
+    async (_, files) => {
+      const { m, installer, deps, payload } = setup(files);
+      answerAll(m, ownNode('v22.23.4'));
+      m.answers.set('pnpm --version', ok('12.8.1'));
+      installer.effects.set('node-pnpm', { answers: { 'pnpm --version': ok('12.30.1') } });
+      const r = await ensureEnvironment(payload(access()), { ...deps, toolsOnly: true });
+      expect(installer.calls).toEqual(['node-pnpm']);
+      expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({
+        status: 'installed',
+        version: '12.30.1',
+      });
+      expect(r.tools.find((t) => t.tool === 'pnpm')?.detail).toContain('checksum-verified');
+    },
+  );
+
+  it('a vulnerable pnpm is reported with the version Guildwise needs; a failed download keeps it and says so', async () => {
+    const a = setup(PINNED);
+    answerAll(a.m, ownNode('v22.23.4'));
+    a.m.answers.set('pnpm --version', ok('12.8.1'));
+    const held = await ensureEnvironment(a.payload(access({ allowInstall: false })), a.deps);
+    const line = held.tools.find((t) => t.tool === 'pnpm');
+    expect(line?.status).toBe('needs_access');
+    expect(`${line?.detail}`).toContain('GHSA-jg5c-8mvg-5wph');
+    expect(`${line?.detail}`).toContain('Guildwise needs 12.10.0 or newer');
+
+    const b = setup(PINNED);
+    answerAll(b.m, ownNode('v22.23.4'));
+    b.m.answers.set('pnpm --version', ok('12.8.1'));
+    b.installer.effects.set('node-pnpm', {
+      answers: {},
+      result: { ok: false, detail: 'checksum mismatch: refused (pnpm-12.30.1.tgz)' },
+    });
+    const r = await ensureEnvironment(b.payload(access()), { ...b.deps, toolsOnly: true });
+    expect(r.tools.find((t) => t.tool === 'pnpm')).toMatchObject({
+      status: 'failed',
+      detail: 'checksum mismatch: refused (pnpm-12.30.1.tgz)',
+    });
+    // the old pnpm still answers: nothing replaced it
+    expect(await b.m.run('pnpm', ['--version'])).toMatchObject({ stdout: '12.8.1' });
   });
 
   it('T2: our own Node.js without its npm is not ok (npm is missing beside Node.js)', async () => {
@@ -777,7 +957,7 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     expect(r.tools[0]).toMatchObject({ tool: 'Node.js', status: 'needs_access' });
     expect(r.tools[0]?.detail).toContain('Node.js 22.23 is pinned');
     expect(r.tools[0]?.fix).toContain('Turn on "Install packages and tools"');
-    expect(r.tools[0]?.fix).toContain('Workstations page');
+    expect(r.tools[0]?.fix).toContain("this computer's DevOps engineer (website, Computers page)");
     expect(r.tools[0]?.fix).not.toContain('Or do it yourself');
     expect(installer.calls).toEqual([]);
   });
@@ -825,7 +1005,7 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
     const denied = await run(async () => ({ ok: false, cause: 'permission denied on /x' }));
     expect(denied).toMatchObject({
       status: 'failed',
-      detail: 'the runner user may not use Docker (permission denied)',
+      detail: "the Guildwise app's user may not use Docker (permission denied)",
     });
     expect(denied?.fix).toContain('set up by the installer: re-run it');
 
@@ -833,5 +1013,191 @@ describe('card 21: the Node.js pin (strict) and the Docker daemon check', () => 
       throw new Error('boom');
     });
     expect(thrown).toMatchObject({ status: 'failed', detail: 'boom' });
+  });
+});
+
+describe('the tool manager decides tool installs (organization policy)', () => {
+  const withManager = (level: ComputerLevel, policy: ToolPolicy) => {
+    const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
+    answerAll(t.m, ownNode('v18.19.0'));
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    const raised: string[] = [];
+    const manager = new ToolManager({
+      store: new InstalledStore(join(tmp('tools-state-'), 'tools.json')),
+      installer: t.installer,
+      root: toolchainsRoot(),
+      platform: 'linux',
+      arch: 'x64',
+      level: () => level,
+      raise: async (r) => {
+        raised.push(r.need.id);
+      },
+    });
+    const deps = { ...t.deps, toolManager: { manager, ctx: { projectId: PROJECT, orgId: PROJECT, policy } } };
+    return { ...t, deps, raised };
+  };
+
+  it('Balanced and the trusted list: Node.js installs with no question and no Desk request', async () => {
+    const { installer, deps, payload, raised } = withManager('balanced', 'trusted');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(r.state).toBe('ready');
+    expect(installer.calls).toEqual(['node']);
+    expect(raised).toEqual([]);
+  });
+
+  it('Strict: one Desk request for Node.js, nothing installed, and the project says it is waiting', async () => {
+    const { installer, deps, payload, raised } = withManager('strict', 'trusted');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(installer.calls).toEqual([]);
+    expect(raised).toEqual(['node']);
+    expect(r.state).toBe('needs_access');
+    expect(r.tools[0]?.detail).toContain('Waiting for your answer on the Desk');
+    // a second check does not raise a second item
+    await ensureEnvironment(payload(access()), deps);
+    expect(raised).toEqual(['node']);
+  });
+
+  it('the ask policy on Balanced: the trusted tool still waits for one Desk answer', async () => {
+    const { installer, deps, payload, raised } = withManager('balanced', 'ask');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(installer.calls).toEqual([]);
+    expect(raised).toEqual(['node']);
+    expect(r.state).toBe('needs_access');
+  });
+
+  it('never: nothing installed, no request, and the reason is plain', async () => {
+    const { installer, deps, payload, raised } = withManager('balanced', 'never');
+    const r = await ensureEnvironment(payload(access()), deps);
+    expect(installer.calls).toEqual([]);
+    expect(raised).toEqual([]);
+    expect(r.tools[0]?.status).toBe('failed');
+    expect(r.tools[0]?.detail).toContain('Never install');
+  });
+
+  const twoProjects = () => {
+    const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
+    answerAll(t.m, ownNode('v18.19.0'));
+    const store = new InstalledStore(join(tmp('tools-state-'), 'tools.json'));
+    const manager = new ToolManager({
+      store,
+      installer: t.installer,
+      root: toolchainsRoot(),
+      platform: 'linux',
+      arch: 'x64',
+      level: () => 'balanced',
+      raise: async () => {},
+    });
+    const run = (projectId: string) =>
+      ensureEnvironment(
+        { ...t.payload(access()), projectId },
+        { ...t.deps, toolManager: { manager, ctx: { projectId, orgId: PROJECT, policy: 'trusted' } } },
+      );
+    return { ...t, store, run };
+  };
+  const PROJECT_2 = '0190aaaa-0000-7000-8000-000000000002';
+
+  it('a second project using the installed tool is recorded on the same entry, with no second install', async () => {
+    const t = twoProjects();
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    expect((await t.run(PROJECT)).state).toBe('ready');
+    expect((await t.run(PROJECT_2)).state).toBe('ready');
+    expect(t.installer.calls).toEqual(['node']);
+    expect(t.store.list()).toMatchObject([{ id: 'node', projects: [PROJECT_2, PROJECT] }]);
+    expect(t.store.report()).toMatchObject([
+      { toolId: 'node', state: 'installed', projectIds: [PROJECT_2, PROJECT] },
+    ]);
+  });
+
+  it('a failed trusted install is recorded, so Settings > Tools shows the failed state', async () => {
+    const t = twoProjects();
+    t.installer.effects.set('node', {
+      answers: {},
+      result: { ok: false, detail: 'checksum mismatch for node-v22.tar.xz' },
+    });
+    const r = await t.run(PROJECT);
+    expect(r.tools[0]?.status).toBe('failed');
+    expect(t.store.report()).toMatchObject([
+      { toolId: 'node', state: 'failed', projectIds: [PROJECT], failure: { code: 'checksum_failed' } },
+    ]);
+    // the next good install clears it
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    expect((await t.run(PROJECT)).state).toBe('ready');
+    expect(t.store.report()).toMatchObject([{ toolId: 'node', state: 'installed' }]);
+    expect(t.store.report()).toHaveLength(1);
+  });
+
+  /** Node.js 22.23.5 (the trusted version) installed through the manager for the first project. */
+  const nodeRecorded = async () => {
+    const t = twoProjects();
+    const raised: string[] = [];
+    const manager = new ToolManager({
+      store: t.store,
+      installer: t.installer,
+      root: toolchainsRoot(),
+      platform: 'linux',
+      arch: 'x64',
+      level: () => 'balanced',
+      raise: async (r) => {
+        raised.push(`${r.need.id}@${r.version}`);
+      },
+    });
+    const run = () =>
+      ensureEnvironment(t.payload(access()), {
+        ...t.deps,
+        toolManager: { manager, ctx: { projectId: PROJECT, orgId: PROJECT, policy: 'trusted' } },
+      });
+    t.installer.effects.set('node', { answers: ownNode('v22.23.5') });
+    expect((await run()).state).toBe('ready');
+    expect(t.store.list()).toMatchObject([{ id: 'node', version: '22.23.5' }]);
+    return { ...t, manager, raised, run };
+  };
+
+  it('a project that needs a newer Node.js than the recorded one asks first, then the resolver installs it', async () => {
+    const t = await nodeRecorded();
+    writeFileSync(join(t.repoDir, '.nvmrc'), '24\n');
+    const held = await t.run();
+    // Node.js 24 is not the trusted entry (22.23.5): one Desk item, nothing installed, not a failure
+    expect(held.state).toBe('needs_access');
+    expect(held.tools[0]).toMatchObject({ status: 'needs_access' });
+    expect(held.tools[0]?.detail).toContain('Waiting for your answer on the Desk');
+    expect(t.raised).toEqual(['node@24']);
+    expect(t.installer.calls).toEqual(['node']);
+    await t.run();
+    expect(t.raised).toEqual(['node@24']);
+    // the owner says yes: the next check installs it with the tool's own resolver
+    const req = t.store.requests().find((r) => r.state === 'waiting');
+    expect(req).toBeDefined();
+    expect(t.manager.accept(req?.requestId ?? '', 'local')).toMatchObject({ status: 'approved' });
+    t.installer.effects.set('node', { answers: ownNode('v24.11.0') });
+    const done = await t.run();
+    expect(done.state).toBe('ready');
+    expect(done.tools[0]).toMatchObject({ status: 'installed', version: '24.11.0' });
+    expect(t.installer.calls).toEqual(['node', 'node']);
+    expect(t.store.list().map((x) => [x.id, x.version, x.source])).toEqual(
+      expect.arrayContaining([
+        ['node', '22.23.5', 'trusted'],
+        ['node', '24.11.0', 'approved'],
+      ]),
+    );
+  });
+
+  it('a recorded tool that is broken (npm gone beside Node.js) is installed again, not reported failed', async () => {
+    const t = await nodeRecorded();
+    t.m.answers.set(TC_NPM + ' --version', fail());
+    t.installer.effects.set('node', { answers: ownNode('v22.23.5') });
+    const r = await t.run();
+    expect(r.state).toBe('ready');
+    expect(r.tools[0]).toMatchObject({ status: 'installed' });
+    expect(t.installer.calls).toEqual(['node', 'node']);
+    expect(t.raised).toEqual([]);
+  });
+
+  it('without a policy the install runs as before', async () => {
+    const t = setup({ 'package.json': '{}', '.nvmrc': '22\n' });
+    answerAll(t.m, ownNode('v18.19.0'));
+    t.installer.effects.set('node', { answers: ownNode('v22.4.0') });
+    const r = await ensureEnvironment(t.payload(access()), t.deps);
+    expect(r.state).toBe('ready');
+    expect(t.installer.calls).toEqual(['node']);
   });
 });

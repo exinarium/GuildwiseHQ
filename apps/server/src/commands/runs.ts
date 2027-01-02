@@ -6,16 +6,19 @@ import {
   DEFAULT_RUN_PORT_RANGE,
   DESK_SUBKIND,
   type DevopsRun,
+  ENV_LIMIT_CODE,
   type ExtendRunRequest,
   envUrls,
   expandEnvId,
   isLiveRunState,
   isOrgManager,
   isSafeGitRef,
+  planDockerParts,
   type RestartRunRequest,
   RUN_STOP_TIMEOUT_REASON,
   RUN_WORKTREE_KEEP_HOURS,
   RunDockerAccessSchema,
+  RunDockerPartSchema,
   type RunEnvironmentDto,
   type RunnerToServerOf,
   type RunPlan,
@@ -25,6 +28,7 @@ import {
   type RunRestartPayload,
   type RunSettingsResponse,
   RunSettingsSchema,
+  RunStartAnswerSchema,
   type RunStartPayload,
   type RunStatus,
   RunStatusSchema,
@@ -53,6 +57,7 @@ import { cardMessage, projectScope, runnerActor, SYSTEM_ACTOR, userActor } from 
 import { raiseOrCoalesce } from './desk-coalesce.ts';
 import { createDevOpsRequestIn, threadMessage } from './devops.ts';
 import { isRealConflict, rebaseConflictEvents, rebaseErrorText } from './rebase.ts';
+import { applyEnvLimitRefusal, envWaitAcceptedIn } from './test-environments.ts';
 import { deliver } from './workstation-setup.ts';
 
 /**
@@ -176,6 +181,8 @@ async function toDto(
     canRetry: manage && r.state === 'failed' && r.purpose === 'manual',
     canDismiss: manage && (r.state === 'failed' || r.state === 'stopped') && r.dismissed_at == null,
     docker: r.docker ? (RunDockerAccessSchema.safeParse(r.docker).data ?? null) : null,
+    dockerUse: r.docker_use ? (RunDockerPartSchema.array().max(40).safeParse(r.docker_use).data ?? []) : [],
+    dockerRefused: r.docker_refused ? (RunDockerPartSchema.safeParse(r.docker_refused).data ?? null) : null,
     origin: manual && ['branch', 'try', 'try_keep'].includes(r.origin) ? r.origin : null,
     stopCause: r.stop_cause ?? null,
     stopProblem,
@@ -216,7 +223,7 @@ export async function listRuns(
         AND ($6::boolean IS NOT TRUE OR e.state NOT IN ('stopped','failed')
              OR (e.state = 'failed' AND e.purpose = 'manual' AND e.dismissed_at IS NULL AND e.created_at > $7)
              OR (e.state = 'failed' AND e.stop_timed_out_at IS NOT NULL AND e.dismissed_at IS NULL AND e.created_at > $7))
-      ORDER BY e.created_at DESC, e.id LIMIT 100`,
+      ORDER BY (e.state NOT IN ('stopped','failed')) DESC, e.created_at DESC, e.id LIMIT 100`,
     [
       visible,
       userId,
@@ -265,7 +272,37 @@ export async function dismissRun(
   return getRun(ctx, user.id, id);
 }
 
-/** "Try again": a failed manual environment is started anew with the same repositories, branches and services. */
+/**
+ * "Dismiss" for a group of tries: every id must be an ended environment the user may manage, else nothing is dismissed.
+ * Only the ids sent are touched.
+ */
+export async function dismissRuns(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  ids: string[],
+): Promise<{ ids: string[] }> {
+  const unique = [...new Set(ids)];
+  await withAppendTx(ctx.pool, async (tx) => {
+    for (const id of unique) {
+      const r = await loadEnv(tx, user.id, id, true);
+      if (!(await mayManage(tx, user.id, r))) throw notFound('environment not found');
+      if (!['failed', 'stopped'].includes(r.state))
+        throw conflict('still_running', 'one of these environments still runs: stop it first');
+    }
+    await exec(
+      tx,
+      'UPDATE run_environments SET dismissed_at = COALESCE(dismissed_at, $2) WHERE id = ANY($1::uuid[])',
+      [unique, ctx.clock.now()],
+    );
+  });
+  for (const id of unique) ctx.services.browser.runChanged(id);
+  return { ids: unique };
+}
+
+/**
+ * "Try again": a failed manual environment is started anew with the same repositories, branches and services. The
+ * failed one stays (undismissed): the lists show it among the earlier tries of the new one.
+ */
 export async function retryRun(ctx: Ctx, user: AuthSession['user'], id: string): Promise<RunEnvironmentDto> {
   const r = await loadEnv(ctx.pool, user.id, id);
   if (!(await mayManage(ctx.pool, user.id, r))) throw notFound('environment not found');
@@ -279,11 +316,6 @@ export async function retryRun(ctx: Ctx, user: AuthSession['user'], id: string):
     sources: sources.map((s) => ({ repoId: s.repoId, branch: s.branch })),
     ...((r.services ?? []).length ? { services: r.services } : {}),
   });
-  await exec(ctx.pool, 'UPDATE run_environments SET dismissed_at = COALESCE(dismissed_at, $2) WHERE id=$1', [
-    id,
-    ctx.clock.now(),
-  ]);
-  ctx.services.browser.runChanged(id);
   return fresh;
 }
 
@@ -460,7 +492,7 @@ export const branchKey = (sources: Array<{ repoId: string; branch: string }>): s
 export async function capsOf(db: Queryable, workstationId: string) {
   const c = await one(
     db,
-    'SELECT capabilities, max_run_environments FROM workstation_capabilities WHERE workstation_id=$1',
+    'SELECT capabilities, max_run_environments, env_full_at FROM workstation_capabilities WHERE workstation_id=$1',
     [workstationId],
   );
   return {
@@ -470,6 +502,8 @@ export async function capsOf(db: Queryable, workstationId: string) {
     /** `runs:3`: test environments for cards (rebase of the card branch, forwarders, suites). */
     testEnv: ((c?.capabilities ?? []) as string[]).includes('runs:3'),
     max: (c?.max_run_environments as number | null) ?? DEFAULT_MAX_RUN_ENVIRONMENTS,
+    /** When the runner last refused a start because it was full (`env_limit`); absent: it never did. */
+    envFullAt: (c?.env_full_at as Date | null) ?? null,
   };
 }
 
@@ -536,6 +570,267 @@ export async function findReplay(
 }
 
 /** Starts a branch on a workstation: the environment row, `run.start` for the runner and a DevOps `run` request. */
+/**
+ * The body of `startRun`, in the caller's transaction and with the environment id chosen by the caller (the bootstrap
+ * job's test copy step). The caller delivers to `wsId` after the commit.
+ */
+export async function startRunIn(
+  ctx: Ctx,
+  tx: Tx,
+  user: AuthSession['user'],
+  req: StartRunRequest,
+  opts: {
+    testPlan?: RunPlan;
+    keep?: boolean;
+  },
+  envId: string,
+): Promise<{ wsId: string; swept: string[] }> {
+  const now = ctx.clock.now();
+  const project = await loadVisibleProject(tx, user.id, req.projectId);
+  if (project.status === 'archived') throw conflict('project_archived', 'this project is archived');
+  const card = req.cardId ? (await loadVisibleCard(tx, user.id, req.cardId)).card : undefined;
+  if (card && card.project_id !== project.id) throw notFound('card not found');
+
+  // The workstation: named, else the card's own, else the user's only connected one that holds the repositories.
+  let wsId = req.workstationId ?? (card?.home_workstation_id as string | undefined);
+  if (!wsId) {
+    const mine = await rows<{ id: string }>(
+      tx,
+      `SELECT w.id FROM workstations w WHERE w.user_id=$1 AND w.status='active' ORDER BY w.connected DESC, w.paired_at`,
+      [user.id],
+    );
+    wsId = mine[0]?.id;
+  }
+  if (!wsId) throw conflict('no_workstation', 'you have no computer to run it on');
+  const ws = await one(
+    tx,
+    `SELECT id, user_id, name, connected FROM workstations WHERE id=$1 AND status='active'`,
+    [wsId],
+  );
+  if (!ws) throw notFound('computer not found');
+  const manager = isOrgManager({ orgRole: await orgRoleOf(tx, user.id, project.org_id) });
+  if (ws.user_id !== user.id && !manager) throw notFound('computer not found');
+  // R9 (audit F4): a branch runs only on a workstation whose user switched this organization on ("Works for").
+  if (!(await workstationServesOrg(tx, ws.id, project.org_id)))
+    throw conflict(
+      'workstation_not_serving',
+      `${ws.name} does not work for this organization: its owner switches it on under Works for on the Computers page`,
+    );
+  const caps = await capsOf(tx, ws.id);
+  if (!caps.runs)
+    throw conflict(
+      'runs_not_supported',
+      `the Guildwise app on ${ws.name} is too old to run a branch: update it on that computer`,
+    );
+  if (!ws.connected) throw conflict('workstation_offline', `${ws.name} is offline`);
+  // Environments of this project on that workstation that are past their purpose or idle timeout go first.
+  const swept = await sweepPastPurposeIn(ctx, tx, { workstationId: ws.id, projectId: project.id });
+
+  // Repositories: the project's, cloned on this workstation.
+  const repos = await rows(
+    tx,
+    `SELECT pr.id, pr.name, pr.remote_url_normalized, pr.working_branch, pr.project_path
+       FROM project_repos pr JOIN workstation_repos wr ON wr.project_repo_id = pr.id AND wr.workstation_id = $2
+      WHERE pr.project_id=$1 AND pr.removed_at IS NULL ORDER BY pr.name, pr.id`,
+    [project.id, ws.id],
+  );
+  const wcard = card?.worktree_card_id
+    ? ((await one(tx, 'SELECT branch_name, ref, title, fields FROM cards WHERE id=$1', [
+        card.worktree_card_id,
+      ])) ?? card)
+    : card;
+  const cardBranch = wcard
+    ? (wcard.branch_name ?? cardBranchName(project.branch_prefix ?? '', wcard as never).name)
+    : null;
+  const wanted = new Map((req.sources ?? []).map((s) => [s.repoId, s.branch]));
+  for (const id of wanted.keys())
+    if (!repos.some((r) => r.id === id))
+      throw conflict(
+        'repo_not_cloned',
+        'a chosen repository is not part of the project or not cloned on this computer',
+      );
+  const sources = repos.map((r) => {
+    const branch =
+      wanted.get(r.id) ??
+      (card && card.repo_id === r.id && cardBranch ? cardBranch : null) ??
+      r.working_branch ??
+      project.working_branch;
+    return { repo: r, branch: branch as string };
+  });
+  // With explicit sources only those repositories run; otherwise every cloned repository does.
+  const chosen = wanted.size ? sources.filter((s) => wanted.has(s.repo.id)) : sources;
+  if (card && card.repo_id && !chosen.some((s) => s.repo.id === card.repo_id))
+    throw conflict('repo_not_cloned', 'the card repository is not cloned on this computer');
+  if (chosen.length === 0)
+    throw conflict('repo_not_cloned', 'no repository of this project is cloned on this computer');
+  for (const s of chosen)
+    if (!isSafeGitRef(s.branch))
+      throw badRequest('invalid_branch', `"${s.branch}" is not a valid branch name`);
+
+  const key = branchKey(chosen.map((s) => ({ repoId: s.repo.id, branch: s.branch })));
+  const same = await one(
+    tx,
+    `SELECT id, state FROM run_environments WHERE workstation_id=$1 AND project_id=$2 AND branch_key=$3
+        AND purpose='manual' AND state NOT IN ('stopped','failed') AND stop_requested_at IS NULL`,
+    [ws.id, project.id, key],
+  );
+  if (same)
+    throw conflict('already_running', 'this branch is already running on that computer', {
+      envId: same.id,
+    });
+  const live = await rows(
+    tx,
+    `SELECT e.id, p.key AS project_key, e.sources FROM run_environments e JOIN projects p ON p.id = e.project_id
+      WHERE e.workstation_id=$1 AND e.state NOT IN ('stopped','failed') AND e.stop_requested_at IS NULL
+      ORDER BY e.created_at`,
+    [ws.id],
+  );
+  if (live.length >= caps.max)
+    throw conflict(
+      'run_cap',
+      `${ws.name} already runs ${live.length} environment${live.length === 1 ? '' : 's'} (the limit is ${caps.max}): stop one first`,
+      { running: live.map((l) => ({ id: l.id, projectKey: l.project_key })) },
+    );
+
+  const settings = RunSettingsSchema.parse(project.run_settings ?? {});
+  // Until it is ready the longest run applies (a DevOps engineer may take a while); from healthy on it stops after the
+  // idle timeout, and an open panel moves that (touch), at most to the longest run.
+  const expiresAt = new Date(now.getTime() + settings.ttlHours * 3600_000);
+  const origin = opts.testPlan ? (opts.keep ? 'try_keep' : 'try') : 'branch';
+  const sourcesJson = chosen.map((s) => ({ repoId: s.repo.id, branch: s.branch, commit: null }));
+  const summary = `Run ${chosen.map((s) => `${s.repo.name}@${s.branch}`).join(', ')} of ${project.name}${card ? ` (card ${card.ref})` : ''}`;
+
+  // A current saved plan is replayed by the runner with no model call; anything else goes through the DevOps engineer.
+  if (opts.testPlan && !caps.replay)
+    throw conflict(
+      'runs_not_supported',
+      `the Guildwise app on ${ws.name} is too old to test steps: update it on that computer`,
+    );
+  const found = opts.testPlan
+    ? {
+        replay: {
+          planId: randomUUID(),
+          version: 1,
+          plan: opts.testPlan,
+          buildHash: null,
+        } as NonNullable<RunStartPayload['replay']>,
+        planRow: undefined,
+        consentNeeded: undefined,
+      }
+    : await findReplay(
+        ctx,
+        tx,
+        project.id,
+        ws.id,
+        caps.replay,
+        chosen.map((c) => c.repo.id),
+        req.services ?? [],
+      );
+  if (found.consentNeeded && !found.replay)
+    throw conflict(
+      'plan_needs_consent',
+      `The run steps (version ${found.consentNeeded.version}) were written by someone else. The owner of ${ws.name} has to allow them on that computer first.`,
+      { planId: found.consentNeeded.id, workstationId: ws.id },
+    );
+  const replayPlanRow = found.planRow;
+  // every environment gets its own names (compose project, ...)
+  const replay = found.replay ? { ...found.replay, plan: expandEnvId(found.replay.plan, envId) } : undefined;
+  await exec(
+    tx,
+    `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,
+        requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, origin, touched_at, started_at,
+        docker_use)
+     VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14,$15,$10,$10,$16::jsonb)`,
+    [
+      envId,
+      project.org_id,
+      project.id,
+      ws.id,
+      card?.id ?? null,
+      JSON.stringify(sourcesJson),
+      req.services ?? [],
+      user.id,
+      key,
+      now,
+      expiresAt,
+      !!replay,
+      replayPlanRow?.id ?? null,
+      replayPlanRow?.version ?? null,
+      origin,
+      replay ? JSON.stringify(planDockerParts(replay.plan)) : null,
+    ],
+  );
+  let requestId: string | null = null;
+  if (!replay) {
+    requestId = (
+      await createDevOpsRequestIn(ctx, tx, {
+        workstationId: ws.id,
+        orgId: project.org_id,
+        summary: req.note ? `${summary}\n\n${req.note}` : summary,
+        requestedBy: { kind: 'user', id: user.id, name: user.displayName },
+        ...(card ? { cardId: card.id } : {}),
+        origin: card ? 'card' : 'workstation',
+        context: {
+          projectId: project.id,
+          workstationId: ws.id,
+          ...(card ? { cardId: card.id } : {}),
+          requestKind: 'run',
+          envId,
+        },
+      })
+    ).requestId;
+    await exec(tx, 'UPDATE run_environments SET devops_request_id=$2 WHERE id=$1', [envId, requestId]);
+  }
+  await ctx.store.append(
+    [
+      {
+        streamId: streamId.run(envId),
+        event: {
+          type: 'RunEnvironmentRequested',
+          payload: {
+            envId,
+            projectId: project.id,
+            workstationId: ws.id,
+            purpose: 'manual',
+            ...(card ? { cardId: card.id } : {}),
+            sources: sourcesJson,
+            services: req.services ?? [],
+            requestedBy: user.id,
+            requestId,
+            expiresAt: expiresAt.toISOString(),
+          },
+        },
+        actor: userActor(user.id),
+        scope: projectScope(project.org_id, project.id),
+      },
+    ],
+    { tx },
+  );
+  const payload: RunStartPayload = {
+    envId,
+    projectId: project.id,
+    projectKey: project.key,
+    projectName: project.name,
+    purpose: 'manual',
+    requestId,
+    sources: chosen.map((s) => ({
+      repoId: s.repo.id,
+      name: s.repo.name,
+      remoteUrlNormalized: s.repo.remote_url_normalized,
+      branch: s.branch,
+      ...(s.repo.project_path ? { projectPath: s.repo.project_path } : {}),
+    })),
+    services: req.services ?? [],
+    portRange: { ...DEFAULT_RUN_PORT_RANGE },
+    ttlAt: expiresAt.toISOString(),
+    allowDocker: settings.allowDocker,
+    ...(settings.buildGuides.length ? { buildGuides: settings.buildGuides } : {}),
+    ...(replay ? { replay } : {}),
+  };
+  await enqueueRunnerCommand(tx, ws.id, 'run.start', payload);
+  return { wsId: ws.id, swept };
+}
+
 export async function startRun(
   ctx: Ctx,
   user: AuthSession['user'],
@@ -547,253 +842,8 @@ export async function startRun(
     keep?: boolean;
   } = {},
 ): Promise<RunEnvironmentDto> {
-  const now = ctx.clock.now();
   const envId = randomUUID();
-  const result = await withAppendTx(ctx.pool, async (tx) => {
-    const project = await loadVisibleProject(tx, user.id, req.projectId);
-    if (project.status === 'archived') throw conflict('project_archived', 'this project is archived');
-    const card = req.cardId ? (await loadVisibleCard(tx, user.id, req.cardId)).card : undefined;
-    if (card && card.project_id !== project.id) throw notFound('card not found');
-
-    // The workstation: named, else the card's own, else the user's only connected one that holds the repositories.
-    let wsId = req.workstationId ?? (card?.home_workstation_id as string | undefined);
-    if (!wsId) {
-      const mine = await rows<{ id: string }>(
-        tx,
-        `SELECT w.id FROM workstations w WHERE w.user_id=$1 AND w.status='active' ORDER BY w.connected DESC, w.paired_at`,
-        [user.id],
-      );
-      wsId = mine[0]?.id;
-    }
-    if (!wsId) throw conflict('no_workstation', 'you have no workstation to run it on');
-    const ws = await one(
-      tx,
-      `SELECT id, user_id, name, connected FROM workstations WHERE id=$1 AND status='active'`,
-      [wsId],
-    );
-    if (!ws) throw notFound('workstation not found');
-    const manager = isOrgManager({ orgRole: await orgRoleOf(tx, user.id, project.org_id) });
-    if (ws.user_id !== user.id && !manager) throw notFound('workstation not found');
-    // R9 (audit F4): a branch runs only on a workstation whose user switched this organization on ("Works for").
-    if (!(await workstationServesOrg(tx, ws.id, project.org_id)))
-      throw conflict(
-        'workstation_not_serving',
-        `${ws.name} does not work for this organization: its owner switches it on under Works for on the Workstations page`,
-      );
-    const caps = await capsOf(tx, ws.id);
-    if (!caps.runs)
-      throw conflict(
-        'runs_not_supported',
-        `the runner on ${ws.name} is too old to run a branch: update the runner on that machine`,
-      );
-    if (!ws.connected) throw conflict('workstation_offline', `${ws.name} is offline`);
-    // Environments of this project on that workstation that are past their purpose or idle timeout go first.
-    const swept = await sweepPastPurposeIn(ctx, tx, { workstationId: ws.id, projectId: project.id });
-
-    // Repositories: the project's, cloned on this workstation.
-    const repos = await rows(
-      tx,
-      `SELECT pr.id, pr.name, pr.remote_url_normalized, pr.working_branch, pr.project_path
-         FROM project_repos pr JOIN workstation_repos wr ON wr.project_repo_id = pr.id AND wr.workstation_id = $2
-        WHERE pr.project_id=$1 AND pr.removed_at IS NULL ORDER BY pr.name, pr.id`,
-      [project.id, ws.id],
-    );
-    const wcard = card?.worktree_card_id
-      ? ((await one(tx, 'SELECT branch_name, ref, title, fields FROM cards WHERE id=$1', [
-          card.worktree_card_id,
-        ])) ?? card)
-      : card;
-    const cardBranch = wcard
-      ? (wcard.branch_name ?? cardBranchName(project.branch_prefix ?? '', wcard as never).name)
-      : null;
-    const wanted = new Map((req.sources ?? []).map((s) => [s.repoId, s.branch]));
-    for (const id of wanted.keys())
-      if (!repos.some((r) => r.id === id))
-        throw conflict(
-          'repo_not_cloned',
-          'a chosen repository is not part of the project or not cloned on this workstation',
-        );
-    const sources = repos.map((r) => {
-      const branch =
-        wanted.get(r.id) ??
-        (card && card.repo_id === r.id && cardBranch ? cardBranch : null) ??
-        r.working_branch ??
-        project.working_branch;
-      return { repo: r, branch: branch as string };
-    });
-    // With explicit sources only those repositories run; otherwise every cloned repository does.
-    const chosen = wanted.size ? sources.filter((s) => wanted.has(s.repo.id)) : sources;
-    if (card && card.repo_id && !chosen.some((s) => s.repo.id === card.repo_id))
-      throw conflict('repo_not_cloned', 'the card repository is not cloned on this workstation');
-    if (chosen.length === 0)
-      throw conflict('repo_not_cloned', 'no repository of this project is cloned on this workstation');
-    for (const s of chosen)
-      if (!isSafeGitRef(s.branch))
-        throw badRequest('invalid_branch', `"${s.branch}" is not a valid branch name`);
-
-    const key = branchKey(chosen.map((s) => ({ repoId: s.repo.id, branch: s.branch })));
-    const same = await one(
-      tx,
-      `SELECT id, state FROM run_environments WHERE workstation_id=$1 AND project_id=$2 AND branch_key=$3
-          AND purpose='manual' AND state NOT IN ('stopped','failed') AND stop_requested_at IS NULL`,
-      [ws.id, project.id, key],
-    );
-    if (same)
-      throw conflict('already_running', 'this branch is already running on that workstation', {
-        envId: same.id,
-      });
-    const live = await rows(
-      tx,
-      `SELECT e.id, p.key AS project_key, e.sources FROM run_environments e JOIN projects p ON p.id = e.project_id
-        WHERE e.workstation_id=$1 AND e.state NOT IN ('stopped','failed') AND e.stop_requested_at IS NULL
-        ORDER BY e.created_at`,
-      [ws.id],
-    );
-    if (live.length >= caps.max)
-      throw conflict(
-        'run_cap',
-        `${ws.name} already runs ${live.length} environment${live.length === 1 ? '' : 's'} (the limit is ${caps.max}): stop one first`,
-        { running: live.map((l) => ({ id: l.id, projectKey: l.project_key })) },
-      );
-
-    const settings = RunSettingsSchema.parse(project.run_settings ?? {});
-    // Until it is ready the longest run applies (a DevOps engineer may take a while); from healthy on it stops after the
-    // idle timeout, and an open panel moves that (touch), at most to the longest run.
-    const expiresAt = new Date(now.getTime() + settings.ttlHours * 3600_000);
-    const origin = opts.testPlan ? (opts.keep ? 'try_keep' : 'try') : 'branch';
-    const sourcesJson = chosen.map((s) => ({ repoId: s.repo.id, branch: s.branch, commit: null }));
-    const summary = `Run ${chosen.map((s) => `${s.repo.name}@${s.branch}`).join(', ')} of ${project.name}${card ? ` (card ${card.ref})` : ''}`;
-
-    // A current saved plan is replayed by the runner with no model call; anything else goes through the DevOps engineer.
-    if (opts.testPlan && !caps.replay)
-      throw conflict(
-        'runs_not_supported',
-        `the runner on ${ws.name} is too old to test steps: update the runner on that machine`,
-      );
-    const found = opts.testPlan
-      ? {
-          replay: {
-            planId: randomUUID(),
-            version: 1,
-            plan: opts.testPlan,
-            buildHash: null,
-          } as NonNullable<RunStartPayload['replay']>,
-          planRow: undefined,
-          consentNeeded: undefined,
-        }
-      : await findReplay(
-          ctx,
-          tx,
-          project.id,
-          ws.id,
-          caps.replay,
-          chosen.map((c) => c.repo.id),
-          req.services ?? [],
-        );
-    if (found.consentNeeded && !found.replay)
-      throw conflict(
-        'plan_needs_consent',
-        `The run steps (version ${found.consentNeeded.version}) were written by someone else. The owner of ${ws.name} has to allow them on that computer first.`,
-        { planId: found.consentNeeded.id, workstationId: ws.id },
-      );
-    const replayPlanRow = found.planRow;
-    // every environment gets its own names (compose project, ...)
-    const replay = found.replay
-      ? { ...found.replay, plan: expandEnvId(found.replay.plan, envId) }
-      : undefined;
-    await exec(
-      tx,
-      `INSERT INTO run_environments (id, org_id, project_id, workstation_id, purpose, card_id, sources, services, state,
-          requested_by, branch_key, created_at, updated_at, expires_at, replayed, plan_id, plan_version, origin, touched_at, started_at)
-       VALUES ($1,$2,$3,$4,'manual',$5,$6::jsonb,$7::text[],'requested',$8,$9,$10,$10,$11,$12,$13,$14,$15,$10,$10)`,
-      [
-        envId,
-        project.org_id,
-        project.id,
-        ws.id,
-        card?.id ?? null,
-        JSON.stringify(sourcesJson),
-        req.services ?? [],
-        user.id,
-        key,
-        now,
-        expiresAt,
-        !!replay,
-        replayPlanRow?.id ?? null,
-        replayPlanRow?.version ?? null,
-        origin,
-      ],
-    );
-    let requestId: string | null = null;
-    if (!replay) {
-      requestId = (
-        await createDevOpsRequestIn(ctx, tx, {
-          workstationId: ws.id,
-          orgId: project.org_id,
-          summary: req.note ? `${summary}\n\n${req.note}` : summary,
-          requestedBy: { kind: 'user', id: user.id, name: user.displayName },
-          ...(card ? { cardId: card.id } : {}),
-          origin: card ? 'card' : 'workstation',
-          context: {
-            projectId: project.id,
-            workstationId: ws.id,
-            ...(card ? { cardId: card.id } : {}),
-            requestKind: 'run',
-            envId,
-          },
-        })
-      ).requestId;
-      await exec(tx, 'UPDATE run_environments SET devops_request_id=$2 WHERE id=$1', [envId, requestId]);
-    }
-    await ctx.store.append(
-      [
-        {
-          streamId: streamId.run(envId),
-          event: {
-            type: 'RunEnvironmentRequested',
-            payload: {
-              envId,
-              projectId: project.id,
-              workstationId: ws.id,
-              purpose: 'manual',
-              ...(card ? { cardId: card.id } : {}),
-              sources: sourcesJson,
-              services: req.services ?? [],
-              requestedBy: user.id,
-              requestId,
-              expiresAt: expiresAt.toISOString(),
-            },
-          },
-          actor: userActor(user.id),
-          scope: projectScope(project.org_id, project.id),
-        },
-      ],
-      { tx },
-    );
-    const payload: RunStartPayload = {
-      envId,
-      projectId: project.id,
-      projectKey: project.key,
-      projectName: project.name,
-      purpose: 'manual',
-      requestId,
-      sources: chosen.map((s) => ({
-        repoId: s.repo.id,
-        name: s.repo.name,
-        remoteUrlNormalized: s.repo.remote_url_normalized,
-        branch: s.branch,
-        ...(s.repo.project_path ? { projectPath: s.repo.project_path } : {}),
-      })),
-      services: req.services ?? [],
-      portRange: { ...DEFAULT_RUN_PORT_RANGE },
-      ttlAt: expiresAt.toISOString(),
-      allowDocker: settings.allowDocker,
-      ...(settings.buildGuides.length ? { buildGuides: settings.buildGuides } : {}),
-      ...(replay ? { replay } : {}),
-    };
-    await enqueueRunnerCommand(tx, ws.id, 'run.start', payload);
-    return { wsId: ws.id, swept };
-  });
+  const result = await withAppendTx(ctx.pool, (tx) => startRunIn(ctx, tx, user, req, opts, envId));
   deliver(ctx, [result.wsId]);
   for (const id of result.swept) ctx.services.browser.runChanged(id);
   ctx.services.dispatcher.trigger();
@@ -876,7 +926,7 @@ export async function stopRun(ctx: Ctx, user: AuthSession['user'], id: string): 
     const r = await loadEnv(tx, user.id, id, true);
     if (!(await mayManage(tx, user.id, r)))
       throw forbidden(
-        'only the person who started it, the workstation owner or an organization Owner or Admin can stop it',
+        'only the person who started it, the owner of the computer or an organization Owner or Admin can stop it',
       );
     const stopAgain = r.state === 'failed' && r.stop_problem != null;
     if (!stopAgain && (!isLiveRunState(r.state) || r.state === 'stopping')) return null;
@@ -936,7 +986,7 @@ export async function restartRun(
     if (!r.ws_replay)
       throw conflict(
         'runs_not_supported',
-        'the runner on that workstation is too old to restart: update the runner on that machine',
+        'the Guildwise app on that computer is too old to restart: update it on that computer',
       );
     const how = restartable(r, now);
     if (!how)
@@ -951,7 +1001,7 @@ export async function restartRun(
     if (!(await workstationServesOrg(tx, r.workstation_id, r.org_id)))
       throw conflict(
         'workstation_not_serving',
-        `${ws?.name ?? 'that workstation'} does not work for this organization: its owner switches it on under Works for on the Workstations page`,
+        `${ws?.name ?? 'that computer'} does not work for this organization: its owner switches it on under Works for on the Computers page`,
       );
     if (!ws?.connected) throw conflict('workstation_offline', `${ws?.name ?? 'the workstation'} is offline`);
     if (how === 'revive') {
@@ -962,7 +1012,7 @@ export async function restartRun(
         [r.workstation_id, r.project_id, r.branch_key, r.id],
       );
       if (other)
-        throw conflict('already_running', 'this branch is already running on that workstation', {
+        throw conflict('already_running', 'this branch is already running on that computer', {
           envId: other.id,
         });
       const caps = await capsOf(tx, r.workstation_id);
@@ -973,7 +1023,7 @@ export async function restartRun(
         [r.workstation_id],
       );
       if (Number(live?.n ?? 0) >= caps.max)
-        throw conflict('run_cap', `that workstation already runs ${live?.n} environments: stop one first`);
+        throw conflict('run_cap', `that computer already runs ${live?.n} environments: stop one first`);
     }
     const project = await one(tx, 'SELECT run_settings FROM projects WHERE id=$1', [r.project_id]);
     const rs = RunSettingsSchema.parse(project?.run_settings ?? {});
@@ -1026,7 +1076,7 @@ export async function applyRunRestartResult(
 ): Promise<void> {
   const res = (result ?? {}) as { ok?: boolean; error?: string };
   if (ok && res.ok !== false) return;
-  const reason = (res.error ?? error ?? 'the runner could not restart the environment').slice(0, 2000);
+  const reason = (res.error ?? error ?? 'the Guildwise app could not restart the environment').slice(0, 2000);
   const now = ctx.clock.now();
   await withAppendTx(ctx.pool, async (tx) => {
     const r = await one(tx, 'SELECT * FROM run_environments WHERE id=$1 AND workstation_id=$2 FOR UPDATE', [
@@ -1200,7 +1250,9 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
                 r.org_id,
                 { kind: 'system' },
                 'system',
-                'The environment stopped: its ports are free again.',
+                (r.stop_problem as { containers?: unknown[] } | null)?.containers?.length
+                  ? 'The environment stopped: its ports are free and its containers are removed.'
+                  : 'The environment stopped: its ports are free again.',
               ),
             ],
             { tx },
@@ -1236,6 +1288,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
               stopped_at = CASE WHEN $8::boolean THEN $6 ELSE stopped_at END,
               stop_reason = CASE WHEN $8::boolean THEN $9::text ELSE stop_reason END,
               docker = COALESCE($10::jsonb, docker),
+              docker_refused = COALESCE(docker_refused, $13::jsonb),
               stop_problem = CASE WHEN $8::boolean THEN $11::jsonb ELSE stop_problem END,
               waiting_for = CASE WHEN $2::text = 'queued' THEN $12::jsonb ELSE NULL END,
               queued_at = CASE WHEN $2::text = 'queued' THEN COALESCE(queued_at, $6) ELSE NULL END,
@@ -1256,6 +1309,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
         msg.docker ? JSON.stringify(msg.docker) : null,
         state === 'failed' && msg.stopProblem ? JSON.stringify(msg.stopProblem) : null,
         state === 'queued' && msg.waitingFor ? JSON.stringify(msg.waitingFor) : null,
+        msg.dockerRefused ? JSON.stringify(msg.dockerRefused) : null,
       ],
     );
     const events: AppendInput[] = [];
@@ -1390,6 +1444,7 @@ export async function applyRunStatus(ctx: Ctx, workstationId: string, raw: RunSt
   });
   if (changed) {
     ctx.services.browser.runChanged(msg.envId);
+    ctx.services.copyAddresses?.envChanged(msg.envId);
     // A card may be waiting for its test environment (healthy), or need a new one (failed, stopped): look again.
     if (['healthy', 'failed', 'stopped'].includes(msg.state)) ctx.services.dispatcher.trigger();
   }
@@ -1463,11 +1518,11 @@ export async function applyRunPlanSaved(
     ],
     { tx },
   );
-  await exec(tx, 'UPDATE run_environments SET plan_id=$2, plan_version=$3 WHERE id=$1', [
-    r.id,
-    planId,
-    version,
-  ]);
+  await exec(
+    tx,
+    'UPDATE run_environments SET plan_id=$2, plan_version=$3, docker_use=$4::jsonb WHERE id=$1',
+    [r.id, planId, version, JSON.stringify(planDockerParts(plan.data))],
+  );
 }
 
 /** `command.result` of `run.start`: a refusal ends the environment as failed. */
@@ -1479,9 +1534,27 @@ export async function applyRunStartResult(
   result: unknown,
   error: string | undefined,
 ): Promise<void> {
+  const answer = RunStartAnswerSchema.safeParse(result ?? {}).data;
   const res = (result ?? {}) as { ok?: boolean; error?: string };
-  if (ok && res.ok !== false) return;
-  const reason = (res.error ?? error ?? 'the runner could not prepare the environment').slice(0, 2000);
+  if (ok && res.ok !== false) {
+    await envWaitAcceptedIn(ctx, String(payload.envId));
+    return;
+  }
+  // The workstation is full: a test environment of a card waits for a free one. Only the code decides, never the text.
+  if (
+    answer?.code === ENV_LIMIT_CODE &&
+    (await applyEnvLimitRefusal(ctx, workstationId, String(payload.envId), answer))
+  ) {
+    await applyRunStatus(ctx, workstationId, {
+      envId: String(payload.envId),
+      state: 'stopped',
+      services: [],
+      error: (answer.error ?? 'the computer runs its limit of environments').slice(0, 2000),
+      endReason: 'stopped',
+    });
+    return;
+  }
+  const reason = (res.error ?? error ?? 'the Guildwise app could not prepare the environment').slice(0, 2000);
   await applyRunStatus(ctx, workstationId, {
     envId: String(payload.envId),
     state: 'failed',
@@ -1725,7 +1798,7 @@ export async function resendStuckStopsOnReconnect(ctx: Ctx, workstationId: strin
 
 /** The Desk alert (and the card and request notes) for an environment the server ended after an unconfirmed stop. */
 async function raiseStopTimeoutAlert(ctx: Ctx, tx: Tx, r: Row): Promise<void> {
-  const ws = String(r.workstation_name ?? 'its workstation');
+  const ws = String(r.workstation_name ?? 'its computer');
   const isTest = r.purpose === 'test' && r.card_id;
   const names = (r.repo_names ?? {}) as Record<string, string>;
   const branches = ((r.sources ?? []) as Array<{ repoId: string; branch: string }>)
@@ -1741,7 +1814,7 @@ async function raiseStopTimeoutAlert(ctx: Ctx, tx: Tx, r: Row): Promise<void> {
   const body = [
     `The server asked ${ws} to stop it at ${since} UTC, asked again ${n} min later and got no answer.`,
     `It marked the environment failed (${RUN_STOP_TIMEOUT_REASON})${isTest ? ` and freed its test slot, so the next test deploy of ${r.card_ref} can start` : ''}.`,
-    `The runner on ${ws} may still hold processes or ports of it: check that the runner is connected and restart it if it is stuck.`,
+    `The Guildwise app on ${ws} may still hold processes or ports of it: check that the Guildwise app is connected and restart it if it is stuck.`,
   ].join(' ');
   const scope = projectScope(r.org_id, r.project_id);
   await raiseOrCoalesce(
@@ -1882,7 +1955,7 @@ export async function pastPurpose(
         ? {
             why:
               r.state === 'requested'
-                ? 'The runner did not pick the environment up in time.'
+                ? 'The Guildwise app did not pick the environment up in time.'
                 : r.devops_request_id === null
                   ? 'The saved plan did not finish starting in time.'
                   : 'The DevOps engineer finished without making the environment ready.',
@@ -1895,7 +1968,7 @@ export async function pastPurpose(
  * Re-checks a test copy's card under its lock before a shift_ended stop: a claim that lands in the same moment wins.
  * Other causes need no re-check (the row itself is locked).
  */
-async function stillPastPurpose(tx: Tx, env: Row, cause: RunStopCause): Promise<boolean> {
+export async function stillPastPurpose(tx: Tx, env: Row, cause: RunStopCause): Promise<boolean> {
   if (cause !== 'shift_ended' && cause !== 'ttl') return true;
   if (env.purpose !== 'test' || !env.card_id) return true;
   const card = await one(tx, 'SELECT claim_id FROM cards WHERE id=$1 FOR UPDATE', [env.card_id]);

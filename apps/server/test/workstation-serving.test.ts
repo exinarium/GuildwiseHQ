@@ -11,7 +11,7 @@ import { workstationServesOrg } from '../src/simulation/fit.ts';
 import { ORIGIN, type TestApp, uniqueEmail } from './helpers/app.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
-import { latestInviteToken, messagesTo } from './helpers/mailpit.ts';
+import { invitationCount, latestInviteToken } from './helpers/mailpit.ts';
 import { createWorld, markOnline, ok, pairWorkstation, type World } from './helpers/world.ts';
 
 /**
@@ -60,7 +60,8 @@ const moveBody = (workstationId: string) => ({ workstationId, runtime: 'mock', m
 
 async function inviteMember(email: string, role: 'member' | 'admin' = 'member', projectIds: string[] = []) {
   // the invite mail goes out after the answer (R8): wait for this one, not an earlier invite to the same address
-  const before = (await messagesTo(email)).length;
+  // count invitations only: the new-computer notices of the paired computers are no invitation
+  const before = await invitationCount(email);
   await ok(req(w.owner.cookie, 'POST', '/api/org/invitations', { email, role, projectIds }), 201);
   return latestInviteToken(email, ORIGIN, before + 1);
 }

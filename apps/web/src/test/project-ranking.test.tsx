@@ -7,10 +7,11 @@ import {
   type ProjectDto,
 } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { meKey } from '../api/queries/auth.ts';
 import { moveTo, ProjectRankList } from '../components/ProjectRankList.tsx';
 import { ToastProvider } from '../components/ui.tsx';
 import { Projects } from '../pages/Projects.tsx';
@@ -60,7 +61,13 @@ const rankCalls = () =>
     .filter(([u, i]) => String(u) === '/api/projects/ranking' && (i as RequestInit)?.method === 'PUT')
     .map(([, i]) => JSON.parse(String((i as RequestInit).body)).projectIds as string[]);
 
-function page(role: string, projects: ProjectDto[] = PROJECTS, rankStatus = 200, workflows: unknown[] = []) {
+function page(
+  role: string,
+  projects: ProjectDto[] = PROJECTS,
+  rankStatus = 200,
+  workflows: unknown[] = [],
+  path = '/projects',
+) {
   let current = projects;
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (url === '/api/auth/me') return json(me(role));
@@ -78,10 +85,12 @@ function page(role: string, projects: ProjectDto[] = PROJECTS, rankStatus = 200,
     return json({});
   });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  // The app has `me` before any page renders (RequireAuth); `/projects?new=1` opens the form on the first render.
+  qc.setQueryData(meKey, me(role));
   return render(
     <QueryClientProvider client={qc}>
       <ToastProvider>
-        <MemoryRouter>
+        <MemoryRouter initialEntries={[path]}>
           <Projects />
         </MemoryRouter>
       </ToastProvider>
@@ -243,6 +252,30 @@ describe('ProjectRankList on its own', () => {
 });
 
 describe('New project', () => {
+  it('the header New project is a link to /new for the Owner and Admins, and absent for a Member', async () => {
+    page('owner');
+    expect(await screen.findByTestId('projects-new')).toHaveAttribute('href', '/new');
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
+    expect(screen.queryByRole('form', { name: 'New project' })).toBeNull();
+    cleanup();
+    page('admin');
+    expect(await screen.findByTestId('projects-new')).toHaveAttribute('href', '/new');
+    cleanup();
+    page('member');
+    await screen.findByTestId('project-rank-list');
+    expect(screen.queryByRole('link', { name: 'New project' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New project' })).toBeNull();
+  });
+
+  it('the empty Projects page offers "Start your first project" (to /new) to the Owner only, not to a Member', async () => {
+    page('owner', []);
+    expect(await screen.findByTestId('start-first-project')).toHaveAttribute('href', '/new');
+    cleanup();
+    page('member', []);
+    expect(await screen.findByText('No projects yet')).toBeInTheDocument();
+    expect(screen.queryByTestId('start-first-project')).toBeNull();
+  });
+
   it('offers the project workflows by name, never the internal bugfix workflow', async () => {
     const latest = new Map(BUILTIN_WORKFLOWS.map((d) => [d.key, d]));
     const custom = {
@@ -257,9 +290,9 @@ describe('New project', () => {
       status: 'active',
       definition,
     }));
-    page('owner', PROJECTS, 200, workflows);
-    await userEvent.click(await screen.findByRole('button', { name: 'New project' }));
+    page('owner', PROJECTS, 200, workflows, '/projects?new=1');
     const form = await screen.findByRole('form', { name: 'New project' });
+    await waitFor(() => expect(within(form).getAllByRole('radio').length).toBeGreaterThan(1));
     const options = within(form)
       .getAllByRole('radio')
       .map((r) => (r as HTMLInputElement).value);
@@ -281,9 +314,9 @@ describe('New project', () => {
       status: 'active',
       definition,
     }));
-    page('owner', PROJECTS, 200, workflows);
-    await userEvent.click(await screen.findByRole('button', { name: 'New project' }));
+    page('owner', PROJECTS, 200, workflows, '/projects?new=1');
     const form = await screen.findByRole('form', { name: 'New project' });
+    await waitFor(() => expect(within(form).getAllByRole('radio').length).toBeGreaterThan(1));
     for (const type of BUSINESS_CARD_TYPES) {
       const radio = within(form).getByRole('radio', {
         name: new RegExp(BUSINESS_CARD_TYPE_LABELS[type]),
@@ -295,5 +328,34 @@ describe('New project', () => {
       expect(option.querySelector('svg')).not.toBeNull();
     }
     expect(within(form).queryByText('A custom workflow of your organization.')).toBeNull();
+  });
+});
+
+describe('Projects page: the CEO by its configured name', () => {
+  it('the empty page says the CEO picks the stack', async () => {
+    const named = { ...me('owner'), activeOrg: { ...me('owner').activeOrg, ceoName: 'Morgana' } };
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/auth/me') return json(named);
+      if (url.startsWith('/api/projects')) return json({ projects: [] });
+      if (url.includes('invitations')) return json({ invitations: [] });
+      if (url.startsWith('/api/workflows')) return json({ workflows: [] });
+      return json({});
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(meKey, named);
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <MemoryRouter initialEntries={['/projects']}>
+            <Projects />
+          </MemoryRouter>
+        </ToastProvider>
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText(
+        'Describe what you want in a sentence. Morgana picks what it is built with, hires the team and installs the tools.',
+      ),
+    ).toBeInTheDocument();
   });
 });

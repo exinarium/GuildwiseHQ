@@ -6,6 +6,7 @@ import { toDeskDto } from '../src/queries/desk.ts';
 import { q as rawQ } from './helpers/db.ts';
 import { messagesTo, messageText, waitForMessages } from './helpers/mailpit.ts';
 import { PNG, serveStorage, usePublicFormsWorld } from './helpers/public-forms.ts';
+import { tamperEnd } from './helpers/tamper.ts';
 import { ok } from './helpers/world.ts';
 
 const q = (sql: string, params?: unknown[]) => rawQ(sql, params) as Promise<any[]>;
@@ -281,7 +282,7 @@ describe('journey case: documents pending, runner offline', () => {
     const c = await caseOf(formId);
     expect(w.offline).toMatchObject({ requestId: c.id, status: 'held', linkSentAt: null });
     expect(new Date(w.offline.since).toISOString()).toBe(new Date(c.attempted_at).toISOString());
-    expect(w.events.map((e: any) => e.text)).toContain('Documents pending, runner offline');
+    expect(w.events.map((e: any) => e.text)).toContain('Documents pending, computer offline');
     expect(JSON.stringify(view)).not.toContain(email);
     expect(c.journey_wait_id).toBe(wait.id);
 
@@ -350,7 +351,7 @@ describe('secure link refusals', () => {
     await sweep();
     const mail = await linkFromMail(email);
 
-    const tampered = `${mail.token.slice(0, -3)}AAA`;
+    const tampered = tamperEnd(mail.token, 3);
     const bad = await pf.load(publicId, tampered);
     expect(bad.status).toBe(404);
     expect(bad.json.error.code).toBe('link_invalid');

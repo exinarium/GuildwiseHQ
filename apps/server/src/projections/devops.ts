@@ -17,8 +17,8 @@ export const devopsProjectors: Record<string, Projector> = {
       tx,
       `INSERT INTO devops_requests (id, org_id, workstation_id, devops_agent_id, thread_id, requested_by_kind,
          requested_by_id, requested_by_name, card_id, summary, hygiene, status, created_at, updated_at, origin, context,
-         job_ref, problem_key)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb,$15,$16)`,
+         job_ref, problem_key, repair)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$12::jsonb,'queued',$11,$11,$13,$14::jsonb,$15,$16,$17::jsonb)`,
       [
         p.requestId,
         orgId,
@@ -36,6 +36,7 @@ export const devopsProjectors: Record<string, Projector> = {
         p.context ? JSON.stringify(p.context) : null,
         p.jobRef ?? null,
         p.problemKey ?? null,
+        p.repair ? JSON.stringify(p.repair) : null,
       ],
     );
     if (p.hygiene)
@@ -69,17 +70,26 @@ export const devopsProjectors: Record<string, Projector> = {
     if (a) {
       await exec(
         tx,
-        `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at)
-         VALUES ($1,$2,$3,$4,NULL,'devops',NULL,'starting',$5,$6,false,$7)
+        `INSERT INTO shifts (id, org_id, agent_id, workstation_id, card_id, kind, stage, status, runtime, model, overflow, started_at, reserved)
+         VALUES ($1,$2,$3,$4,NULL,'devops',NULL,'starting',$5,$6,false,$7,$8)
          ON CONFLICT (id) DO NOTHING`,
-        [p.shiftId, a.org_id, p.agentId, p.workstationId, a.runtime, a.model, e.createdAt],
+        [
+          p.shiftId,
+          a.org_id,
+          p.agentId,
+          p.workstationId,
+          a.runtime,
+          a.model,
+          e.createdAt,
+          p.reserved === true,
+        ],
       );
     }
-    await exec(tx, `UPDATE devops_requests SET status='running', shift_id=$2, updated_at=$3 WHERE id=$1`, [
-      p.requestId,
-      p.shiftId,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE devops_requests SET status='running', shift_id=$2, updated_at=$3, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
+      [p.requestId, p.shiftId, e.createdAt],
+    );
   },
   EnvironmentChanged: async (tx, e) => {
     const p = (e.event as EventOf<'EnvironmentChanged'>).payload;
@@ -94,7 +104,7 @@ export const devopsProjectors: Record<string, Projector> = {
     const p = (e.event as EventOf<'DevOpsApprovalNeeded'>).payload;
     await exec(
       tx,
-      `UPDATE devops_requests SET status='needs_approval', shift_id=NULL, updated_at=$2,
+      `UPDATE devops_requests SET status='needs_approval', shift_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL,
               approval = $3::jsonb WHERE id=$1`,
       [
         p.requestId,
@@ -151,7 +161,7 @@ export const devopsProjectors: Record<string, Projector> = {
           SET status = CASE WHEN $2 = 'approved' THEN 'queued' ELSE 'failed' END,
               result_summary = CASE WHEN $2 = 'approved' THEN result_summary ELSE 'Approval rejected' || COALESCE(': ' || $4, '') END,
               approval = COALESCE(approval, '{}'::jsonb) || jsonb_build_object('resolution', $2::text, 'note', $4::text),
-              updated_at = $3
+              updated_at = $3, wait_reason = NULL, wait_since = NULL
         WHERE id=$1`,
       [p.requestId, p.resolution, e.createdAt, p.note ?? null],
     );
@@ -204,20 +214,37 @@ export const devopsProjectors: Record<string, Projector> = {
   },
   DevOpsRequestRequeued: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestRequeued'>).payload;
-    await exec(tx, `UPDATE devops_requests SET status='queued', shift_id=NULL, updated_at=$2 WHERE id=$1`, [
-      p.requestId,
-      e.createdAt,
-    ]);
+    await exec(
+      tx,
+      `UPDATE devops_requests SET status='queued', shift_id=NULL, updated_at=$2, wait_reason=NULL, wait_since=NULL WHERE id=$1`,
+      [p.requestId, e.createdAt],
+    );
+  },
+  // Why a queued request waits, and since when (kept while the reason stays the same). Only these two columns: the
+  // queue order and the overdue clocks read created_at/updated_at.
+  DevOpsRequestWaiting: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestWaiting'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests SET wait_reason=$2::text,
+              wait_since = CASE WHEN $2::text IS NULL THEN NULL ELSE COALESCE(wait_since, $3) END
+        WHERE id=$1`,
+      [p.requestId, p.reason, e.createdAt],
+    );
   },
   DevOpsRequestCompleted: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestCompleted'>).payload;
+    // Structured add-ons merged into `context` (absent on older events: context stays as it is)
+    const add = {
+      ...(p.conflictMove ? { conflictMove: p.conflictMove } : {}),
+      ...(p.refusal ? { runtimeRefusal: p.refusal } : {}),
+    };
     await exec(
       tx,
-      `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4,
-         context = CASE WHEN $5::jsonb IS NULL THEN context
-                        ELSE COALESCE(context, '{}'::jsonb) || jsonb_build_object('conflictMove', $5::jsonb) END
+      `UPDATE devops_requests SET status=$2, shift_id=NULL, result_summary=$3, updated_at=$4, wait_reason=NULL, wait_since=NULL,
+         context = CASE WHEN $5::jsonb IS NULL THEN context ELSE COALESCE(context, '{}'::jsonb) || $5::jsonb END
        WHERE id=$1`,
-      [p.requestId, p.status, p.summary, e.createdAt, p.conflictMove ? JSON.stringify(p.conflictMove) : null],
+      [p.requestId, p.status, p.summary, e.createdAt, Object.keys(add).length ? JSON.stringify(add) : null],
     );
   },
   DevOpsRequestCancelled: async (tx, e) => {
@@ -231,7 +258,7 @@ export const devopsProjectors: Record<string, Projector> = {
     await exec(
       tx,
       `UPDATE devops_requests
-          SET status='cancelled', shift_id=NULL, result_summary=$2, updated_at=$3, cancelled_at=$3,
+          SET status='cancelled', shift_id=NULL, result_summary=$2, updated_at=$3, cancelled_at=$3, wait_reason=NULL, wait_since=NULL,
               cancelled_by_kind=$4, cancelled_by_id=$5, cancelled_by_name=$6, cancel_source=$7, cancel_reason=$8,
               approval = CASE WHEN approval IS NULL THEN NULL
                               ELSE approval || jsonb_build_object('resolution', 'cancelled') END
@@ -248,6 +275,43 @@ export const devopsProjectors: Record<string, Projector> = {
       ],
     );
   },
+  // Ada closed a request she filed, with its outcome (owner's Card 71).
+  DevOpsRequestClosed: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestClosed'>).payload;
+    await exec(
+      tx,
+      `UPDATE devops_requests SET ada_closed_at=$2, ada_close_outcome=$3, ada_close_note=$4, ada_close_by_name=$5
+        WHERE id=$1 AND ada_closed_at IS NULL`,
+      [p.requestId, e.createdAt, p.outcome, p.note, p.by.name],
+    );
+  },
+  // A repair Ada ran herself for this request, and later its result (one entry per repairRef).
+  CeoRepairRequested: async (tx, e) => {
+    const p = (e.event as EventOf<'CeoRepairRequested'>).payload;
+    if (!p.requestId) return;
+    const entry = { ref: p.repairRef, at: e.createdAt, action: p.action, ground: p.ground, why: p.why };
+    await exec(
+      tx,
+      `UPDATE devops_requests SET ada_repairs = COALESCE(ada_repairs, '[]'::jsonb) || jsonb_build_array($2::jsonb)
+        WHERE id=$1`,
+      [p.requestId, JSON.stringify(entry)],
+    );
+  },
+  CeoRepairFinished: async (tx, e) => {
+    const p = (e.event as EventOf<'CeoRepairFinished'>).payload;
+    if (!p.requestId) return;
+    await exec(
+      tx,
+      `UPDATE devops_requests SET ada_repairs = (
+          SELECT COALESCE(jsonb_agg(CASE WHEN x->>'ref' = $2
+                                         THEN x || jsonb_build_object('decision', $3::text, 'report', $4::text,
+                                                                      'repairId', $5::text)
+                                         ELSE x END), '[]'::jsonb)
+            FROM jsonb_array_elements(COALESCE(ada_repairs, '[]'::jsonb)) x)
+        WHERE id=$1`,
+      [p.requestId, p.repairRef, p.decision, p.report.slice(0, 2000), p.repairId ?? null],
+    );
+  },
   // The same request, a new attempt. The earlier approval is cleared: a retry never carries a yes.
   DevOpsRequestRetried: async (tx, e) => {
     const p = (e.event as EventOf<'DevOpsRequestRetried'>).payload;
@@ -255,10 +319,29 @@ export const devopsProjectors: Record<string, Projector> = {
       tx,
       `UPDATE devops_requests
           SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
+              wait_reason=NULL, wait_since=NULL,
               cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
-              cancel_source=NULL, cancel_reason=NULL
+              cancel_source=NULL, cancel_reason=NULL,
+              context = CASE WHEN context ? 'runtimeRefusal' THEN context - 'runtimeRefusal' ELSE context END
         WHERE id=$1`,
       [p.requestId, p.attempt, e.createdAt],
+    );
+  },
+  DevOpsRequestReopened: async (tx, e) => {
+    const p = (e.event as EventOf<'DevOpsRequestReopened'>).payload;
+    // As a Retry, plus the marker `runtimeReopened` that nothing clears: a runtime change reopens a request only once.
+    await exec(
+      tx,
+      `UPDATE devops_requests
+          SET status='queued', attempt=$2, shift_id=NULL, approval=NULL, result_summary=NULL, updated_at=$3,
+              wait_reason=NULL, wait_since=NULL,
+              cancelled_at=NULL, cancelled_by_kind=NULL, cancelled_by_id=NULL, cancelled_by_name=NULL,
+              cancel_source=NULL, cancel_reason=NULL,
+              context = (COALESCE(context, '{}'::jsonb) - 'runtimeRefusal')
+                || jsonb_build_object('runtimeReopened',
+                     jsonb_build_object('at', $6::text, 'from', $4::text, 'to', $5::text))
+        WHERE id=$1`,
+      [p.requestId, p.attempt, e.createdAt, p.fromRuntime, p.toRuntime, new Date(e.createdAt).toISOString()],
     );
   },
   DevOpsAccessChanged: async (tx, e) => {

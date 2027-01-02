@@ -86,12 +86,13 @@ function show(
 }
 
 describe('the desk: CEO decisions', () => {
-  it('lists them in their own section with the question, the decision, the reason and "CEO decision · name"', async () => {
+  it('lists them in their own section with the question, the decision, the reason and "Decided by name"', async () => {
     show('owner', [decision(1), decision(2), deskItem({ id: U(5), title: 'Tabs or spaces?' })]);
     const section = await screen.findByTestId('ceo-decisions');
     expect(within(section).getByRole('heading', { name: /CEO decisions/ })).toBeInTheDocument();
-    const first = within(section).getByTestId(`desk-item-${U(61)}`);
-    expect(within(first).getByTestId('ceo-decision-badge')).toHaveTextContent('CEO decision · Johnny');
+    await userEvent.click(within(section).getByTestId(`desk-card-${U(61)}`));
+    const first = await screen.findByTestId(`desk-item-${U(61)}`);
+    expect(within(first).getByTestId('ceo-decision-badge')).toHaveTextContent('Decided by Johnny');
     expect(within(first).getByTestId('ceo-decision-asked')).toHaveTextContent(
       'Keep dev as the working branch (1)?',
     );
@@ -100,7 +101,7 @@ describe('the desk: CEO decisions', () => {
     expect(within(first).getByTestId('item-card')).toHaveTextContent('P4-12');
     // the normal item is not mixed into the section, and the decisions are not counted as waiting
     expect(within(section).queryByText('Tabs or spaces?')).toBeNull();
-    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting on you');
+    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting');
   });
 
   it('shows a question the CEO resolved as one item with the decision on it, to acknowledge, and no second card', async () => {
@@ -127,12 +128,15 @@ describe('the desk: CEO decisions', () => {
     });
     const calls = show('owner', [resolved, deskItem({ id: U(5), title: 'Tabs or spaces?' })]);
     const section = await screen.findByTestId('ceo-decisions');
-    const card = within(section).getByTestId(`desk-item-${U(90)}`);
-    expect(within(card).getByTestId('ceo-decision-resolved')).toHaveTextContent('Resolved by the CEO');
+    await userEvent.click(within(section).getByTestId(`desk-card-${U(90)}`));
+    const card = await screen.findByTestId(`desk-item-${U(90)}`);
+    expect(within(card).getByTestId('ceo-decision-resolved')).toHaveTextContent(
+      'Resolved by Johnny, nothing for you to decide',
+    );
     expect(within(card).getByTestId('ceo-decision-decided')).toHaveTextContent('moved to review');
     // exactly one card for it on the desk, and it is not counted as waiting on the owner
     expect(screen.getAllByTestId(`desk-item-${U(90)}`)).toHaveLength(1);
-    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting on you');
+    expect(screen.getByTestId('desk-counts')).toHaveTextContent('1 waiting');
     await userEvent.click(await within(card).findByTestId('ceo-decision-ack'));
     await waitFor(() =>
       expect(calls.some((c) => c.url === `/api/desk/${U(90)}/ceo-decision/acknowledge`)).toBe(true),
@@ -143,7 +147,7 @@ describe('the desk: CEO decisions', () => {
     show('owner', [decision(1)]);
     expect(await screen.findByTestId('ceo-decisions')).toBeInTheDocument();
     expect(screen.queryByTestId('desk-empty')).toBeNull();
-    expect(screen.getByTestId('desk-counts')).toHaveTextContent('0 waiting on you');
+    expect(screen.getByTestId('desk-counts')).toHaveTextContent('0 waiting');
   });
 
   it('acknowledges one decision', async () => {
@@ -236,6 +240,7 @@ describe('the desk: CEO decisions', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
+    await userEvent.click(await screen.findByRole('button', { name: /^Cora’s decisions/ }));
     await userEvent.click(await screen.findByText(/Answered and closed/));
     expect(await screen.findByTestId('ceo-lesson')).toHaveTextContent(
       'Lesson recorded: never keep a personal branch.',
@@ -283,27 +288,29 @@ describe('the desk: CEO decisions', () => {
       </QueryClientProvider>,
     );
     const chips = await screen.findByRole('group', { name: 'Filter items' });
-    const handledChip = await within(chips).findByRole('button', { name: /Handled by CEO/ });
-    const decisionsChip = within(chips).getByRole('button', { name: /CEO decisions/ });
+    // the chips carry the CEO's configured name (Cora in the fixtures)
+    const handledChip = await within(chips).findByRole('button', { name: /Handled by Cora/ });
+    const decisionsChip = within(chips).getByRole('button', { name: /Cora’s decisions/ });
     // one closed item handled by the CEO (the reviewed decision is a decision, not shown by this filter)
-    await waitFor(() => expect(handledChip).toHaveTextContent('Handled by CEO1'));
+    await waitFor(() => expect(handledChip).toHaveTextContent('Handled by Cora1'));
     // one open decision plus one reviewed (closed) decision
-    expect(decisionsChip).toHaveTextContent('CEO decisions2');
+    expect(decisionsChip).toHaveTextContent('Cora’s decisions2');
     await userEvent.click(handledChip);
     expect(await screen.findByText('Answered and closed (1)')).toBeInTheDocument();
     await userEvent.click(decisionsChip);
     expect(await screen.findByText('Answered and closed (1)')).toBeInTheDocument();
-    expect(within(screen.getByTestId('ceo-decisions')).getAllByTestId(/^desk-item-/)).toHaveLength(1);
+    expect(within(screen.getByTestId('ceo-decisions')).getAllByTestId(/^desk-card-/)).toHaveLength(1);
   });
 
   it('works on a phone: a card per decision that opens full screen with the actions', async () => {
     setMobile(true);
     show('owner', [decision(1), decision(2)]);
     const card = await screen.findByTestId(`desk-card-${U(61)}`);
-    expect(card).toHaveTextContent('CEO decision · Johnny');
+    expect(card).toHaveTextContent('Decided by Johnny');
     expect(await screen.findByTestId('ceo-decisions-ack-all')).toBeInTheDocument();
     await userEvent.click(card);
-    const sheet = await screen.findByTestId('desk-sheet');
+    const sheet = await screen.findByTestId('desk-item-view');
+    expect(screen.getByTestId('desk-back')).toHaveTextContent('All 2');
     expect(within(sheet).getByTestId('ceo-decision-decided')).toHaveTextContent('Keep main');
     expect(within(sheet).getByTestId('ceo-decision-ack')).toBeInTheDocument();
     expect(within(sheet).getByTestId('ceo-decision-correct')).toBeInTheDocument();
@@ -362,6 +369,7 @@ describe('the desk: CEO decisions', () => {
         </ToastProvider>
       </QueryClientProvider>,
     );
+    await userEvent.click(await screen.findByRole('button', { name: /^Cora’s decisions/ }));
     await userEvent.click(await screen.findByText(/Answered and closed/));
   }
 
@@ -420,7 +428,7 @@ describe('the desk: CEO decisions', () => {
     );
     expect(await screen.findByTestId('ceo-review-chip')).toHaveTextContent('Under review');
     expect(screen.getByTestId('ceo-review-nofix')).toHaveTextContent('Nothing was built on it');
-    expect(screen.getByTestId('ceo-review-step-ceo')).toHaveTextContent('Waiting for the CEO');
+    expect(screen.getByTestId('ceo-review-step-ceo')).toHaveTextContent('Waiting for Johnny to reply.');
     expect(screen.queryByTestId('ceo-review-step-final')).toBeNull();
   });
 
@@ -433,7 +441,9 @@ describe('the desk: CEO decisions', () => {
         lesson: 'Lesson (owner correction, recorded without the CEO): use develop.',
       }),
     );
-    expect(await screen.findByTestId('ceo-review-without')).toHaveTextContent('Recorded without the CEO');
+    expect(await screen.findByTestId('ceo-review-without')).toHaveTextContent(
+      'Recorded without Johnny: no reply came in time.',
+    );
     expect(screen.getByTestId('ceo-review-chip')).toHaveTextContent('Lesson recorded · no fix cards');
   });
 
@@ -441,7 +451,7 @@ describe('the desk: CEO decisions', () => {
     setMobile(true);
     show('owner', [{ ...corrected(1, { review: 'lesson', final: null }), status: 'open' }]);
     await userEvent.click(await screen.findByTestId(`desk-card-${U(61)}`));
-    const sheet = await screen.findByTestId('desk-sheet');
+    const sheet = await screen.findByTestId('desk-item-view');
     expect(within(sheet).getByTestId('ceo-review-chip')).toHaveTextContent('Under review');
     expect(within(sheet).getByTestId('ceo-review-step-ceo')).toHaveTextContent(
       'I trusted the intake default.',

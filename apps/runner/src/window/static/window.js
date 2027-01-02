@@ -10,10 +10,10 @@
     hello: null,
     state: null,
     dialogOpen: false,
-    // the typed acceptance sentence for Standard: kept here so the 5 s refresh does not empty the field mid-typing
-    trustPhrase: '',
     timer: null,
     pairTimer: null,
+    // true while signed in with the approval passkey (an approval then needs a touch of its own)
+    passkeySession: false,
   };
 
   // ------------------------------------------------------------ DOM (text only)
@@ -46,7 +46,8 @@
       h('span', { class: 'value' }, ...value),
     );
 
-  function commandBox(command) {
+  // A Copy button that copies exactly `text`.
+  function copyButton(text) {
     const copy = h('button', { class: 'btn small', type: 'button', text: 'Copy' });
     copy.addEventListener('click', () => {
       const done = () => {
@@ -55,9 +56,12 @@
           copy.textContent = 'Copy';
         }, 1500);
       };
-      if (navigator.clipboard) navigator.clipboard.writeText(command).then(done, () => {});
+      if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => {});
     });
-    return h('div', { class: 'cmd' }, h('code', { text: command }), copy);
+    return copy;
+  }
+  function commandBox(command) {
+    return h('div', { class: 'cmd' }, h('code', { text: command }), copyButton(command));
   }
 
   // ------------------------------------------------------------ header
@@ -135,7 +139,8 @@
 
   /** A fresh challenge, signed with the browser key, gives a session (memory only). */
   async function signIn() {
-    if (!S.key) return false;
+    // a passkey session needs a touch to start again: never silently
+    if (S.passkeySession || !S.key) return false;
     const ch = await api('GET', '/api/challenge');
     if (ch.status !== 200 || !S.hello) return false;
     const text = `gw-approvals|${S.hello.instance}|${S.hello.port}|${ch.data.nonce}`;
@@ -152,6 +157,196 @@
     if (r.status !== 200) return false;
     S.token = r.data.token;
     return true;
+  }
+
+  // ------------------------------------------------------------ the approval passkey (WebAuthn, on localhost only)
+  const toBuf = (t) => {
+    const n = t.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(n + '='.repeat((4 - (n.length % 4)) % 4));
+    return Uint8Array.from(bin, (c) => c.charCodeAt(0)).buffer;
+  };
+  const toB64u = (buf) =>
+    btoa(String.fromCharCode(...new Uint8Array(buf)))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+  const passkeyWords = {
+    signIn: 'Sign in with your approval passkey',
+    useOnLocalhost: 'Use your approval passkey',
+    allow: 'Allow with passkey',
+    notUsed: 'The passkey was not used. Nothing was approved.',
+    createTitle: 'Create your approval passkey',
+    createButton: 'Create approval passkey',
+    createWaiting: 'Finish in the window that opened.',
+    createDone: 'Approval passkey created. You can close this tab.',
+    failedTitle: 'The passkey was not created.',
+    failedCancelled: 'The window was closed or timed out. Nothing was saved.',
+    failedNoAuthenticator:
+      'This computer has no Windows Hello or Touch ID. Plug in a security key, then try again.',
+    failedRefused: 'This computer did not accept it. Nothing was saved.',
+    tryAgain:
+      'Go back to the app and try again, or add one in a terminal with the Guildwise app command of this computer and: approvals passkey add',
+    sectionTitle: 'Approval passkey',
+    sectionEmpty: 'No approval passkey on this computer.',
+  };
+  const canPasskey = () =>
+    typeof window.PublicKeyCredential === 'function' &&
+    !!navigator.credentials &&
+    location.hostname === 'localhost';
+
+  /** One touch: navigator.credentials.get over a challenge the runner made. Returns the assertion fields, or null. */
+  async function touchFor(c) {
+    try {
+      const cred = await navigator.credentials.get({
+        publicKey: {
+          challenge: toBuf(c.challenge),
+          rpId: c.rpId,
+          allowCredentials: c.allowCredentials.map((id) => ({ type: 'public-key', id: toBuf(id) })),
+          userVerification: 'required',
+          timeout: c.timeout,
+        },
+      });
+      if (!cred) return null;
+      return {
+        credentialId: toB64u(cred.rawId),
+        clientDataJSON: toB64u(cred.response.clientDataJSON),
+        authenticatorData: toB64u(cred.response.authenticatorData),
+        signature: toB64u(cred.response.signature),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function signInPasskey() {
+    const c = await api('POST', '/api/passkey/session-challenge', {});
+    if (c.status !== 200) return false;
+    const a = await touchFor(c.data);
+    if (!a) return false;
+    const r = await api('POST', '/api/passkey/session', { nonce: c.data.nonce, ...a });
+    if (r.status !== 200) return false;
+    S.token = r.data.token;
+    S.passkeySession = true;
+    return true;
+  }
+
+  const SAFETY_ACTIONS = [
+    'trust.profile',
+    'trust.depsRepo.remove',
+    'devops.grant',
+    'devops.revoke',
+    'devops.requests',
+    'devops.install',
+    'devops.toolInstall',
+    'devops.hygiene',
+    'ceiling.set',
+    'repo.scripts',
+    'deploy.mode',
+    'maintenance.on',
+  ];
+
+  /** Posts one change. On a passkey session everything but a refusal needs a fresh touch bound to this exact change. */
+  async function postChange(change) {
+    const free = ['held.deny', 'held.denyGroup', 'localPasskey.remove', 'maintenance.off'].includes(
+      change.action,
+    );
+    // A6: the safety settings need the approval passkey of this computer; a paired browser signs in with it first
+    if (!S.passkeySession && SAFETY_ACTIONS.includes(change.action)) {
+      if (!(await signInPasskey()))
+        return {
+          status: 403,
+          data: {
+            error:
+              'Confirm this with your approval passkey. If this computer has none, create one first or change it in the terminal with the Guildwise app command of this computer and: setup',
+          },
+        };
+    }
+    if (!S.passkeySession || free) return api('POST', '/api/change', change);
+    const c = await api('POST', '/api/passkey/change-challenge', { change });
+    if (c.status !== 200) return c;
+    const a = await touchFor(c.data);
+    if (!a) return { status: 403, data: { error: passkeyWords.notUsed } };
+    return api('POST', '/api/passkey/change', { change, nonce: c.data.nonce, ...a });
+  }
+
+  /** The page of the link from `approvals passkey add`: creates the passkey with the operating system. */
+  function showRegister(token) {
+    const app = document.getElementById('app');
+    const note = h('p', { class: 'muted' });
+    const fail = (reason, text) => {
+      api('POST', '/api/passkey/register/failed', { token, reason });
+      app.replaceChildren(
+        h(
+          'section',
+          { class: 'panel narrow' },
+          h('h1', { text: passkeyWords.failedTitle }),
+          h('p', { class: 'error', text }),
+          h('p', { class: 'muted', text: passkeyWords.tryAgain }),
+        ),
+      );
+    };
+    const btn = h('button', { class: 'btn primary', type: 'button', text: passkeyWords.createButton });
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      note.textContent = passkeyWords.createWaiting;
+      const o = await api('POST', '/api/passkey/register/options', { token });
+      if (o.status !== 200) {
+        btn.disabled = false;
+        note.textContent = o.data.error || `error ${o.status}`;
+        return;
+      }
+      const pk = o.data;
+      let cred;
+      try {
+        cred = await navigator.credentials.create({
+          publicKey: {
+            ...pk,
+            challenge: toBuf(pk.challenge),
+            user: { ...pk.user, id: toBuf(pk.user.id) },
+            excludeCredentials: pk.excludeCredentials.map((e) => ({ type: e.type, id: toBuf(e.id) })),
+          },
+        });
+      } catch (err) {
+        const name = err && err.name;
+        if (name === 'NotSupportedError') return fail('no_authenticator', passkeyWords.failedNoAuthenticator);
+        if (name === 'InvalidStateError') return fail('refused', passkeyWords.failedRefused);
+        return fail('cancelled', passkeyWords.failedCancelled);
+      }
+      if (!cred) return fail('cancelled', passkeyWords.failedCancelled);
+      const r = cred.response;
+      const body = {
+        token,
+        credentialId: toB64u(cred.rawId),
+        clientDataJSON: toB64u(r.clientDataJSON),
+        authenticatorData: toB64u(r.getAuthenticatorData()),
+        publicKey: btoa(String.fromCharCode(...new Uint8Array(r.getPublicKey()))),
+        alg: r.getPublicKeyAlgorithm(),
+        transports: typeof r.getTransports === 'function' ? r.getTransports() : [],
+      };
+      const done = await api('POST', '/api/passkey/register', body);
+      if (done.status !== 200) return fail('refused', passkeyWords.failedRefused);
+      app.replaceChildren(
+        h(
+          'section',
+          { class: 'panel narrow' },
+          h('h1', { text: passkeyWords.createTitle }),
+          h('p', { text: passkeyWords.createDone }),
+          h('a', { class: 'btn', href: '/', text: passkeyWords.signIn }),
+        ),
+      );
+    });
+    app.replaceChildren(
+      h(
+        'section',
+        { class: 'panel narrow' },
+        h('h1', { text: passkeyWords.createTitle }),
+        h('p', {
+          text: 'Windows Hello, Touch ID or a security key signs your approvals on this computer. The passkey stays on this computer.',
+        }),
+        btn,
+        note,
+      ),
+    );
   }
 
   // ------------------------------------------------------------ sign-in page (pairing)
@@ -176,10 +371,34 @@
         steps.replaceChildren(h('p', { class: 'error', text: `Could not start pairing: ${err.message}` }));
       }
     });
+    S.passkeySession = false;
+    let passkeyBlock = null;
+    if (S.hello && S.hello.approvalPasskey) {
+      if (canPasskey()) {
+        const pkBtn = h('button', { class: 'btn primary', type: 'button', text: passkeyWords.signIn });
+        const pkErr = h('p', { class: 'error' });
+        pkBtn.addEventListener('click', async () => {
+          pkBtn.disabled = true;
+          if (await signInPasskey()) showMain();
+          else {
+            pkBtn.disabled = false;
+            pkErr.textContent = passkeyWords.notUsed;
+          }
+        });
+        passkeyBlock = h('div', { class: 'actions' }, pkBtn, pkErr);
+      } else if (location.hostname !== 'localhost' && S.hello.passkeyHost) {
+        passkeyBlock = h(
+          'p',
+          null,
+          h('a', { href: S.hello.passkeyHost + '/', text: passkeyWords.useOnLocalhost }),
+        );
+      }
+    }
     app.replaceChildren(
       h(
         'section',
         { class: 'panel narrow' },
+        passkeyBlock,
         h('h1', { text: 'Pair this browser' }),
         note ? h('p', { class: 'notice', text: note }) : null,
         h('p', {
@@ -190,25 +409,128 @@
       ),
     );
   }
-  function pairSteps(p) {
+  // No installer asks about this browser: the code, large, with its own Copy; then the command for a terminal.
+  function pairSteps(p, note) {
     return [
+      note ? h('p', { class: 'notice', text: note }) : null,
+      h('p', { text: 'Type this code where setup asks for it in your terminal:' }),
       h(
-        'ol',
-        { class: 'list' },
-        h('li', null, 'Copy this command:', commandBox(p.command)),
-        h('li', {
-          text: 'Paste it into a terminal on this computer and press Enter. Type yes when it asks.',
-        }),
-        h('li', { text: 'This page opens by itself. The code works for 10 minutes.' }),
+        'div',
+        { class: 'pair-code-box' },
+        h('div', { class: 'pair-code', text: p.code }),
+        copyButton(p.code),
       ),
+      h('h2', { text: 'Setup not running?' }),
+      h('p', {
+        text: 'Paste this command into a terminal on this computer and press Enter. Type yes when it asks.',
+      }),
+      commandBox(p.command),
       h(
         'p',
         { class: 'muted' },
         'Fingerprint ',
         h('strong', { text: p.fingerprint }),
-        ' (the terminal shows the same).',
+        ' (the terminal shows the same). This page opens by itself. The code works for 10 minutes.',
       ),
+    ].filter(Boolean);
+  }
+
+  // The installer opened this page and asks about this browser: the check text to compare, large.
+  function installerSteps(checkText, state) {
+    if (state === 'refused')
+      return [
+        h('p', {
+          class: 'error',
+          text: 'This browser was not paired. Setup did not get a yes.',
+        }),
+      ];
+    return [
+      h('p', { text: 'Setup in your terminal asks: Pair the browser that shows' }),
+      h('div', { class: 'check-text', text: checkText }),
+      h('p', {
+        text: 'If setup shows the same, type yes there and press Enter. This page opens by itself.',
+      }),
     ];
+  }
+
+  // Pairing the browser the installer opened (#pair=<token>): no click and nothing to type here.
+  async function showInstallerPair(install) {
+    stopTimers();
+    S.token = null;
+    S.passkeySession = false;
+    const app = document.getElementById('app');
+    const steps = h('div', { class: 'steps' });
+    app.replaceChildren(
+      h('section', { class: 'panel narrow' }, h('h1', { text: 'Pair this browser' }), steps),
+    );
+    const manual = async (note) => {
+      stopTimers();
+      try {
+        const r = await api('POST', '/api/pair', { spki: S.key.spki });
+        if (r.status !== 200) throw new Error(r.data.error || `error ${r.status}`);
+        steps.replaceChildren(...pairSteps(r.data, note));
+        S.pairTimer = setInterval(async () => {
+          if (await signIn()) showMain();
+        }, 3000);
+      } catch (err) {
+        steps.replaceChildren(h('p', { class: 'error', text: `Could not start pairing: ${err.message}` }));
+      }
+    };
+    try {
+      if (!S.key) S.key = await makeKey();
+      const r = await api('POST', '/api/pair', { spki: S.key.spki, install });
+      if (r.status !== 200) throw new Error(r.data.error || `error ${r.status}`);
+      const p = r.data;
+      if (p.installer !== 'waiting') {
+        steps.replaceChildren(
+          ...pairSteps(
+            p,
+            p.installNote === 'used'
+              ? 'This pairing link was already used. If setup asks about a browser, answer no.'
+              : 'Setup is no longer waiting. This browser is not paired yet.',
+          ),
+        );
+        S.pairTimer = setInterval(async () => {
+          if (await signIn()) showMain();
+        }, 3000);
+        return;
+      }
+      // the page computes the check text from its own key: a swapped request would not match the terminal
+      const checkText = S.key.keyHash.slice(0, 8);
+      steps.replaceChildren(...installerSteps(checkText, 'waiting'));
+      let busy = false;
+      S.pairTimer = setInterval(async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          if (await signIn()) return showMain();
+          const st = await api('POST', '/api/pair/state', { code: p.code });
+          const state = st.data.state;
+          if (state === 'refused') {
+            stopTimers();
+            const again = h('button', {
+              class: 'btn primary',
+              type: 'button',
+              text: 'Pair with a code instead',
+            });
+            again.addEventListener('click', () => manual(null));
+            steps.replaceChildren(...installerSteps(checkText, 'refused'), again);
+          } else if (state === 'none') {
+            stopTimers();
+            steps.replaceChildren(
+              ...pairSteps(p, 'Setup is no longer waiting. This browser is not paired yet.'),
+            );
+            S.pairTimer = setInterval(async () => {
+              if (await signIn()) showMain();
+            }, 3000);
+          }
+        } finally {
+          busy = false;
+        }
+      }, 1500);
+    } catch (err) {
+      steps.replaceChildren(h('p', { class: 'error', text: `Could not start pairing: ${err.message}` }));
+    }
   }
 
   // ------------------------------------------------------------ main page
@@ -233,10 +555,10 @@
             text: `The local settings file is not valid, so the safe defaults apply: ${st.policyError}`,
           })
         : null,
-      row('Runner version', st.version),
+      row('Guildwise app version', st.version),
       row('Guildwise server', ...servers),
       row('Instance', st.instance),
-      row('Runner account', st.runnerUser),
+      row('Account the Guildwise app uses', st.runnerUser),
       row('Docker', st.docker),
       row(
         'Working now',
@@ -282,7 +604,7 @@
               text: 'Let DevOps helpers install tools',
               onclick: () =>
                 ask(
-                  'Let the DevOps helpers install the tools your projects need, in the runner’s own folder?',
+                  'Let the DevOps helpers install the tools your projects need, in the Guildwise app’s own folder?',
                   null,
                   'Yes, allow',
                   async () => send({ action: 'devops.install', on: true }),
@@ -292,7 +614,7 @@
             commandBox(b.command),
           )
         : h('p', {
-            text: `Turn on "${b.switchLabel}" on the website: Workstations page, this computer, DevOps engineer.`,
+            text: `Turn on "${b.switchLabel}" on the website: Computers page, this computer, DevOps engineer.`,
           }),
     );
   }
@@ -478,61 +800,33 @@
     const standard = a.trustProfile === 'standard';
     const list = h('ul', null, ...(a.trustProfileContents || []).map((t) => h('li', { text: t })));
     const note = h('p', { class: 'muted', text: '' });
-    if (standard) S.trustPhrase = '';
-    const field = h('input', {
-      id: 'trust-phrase',
-      type: 'text',
-      placeholder: a.trustProfilePhrase,
-      'aria-label': 'Sentence to type',
-    });
-    field.value = S.trustPhrase;
-    const widen = h('button', {
-      class: 'btn',
-      type: 'button',
-      text: 'Switch to Standard',
-      onclick: async () => {
-        const err = await send({ action: 'trust.profile', profile: 'standard', accept: field.value });
-        if (err) note.textContent = err;
-        else {
-          S.trustPhrase = '';
-          refresh();
-        }
-      },
-    });
-    widen.disabled = S.trustPhrase !== a.trustProfilePhrase;
-    field.addEventListener('input', () => {
-      S.trustPhrase = field.value;
-      widen.disabled = field.value !== a.trustProfilePhrase;
-    });
+    // A6: no typed sentence; either switch asks for this computer's approval passkey (see postChange)
+    const switchTo = (profile, text) =>
+      h('button', {
+        class: 'btn',
+        type: 'button',
+        text,
+        onclick: async () => {
+          const err = await send({ action: 'trust.profile', profile });
+          if (err) note.textContent = err;
+          else refresh();
+        },
+      });
     return h(
       'div',
       { id: 'trust-profile', class: 'card linked' },
-      h('h3', { text: `Trust profile: ${standard ? 'Standard' : 'Strict'}` }),
+      h('h3', { text: `Careful by default: ${standard ? 'Balanced' : 'Strict'}` }),
       h('p', {
         text: standard
-          ? 'Standard: these routine jobs run without asking you. Anything else still asks, and says what is beyond the profile.'
-          : 'Strict: every DevOps action asks you first. Standard would let these routine jobs run without asking:',
+          ? 'Balanced: these routine jobs run without asking you. Anything else still asks, and says what is beyond the choice.'
+          : 'Strict: every DevOps action asks you first. Balanced would let these routine jobs run without asking:',
       }),
       list,
       standard ? depsReposBlock(a, note) : null,
+      h('p', { class: 'muted', text: 'Changing this asks for your approval passkey.' }),
       standard
-        ? h('button', {
-            class: 'btn',
-            type: 'button',
-            text: 'Switch to Strict (ask for everything)',
-            onclick: async () => {
-              const err = await send({ action: 'trust.profile', profile: 'strict' });
-              if (err) note.textContent = err;
-              else refresh();
-            },
-          })
-        : h(
-            'div',
-            null,
-            h('p', { class: 'muted', text: `To switch to Standard, type exactly: ${a.trustProfilePhrase}` }),
-            field,
-            widen,
-          ),
+        ? switchTo('strict', 'Switch to Strict (ask for everything)')
+        : switchTo('standard', 'Switch to Balanced'),
       note,
     );
   }
@@ -695,6 +989,56 @@
     );
   }
 
+  /**
+   * The maintenance permission per organization (`/#maintenance`). Turning on needs the approval passkey; turning off
+   * needs no confirmation and stops it at once. The words come from the runner (one place).
+   */
+  function maintenanceSection(list, words) {
+    if (!list || !words) return null;
+    return h(
+      'div',
+      { id: 'maintenance' },
+      h('h3', { text: words.title }),
+      list.length
+        ? list.map((o) => {
+            const box = h('input', { type: 'checkbox', checked: o.on, 'data-maintenance': o.orgId });
+            box.addEventListener('change', () => {
+              const want = box.checked;
+              box.checked = !want;
+              if (!want) {
+                // switching off: no question, it stops at once
+                void send({ action: 'maintenance.off', orgId: o.orgId }).then((err) => {
+                  if (err) ask(err, null, 'OK', async () => null);
+                  else void refresh();
+                });
+                return;
+              }
+              ask(`${words.turnOn}: ${words.title} for ${o.orgName}?`, o.bounds, words.turnOn, async () =>
+                send({ action: 'maintenance.on', orgId: o.orgId }),
+              );
+            });
+            return h(
+              'div',
+              { class: 'card' },
+              h(
+                'label',
+                { class: 'check' },
+                box,
+                h(
+                  'span',
+                  null,
+                  h('span', { text: `${o.orgName}: ${o.on ? o.value : words.valueOff}` }),
+                  h('small', { text: o.line }),
+                  h('small', { text: o.bounds }),
+                  h('small', { text: words.off }),
+                ),
+              ),
+            );
+          })
+        : h('p', { class: 'muted', text: 'No organization is offered to this computer yet.' }),
+    );
+  }
+
   function renderAllows(a) {
     const devops = a.devops.flatMap((o) => {
       const helper = o.agentName ? `DevOps helper "${o.agentName}"` : 'its DevOps helper';
@@ -753,7 +1097,7 @@
         : h('p', { class: 'muted', text: 'No organization offers a DevOps helper to this computer yet.' }),
       check(
         'Let DevOps helpers install the tools your projects need',
-        'The website’s “Install packages and tools” switch for this computer, sent from here. In the runner’s own folder, never system-wide. Safe choice: off.',
+        'The website’s “Install packages and tools” switch for this computer, sent from here. In the Guildwise app’s own folder, never system-wide. Safe choice: off.',
         a.devopsInstall,
         toggle(
           (on) =>
@@ -766,7 +1110,7 @@
       // quiet-approvals row 8: this computer's own downloads, kept apart from the website switch above (row 7)
       check(
         'DevOps may download the tools projects need without asking',
-        'Only downloads with a published checksum, into the runner’s own folder. Anything else still asks you.',
+        'Only downloads with a published checksum, into the Guildwise app’s own folder. Anything else still asks you.',
         a.toolInstall,
         toggle(
           (on) =>
@@ -803,6 +1147,7 @@
       ),
       ceilingSection(a.ceiling),
       writeFoldersSection(a.writeFolders, a.writeFoldersCommand),
+      maintenanceSection(a.maintenance, a.maintenanceWords),
       h('h3', { text: 'Install scripts' }),
       repos.length
         ? repos
@@ -853,6 +1198,34 @@
             onclick: () =>
               ask('Remove this approved release format?', null, 'Yes, remove', () =>
                 send({ action: 'formatter.pin', hash: f, add: false }),
+              ),
+          }),
+        ),
+      ),
+      h('h3', { text: passkeyWords.sectionTitle }),
+      (a.approvalPasskeys || []).length
+        ? null
+        : h('p', {
+            class: 'muted',
+            text: `${passkeyWords.sectionEmpty} Create one in a terminal with the Guildwise app command of this computer and: approvals passkey add`,
+          }),
+      (a.approvalPasskeys || []).map((k) =>
+        h(
+          'div',
+          { class: 'actions' },
+          h('span', {
+            text: `Created on ${k.name}, ${when(k.createdAt)}${k.lastUsedAt ? `, last used ${when(k.lastUsedAt)}` : ''}`,
+          }),
+          h('button', {
+            class: 'btn small',
+            type: 'button',
+            text: 'Remove',
+            onclick: () =>
+              ask(
+                `Remove the approval passkey made on ${k.name}? It can no longer approve anything.`,
+                null,
+                'Yes, remove',
+                () => send({ action: 'localPasskey.remove', credentialId: k.credentialId }),
               ),
           }),
         ),
@@ -1001,6 +1374,8 @@
     S.dialogOpen = true;
     dlg.showModal();
   }
+  /** On a passkey session an approval is confirmed with the passkey: the drawn button says so. */
+  const yesWord = (text) => (S.passkeySession ? passkeyWords.allow : text);
   function confirmHeld(it, approve, always) {
     // a grouped approval: one yes for exactly the listed steps (the hash and member versions shown here)
     if (it.group) {
@@ -1019,13 +1394,17 @@
         );
         return;
       }
-      ask(`${it.summary}: run exactly these ${n} steps?`, it.detail, `Yes, run these ${n} steps`, () =>
-        send({
-          action: 'held.approveGroup',
-          id: it.id,
-          hash: it.group.hash,
-          members: it.group.members.map((m) => ({ id: m.id, version: m.version })),
-        }),
+      ask(
+        `${it.summary}: run exactly these ${n} steps?`,
+        it.detail,
+        yesWord(`Yes, run these ${n} steps`),
+        () =>
+          send({
+            action: 'held.approveGroup',
+            id: it.id,
+            hash: it.group.hash,
+            members: it.group.members.map((m) => ({ id: m.id, version: m.version })),
+          }),
       );
       return;
     }
@@ -1048,7 +1427,7 @@
       ask(
         `${it.what}: run exactly this, and keep these folders writable for this organization's DevOps helper on every later request?`,
         `${(it.writes || []).join('\n')}\n\n${it.detail}`,
-        'Yes, and always for these folders',
+        yesWord('Yes, and always for these folders'),
         async () => {
           const r = await sendFull({
             action: 'held.approve',
@@ -1076,7 +1455,7 @@
     ask(
       `${it.what}: run exactly this?`,
       it.detail,
-      'Yes, approve',
+      yesWord('Yes, approve'),
       // S2: the version shown here; a changed item is refused (409 "This item changed; look again")
       () =>
         send({
@@ -1090,8 +1469,8 @@
   }
   /** Sends one change; returns `{ ok, data, error }` (the answer's body, for messages beside a success). */
   async function sendFull(change) {
-    let r = await api('POST', '/api/change', change);
-    if (r.status === 401 && (await signIn())) r = await api('POST', '/api/change', change);
+    let r = await postChange(change);
+    if (r.status === 401 && (await signIn())) r = await postChange(change);
     if (r.status === 401) {
       showSignIn('Signed out. Pair or sign in again.');
       return { ok: false, data: null, error: null };
@@ -1102,8 +1481,8 @@
   }
   /** Sends one change; returns an error text, or null when it worked. */
   async function send(change) {
-    let r = await api('POST', '/api/change', change);
-    if (r.status === 401 && (await signIn())) r = await api('POST', '/api/change', change);
+    let r = await postChange(change);
+    if (r.status === 401 && (await signIn())) r = await postChange(change);
     if (r.status === 401) {
       showSignIn('Signed out. Pair or sign in again.');
       return null;
@@ -1112,18 +1491,14 @@
   }
 
   // ------------------------------------------------------------ refresh
-  /** True while the owner is typing the Standard acceptance sentence: a re-render would take the focus away. */
-  function typingTrustPhrase() {
-    const el = typeof document.activeElement === 'undefined' ? null : document.activeElement;
-    return !!el && el.id === 'trust-phrase';
-  }
   async function refresh() {
-    if (S.dialogOpen || typingTrustPhrase()) return;
+    if (S.dialogOpen) return;
     let r = await api('GET', '/api/state');
     if (r.status === 401 && (await signIn())) r = await api('GET', '/api/state');
     if (r.status === 401) return showSignIn('This browser is not signed in any more. Pair it again.');
-    if (r.status !== 200 || typingTrustPhrase()) return;
+    if (r.status !== 200) return;
     S.state = r.data;
+    S.passkeySession = r.data.status?.session === 'setup-passkey';
     renderHeader(r.data.header);
     document.getElementById('app').replaceChildren(...renderState(r.data));
     // the Desk's "needs a change on your computer" link: scroll to the limit section, nothing filled in
@@ -1162,21 +1537,49 @@
     mq.addEventListener('change', theme);
     const hello = await api('GET', '/api/hello');
     if (hello.status !== 200) {
-      document
-        .getElementById('app')
-        .replaceChildren(
-          h('p', { class: 'error', text: 'Open this page at the 127.0.0.1 address the runner shows.' }),
-        );
+      document.getElementById('app').replaceChildren(
+        h('p', {
+          class: 'error',
+          text: 'Open this page at the 127.0.0.1 address the Guildwise app shows.',
+        }),
+      );
       return;
     }
     S.hello = hello.data;
     renderHeader(S.hello);
+    // the link of `approvals passkey add`: the token is in the fragment, never sent to a server; remove it at once
+    const m = /^#passkey-new=([A-Za-z0-9_-]{20,100})$/.exec(location.hash);
+    if (m) {
+      history.replaceState(null, '', location.pathname);
+      if (!canPasskey()) {
+        document.getElementById('app').replaceChildren(
+          h('p', {
+            class: 'error',
+            text: 'Open this link in a browser on this computer, at the localhost address it shows.',
+          }),
+        );
+        return;
+      }
+      return showRegister(m[1]);
+    }
+    // the installer's link: a one-time token in the fragment (never sent as a URL), removed from the address at once
+    const pm = /^#pair=([A-Za-z0-9_-]{43})$/.exec(location.hash);
+    if (pm) history.replaceState(null, '', location.pathname);
     S.key = await loadKey();
-    if (S.key && (await signIn())) showMain();
-    else showSignIn(S.key ? 'This browser is not paired with this runner (or it was forgotten).' : null);
+    if (S.key && (await signIn())) {
+      // already paired: tell the waiting installer, so it does not wait for nothing
+      if (pm) await api('POST', '/api/pair/known', { install: pm[1] });
+      return showMain();
+    }
+    if (pm) return showInstallerPair(pm[1]);
+    showSignIn(
+      S.key
+        ? 'This browser is not paired with the Guildwise app on this computer (or it was forgotten).'
+        : null,
+    );
   }
 
   // for the rendering test (a minimal DOM): the renderers, without starting anything
-  self.gwApprovals = { renderState, headerText, pairSteps, dialogChildren, typingTrustPhrase };
+  self.gwApprovals = { renderState, headerText, pairSteps, installerSteps, dialogChildren };
   if (typeof document.getElementById === 'function' && document.getElementById('app')) start();
 })();

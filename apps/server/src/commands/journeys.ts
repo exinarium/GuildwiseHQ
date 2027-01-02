@@ -28,7 +28,7 @@ import {
 
 /** Journeys: the definitions, the shared record and the instances (the runtime that moves them is journey-runtime.ts). */
 
-async function validationFor(db: Queryable, project: Row, def: JourneyDefinition) {
+export async function validationFor(db: Queryable, project: Row, def: JourneyDefinition) {
   const enabled = (await enabledWorkflows(db, project)).map((e) => e.workflowKey);
   const forms = await rows(
     db,
@@ -41,7 +41,7 @@ async function validationFor(db: Queryable, project: Row, def: JourneyDefinition
   });
 }
 
-function assertAuthor(project: Row): void {
+export function assertAuthor(project: Row): void {
   if (project.my_role !== 'owner')
     throw forbidden('only the project owner and the organization Owner and Admins can edit journeys');
 }
@@ -95,11 +95,40 @@ export async function getJourney(ctx: Ctx, who: Who, id: string, version?: numbe
     canEdit: project.my_role === 'owner',
     definition: def,
     validation: await validationFor(ctx.pool, project, def),
+    startedByForms: await startedByForms(ctx.pool, id),
   };
 }
 
-export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
-  const project = await loadVisibleProject(ctx.pool, who.userId, body.projectId);
+/** The forms whose public link starts this journey ("When someone fills in this form"), with their latest title. */
+async function startedByForms(db: Queryable, journeyId: string) {
+  const list = await rows(
+    db,
+    `SELECT t.form_id, v.definition->'settings'->>'title' AS title
+       FROM form_start_targets t
+       JOIN forms f ON f.id = t.form_id
+       LEFT JOIN form_versions v ON v.form_id = f.id AND v.version = f.latest_version
+      WHERE t.kind = 'journey' AND t.journey_id = $1
+      ORDER BY title`,
+    [journeyId],
+  );
+  return list.map((r) => ({
+    formId: r.form_id as string,
+    title: typeof r.title === 'string' && r.title.trim() ? r.title.trim() : 'Form',
+  }));
+}
+
+/**
+ * Creates a journey inside the caller's transaction (version 1). `journeyId` is reserved by the caller (Describe an app)
+ * or generated here. Only the project owner (and the org Owner and Admins) may.
+ */
+export async function createJourneyIn(
+  ctx: Ctx,
+  tx: Tx,
+  who: Who,
+  body: CreateJourneyBody,
+  opts: { journeyId?: string } = {},
+) {
+  const project = await loadVisibleProject(tx, who.userId, body.projectId);
   assertAuthor(project);
   let def: JourneyDefinition;
   if (body.templateId) {
@@ -107,9 +136,16 @@ export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody)
     if (!t) throw notFound('template not found');
     def = JourneyDefinitionSchema.parse(structuredClone(t.definition));
   } else def = JourneyDefinitionSchema.parse(body.definition);
-  const id = randomUUID();
-  await ctx.store.append([savedEvent(id, project, def, 1, who.userId)]);
-  return { id, version: 1, validation: await validationFor(ctx.pool, project, def) };
+  const id = opts.journeyId ?? randomUUID();
+  await ctx.store.append([savedEvent(id, project, def, 1, who.userId)], { tx });
+  return { id, version: 1, validation: await validationFor(tx, project, def), project };
+}
+
+export async function createJourney(ctx: Ctx, who: Who, body: CreateJourneyBody) {
+  const { id, version, validation } = await withAppendTx(ctx.pool, (tx) =>
+    createJourneyIn(ctx, tx, who, body),
+  );
+  return { id, version, validation };
 }
 
 const savedEvent = (
@@ -192,6 +228,7 @@ export function recordDto(r: Row, refs: Row[]) {
       kind: x.kind,
       ref: x.ref,
       label: x.label ?? null,
+      ...(x.kind === 'form_submission' ? { formId: x.form_id ?? null } : {}),
       addedAt: iso(x.added_at) as string,
     })),
   };
@@ -201,12 +238,40 @@ export async function getRecord(ctx: Ctx, who: Who, id: string) {
   const r = await one(ctx.pool, 'SELECT * FROM journey_records WHERE id=$1', [id]);
   if (!r) throw notFound('record not found');
   await loadVisibleProject(ctx.pool, who.userId, r.project_id);
+  // The form of a submission reference (for the link to the answers): only the id, never an answer.
+  // The ref is cast to uuid (only when it looks like one) so the lookup uses the form_submissions key.
   const refs = await rows(
     ctx.pool,
-    'SELECT * FROM journey_record_refs WHERE record_id=$1 ORDER BY added_at, ref',
-    [id],
+    `SELECT x.*, s.form_id
+       FROM journey_record_refs x
+       LEFT JOIN form_submissions s
+         ON s.id = CASE WHEN x.kind = 'form_submission'
+                         AND x.ref ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                        THEN x.ref::uuid END
+        AND s.org_id = $2
+      WHERE x.record_id=$1 ORDER BY x.added_at, x.ref`,
+    [id, r.org_id],
   );
   return recordDto(r, refs);
+}
+
+/** Gives a record a new name (R4: a record started by a form has a value-free name first). Same access as a reference. */
+export async function renameRecord(ctx: Ctx, who: Who, recordId: string, displayName: string) {
+  const r = await one(ctx.pool, 'SELECT * FROM journey_records WHERE id=$1', [recordId]);
+  if (!r) throw notFound('record not found');
+  const project = await loadVisibleProject(ctx.pool, who.userId, r.project_id);
+  const name = displayName.trim();
+  if (!name || name.length > 200) throw badRequest('invalid_name', 'a name is 1 to 200 characters');
+  if (name !== r.display_name)
+    await ctx.store.append([
+      {
+        streamId: streamId.journeyRecord(recordId),
+        event: { type: 'JourneyRecordRenamed', payload: { recordId, displayName: name, by: who.userId } },
+        actor: userActor(who.userId),
+        scope: projectScope(project.org_id, project.id),
+      },
+    ]);
+  return getRecord(ctx, who, recordId);
 }
 
 export async function addReference(ctx: Ctx, who: Who, recordId: string, ref: JourneyReferenceInput) {
@@ -422,6 +487,13 @@ export async function getInstance(ctx: Ctx, who: Who, id: string) {
       enteredAt: iso(r.entered_at),
       startedAt: iso(r.started_at),
       endedAt: iso(r.ended_at),
+      outcome: r.outcome ?? null,
+      // a 'Review on GitHub' step ends `cancelled` only when it failed; rows from before the outcome column have none
+      failed:
+        r.outcome === 'failed' ||
+        (r.status === 'cancelled' && def.steps.find((s) => s.id === r.step_id)?.kind === 'pr_review'),
+      // redacted when it was written (advanceIn); null for a step that failed before the reason was stored
+      failureReason: r.failure_reason ?? null,
     })),
   };
 }

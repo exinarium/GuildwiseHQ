@@ -13,6 +13,7 @@ import {
 import { usePushSubscription } from '../../hooks/usePushSubscription.ts';
 import { removeDevice } from '../../lib/push.ts';
 import { Button, Callout, ErrorBox, Panel, useToast } from '../ui.tsx';
+import { AnswerFromNotifications } from './AnswerFromNotifications.tsx';
 
 /** Settings: Web Push for this phone or computer. Permission is only asked from the button, never on load. */
 export function NotificationSettings() {
@@ -178,6 +179,8 @@ export function NotificationSettings() {
           Send a test notification
         </Button>
       </div>
+
+      <AnswerFromNotifications />
 
       <h3 className="mt-6 text-base font-semibold text-fg">What to notify me about</h3>
       {p && (

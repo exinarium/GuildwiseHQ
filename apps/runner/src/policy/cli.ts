@@ -37,6 +37,8 @@ import * as grants from './grants.ts';
 import { GROUP_ID, type HeldRecord, HeldStore, HeldVersionMismatch, heldVersion } from './held.ts';
 import { groupDetail, groupsOf, type HeldGroupView } from './held-groups.ts';
 import { POLICY_KEY_FILE, sealMarkerFor } from './integrity.ts';
+import { cliHint } from './local-command.ts';
+import { MAINTENANCE_WORDS, maintenanceSince, switchMaintenance } from './maintenance.ts';
 import { PasskeyStore } from './passkey-store.ts';
 import { PIN_COMMIT_ALL, type Policy, pinsCommitFor } from './schema.ts';
 import { recordSharedDocker, type SharedDockerDeps, sharedDockerProbe } from './shared-docker.ts';
@@ -147,7 +149,7 @@ export function findGroup(d: PolicyCliDeps, idOrPrefix: string): HeldGroupView |
 
 export function pendingList(d: PolicyCliDeps): HeldRecord[] {
   const items = d.held.list().filter((r) => r.state === 'held');
-  if (items.length === 0) d.out('Nothing is waiting for an approval on this workstation.');
+  if (items.length === 0) d.out('Nothing is waiting for an approval on this computer.');
   const { groups } = groupsOf(items, items[0]?.pairing ?? '');
   const grouped = new Set(groups.flatMap((g) => g.members.map((m) => m.id)));
   for (const g of groups)
@@ -174,16 +176,14 @@ export async function approve(
   const g = findGroup(d, id);
   if (g) return (await approveGroup(d, g, opts))[0] as HeldRecord;
   if (GROUP_ID.test(id) && !d.held.find(id))
-    throw new Error(`no waiting group ${id} (guildwise-runner pending lists them)`);
+    throw new Error(`no waiting group ${id} (${cliHint('pending lists them')})`);
   const r = d.held.find(id);
-  if (!r) throw new Error(`no held item ${id} (guildwise-runner pending lists them)`);
+  if (!r) throw new Error(`no held item ${id} (${cliHint('pending lists them')})`);
   if (r.state !== 'held') throw new Error(`item ${r.id} is already ${r.state}`);
   const policy = d.store.read();
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
-    throw new Error(
-      'setup pending: run `guildwise-runner setup` on this workstation before approving anything',
-    );
+    throw new Error(`setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`);
   if (opts.pin && !r.pin) throw new Error(`--pin applies to deploys only, not to ${r.kind}`);
   // p8: "Yes, and always for these folders" only on an item that names write folders, for its own organization and
   // DevOps engineer; a full list refuses before anything is approved
@@ -204,7 +204,7 @@ export async function approve(
     d.out(
       pinsCommitFor(policy.policy, targetId)
         ? 'With --pin, redeploys of exactly this command AT THIS COMMIT run without asking (this deploy target is bound to its commit: a new commit asks again, and a passkey may approve it).'
-        : `With --pin, redeploys of exactly this command run without asking. They build whatever is on the deployed branch: anyone who can push there gets code run at the next deploy (\`guildwise-runner deploy pin-commit on --target ${targetId ?? '<target id>'}\` binds this target's pins to a commit).`,
+        : `With --pin, redeploys of exactly this command run without asking. They build whatever is on the deployed branch: anyone who can push there gets code run at the next deploy (\`${cliHint(`deploy pin-commit on --target ${targetId ?? '<target id>'}`)}\` binds this target's pins to a commit).`,
     );
   if (always) d.out(alwaysWritesText(always));
   if (!(await confirm(d, `Run this ${r.kind}?`))) throw new Error('not approved');
@@ -213,8 +213,8 @@ export async function approve(
     const body = r.replay.body as { payload: unknown; artefactPath?: string | null };
     const p = ReleaseSignPayloadSchema.parse(body.payload);
     const key = policy.policy.signingKeys.find((k) => k.keyId === p.keyId);
-    if (!key) throw new Error(`this workstation holds no signing key ${p.keyId}`);
-    if (!body.artefactPath) throw new Error('the artefact to sign is not on this workstation');
+    if (!key) throw new Error(`this computer holds no signing key ${p.keyId}`);
+    if (!body.artefactPath) throw new Error('the artefact to sign is not on this computer');
     const res = await signArtefact({
       payload: p,
       key,
@@ -257,7 +257,7 @@ export async function approve(
         d.out('It runs with the folders open for this request only.');
     }
   }
-  d.out(`Approved ${r.id}; the runner starts it within a few seconds.`);
+  d.out(`Approved ${r.id}; the Guildwise app starts it within a few seconds.`);
   return done;
 }
 
@@ -273,12 +273,10 @@ export async function approveGroup(
   const policy = d.store.read();
   if (policy.error) throw new Error(`${d.store.file} is not a valid policy (${policy.error}); fix it first`);
   if (setupPending(policy.policy))
-    throw new Error(
-      'setup pending: run `guildwise-runner setup` on this workstation before approving anything',
-    );
+    throw new Error(`setup pending: run \`${cliHint('setup')}\` on this computer before approving anything`);
   if (opts.pin || opts.alwaysWrites)
     throw new Error(
-      `--pin and --always-writes apply to one step, not a group: approve the step itself: guildwise-runner approve <itemId> (${g.members.map((m) => m.id).join(', ')})`,
+      `--pin and --always-writes apply to one step, not a group: approve the step itself: ${cliHint('approve <itemId>')} (${g.members.map((m) => m.id).join(', ')})`,
     );
   d.out(groupDetail(g));
   d.out(`group hash: ${g.hash}`);
@@ -295,7 +293,7 @@ export async function approveGroup(
     throw err;
   }
   for (const e of groupAuditEntries(g.id, 'approved', g.hash, g.summary, done)) d.audit?.(e);
-  d.out(`Approved group ${g.id} (${done.length} steps); the runner starts them within a few seconds.`);
+  d.out(`Approved group ${g.id} (${done.length} steps); the Guildwise app starts them within a few seconds.`);
   return done;
 }
 
@@ -331,7 +329,7 @@ export function devopsList(d: PolicyCliDeps): void {
   const granted = d.store.get().devops.agents;
   if (!offers.length && !Object.keys(granted).length) {
     d.out(
-      'No organization offers a DevOps engineer for this workstation yet (start the runner once after pairing).',
+      'No organization offers a DevOps engineer for this computer yet (start the Guildwise app once after pairing).',
     );
     return;
   }
@@ -339,14 +337,14 @@ export function devopsList(d: PolicyCliDeps): void {
     const g = granted[o.orgId];
     d.out(`${o.orgName}  organization ${o.orgId}  (the server says you are ${o.role})`);
     if (!o.devopsAgentId)
-      d.out('  DevOps engineer: none on this workstation yet (hire one, then run this again)');
+      d.out('  DevOps engineer: none on this computer yet (hire one, then run this again)');
     else d.out(`  DevOps engineer: agent ${o.devopsAgentId}`);
     if (g)
       d.out(
         `  local grant: agent ${g}${o.devopsAgentId && g !== o.devopsAgentId ? ' (not the one the server reports now)' : ''}`,
       );
     else if (o.devopsAgentId)
-      d.out(`  not granted; to grant: guildwise-runner devops grant ${o.orgId} --agent ${o.devopsAgentId}`);
+      d.out(`  not granted; to grant: ${cliHint(`devops grant ${o.orgId} --agent ${o.devopsAgentId}`)}`);
   }
   for (const [org, agent] of Object.entries(granted))
     if (!offers.some((o) => o.orgId === org))
@@ -359,18 +357,18 @@ export function devopsGrant(d: PolicyCliDeps, orgId: string, agentIdArg?: string
     agentIdArg ?? d.offers?.().find((o) => o.orgId.toLowerCase() === orgId.toLowerCase())?.devopsAgentId;
   if (!UUID.test(orgId) || (agentIdArg !== undefined && !UUID.test(agentIdArg)))
     throw new Error(
-      'use: devops grant <organization-id> [--agent <agent-id>] (`guildwise-runner devops list` shows both)',
+      `use: devops grant <organization-id> [--agent <agent-id>] (\`${cliHint('devops list')}\` shows both)`,
     );
   if (!agentId || !UUID.test(agentId))
     throw new Error(
-      `no DevOps engineer is known for organization ${orgId} on this workstation: pass --agent <agent-id> (\`guildwise-runner devops list\` shows the ids)`,
+      `no DevOps engineer is known for organization ${orgId} on this computer: pass --agent <agent-id> (\`${cliHint('devops list')}\` shows the ids)`,
     );
   const p = d.store.update((p) => grants.devopsGrant(p, orgId, agentId));
   d.out(
-    `DevOps agent ${agentId} may now serve organization ${orgId} on this workstation (outside the sandbox).`,
+    `DevOps agent ${agentId} may now serve organization ${orgId} on this computer (outside the private space).`,
   );
   if (p.devopsRequests === 'ask')
-    d.out('Every DevOps task not started here still waits for `guildwise-runner approve`.');
+    d.out(`Every DevOps task not started here still waits for \`${cliHint('approve')}\`.`);
   return p;
 }
 
@@ -378,6 +376,44 @@ export function devopsRevoke(d: PolicyCliDeps, orgId: string): Policy {
   const p = d.store.update((p) => grants.devopsRevoke(p, orgId));
   d.out(`DevOps grant for organization ${orgId} removed (with its remembered write folders).`);
   return p;
+}
+
+/** `guildwise-runner maintenance list`: the maintenance permission per organization on this computer. */
+export function maintenanceList(d: PolicyCliDeps): void {
+  const p = d.store.get();
+  const offers = d.offers?.() ?? [];
+  const on = Object.keys(p.devops.maintenance ?? {});
+  if (!offers.length && !on.length) {
+    d.out(`${MAINTENANCE_WORDS.title}: no organization is offered on this computer yet.`);
+    return;
+  }
+  for (const o of offers) {
+    const since = maintenanceSince(p, o.orgId);
+    d.out(
+      `${o.orgName}  organization ${o.orgId}  ${MAINTENANCE_WORDS.title}: ${since ? MAINTENANCE_WORDS.valueOn(since) : MAINTENANCE_WORDS.valueOff}`,
+    );
+  }
+  for (const org of on)
+    if (!offers.some((o) => o.orgId.toLowerCase() === org))
+      d.out(`organization ${org} (not offered by the server now)  ${MAINTENANCE_WORDS.title}: on`);
+}
+
+/** `guildwise-runner maintenance on|off <organization-id>`: the terminal is the runner user at this keyboard. */
+export function maintenanceSwitch(d: PolicyCliDeps, value: string, orgId: string): boolean {
+  if ((value !== 'on' && value !== 'off') || !UUID.test(orgId))
+    throw new Error(
+      `use: maintenance <on|off> <organization-id> (\`${cliHint('maintenance list')}\` shows the ids)`,
+    );
+  const on = value === 'on';
+  const { changed } = switchMaintenance(d.store, orgId, on, { method: 'cli' }, null, d.now ?? Date.now);
+  const org = d.offers?.().find((o) => o.orgId.toLowerCase() === orgId.toLowerCase())?.orgName ?? orgId;
+  if (!changed) d.out(`${MAINTENANCE_WORDS.title} for ${org} is already ${value}.`);
+  else if (on) {
+    d.out(`${MAINTENANCE_WORDS.title} for ${org}: on.`);
+    d.out(MAINTENANCE_WORDS.bounds(org));
+    d.out(MAINTENANCE_WORDS.off);
+  } else d.out(`${MAINTENANCE_WORDS.title} for ${org}: off. It stops at once.`);
+  return changed;
 }
 
 /** p8: `devops write-folders list`: the remembered write folders per organization and DevOps engineer. */
@@ -406,8 +442,8 @@ export function devopsInstallCli(d: PolicyCliDeps, value: string): Policy {
   const p = d.store.update((p) => grants.devopsInstall(p, value === 'on'));
   d.out(
     value === 'on'
-      ? 'DevOps helpers may now install the tools your projects need (in the runner\'s own folder). The running runner turns on "Install packages and tools" for this workstation within a few seconds; DevOps requests that waited for it continue.'
-      : 'DevOps helpers may no longer install tools here. The running runner turns off "Install packages and tools" for this workstation.',
+      ? 'DevOps helpers may now install the tools your projects need (in the Guildwise app\'s own folder). The running Guildwise app turns on "Install packages and tools" for this computer within a few seconds; DevOps requests that waited for it continue.'
+      : 'DevOps helpers may no longer install tools here. The running Guildwise app turns off "Install packages and tools" for this computer.',
   );
   return p;
 }
@@ -437,7 +473,7 @@ export function repoScripts(d: PolicyCliDeps, url: string, allow: boolean): Poli
   const p = d.store.update((p) => grants.repoScripts(p, url, allow));
   d.out(
     allow
-      ? `Installs of ${key} may run their scripts on this workstation (environment set-up: outside the sandbox; "aom devops install": inside it).`
+      ? `Installs of ${key} may run their scripts on this computer (environment set-up: outside the private space; "aom devops install": inside it).`
       : `Installs of ${key} run without scripts again.`,
   );
   return p;
@@ -535,7 +571,7 @@ export async function unsignedOrigin(d: PolicyCliDeps, origin: string, allow: bo
     allow &&
     !(await confirm(
       d,
-      `Accept UNSIGNED runner updates from ${origin}? Only for test machines: that server can then run any code here.`,
+      `Accept UNSIGNED updates of the Guildwise app from ${origin}? Only for test machines: that server can then run any code here.`,
     ))
   )
     throw new Error('not changed');
@@ -546,7 +582,7 @@ export async function unsignedOrigin(d: PolicyCliDeps, origin: string, allow: bo
 
 export function passkeyList(d: PolicyCliDeps): void {
   const p = d.store.get();
-  d.out('Trusted on this workstation:');
+  d.out('Trusted on this computer:');
   if (p.passkeys.length === 0) d.out('  (none)');
   for (const k of p.passkeys)
     d.out(`  ${k.credentialId.slice(0, 12)}...  ${k.name ?? ''}  ${k.origin}  trusted ${k.trustedAt ?? ''}`);
@@ -573,7 +609,7 @@ export async function passkeyTrust(d: PolicyCliDeps, prefix?: string): Promise<P
   d.out(
     `For ${o.rpId} (${o.origin}). It will be able to approve a pinned redeploy at a new commit and a recipe write.`,
   );
-  if (!(await confirm(d, 'Trust this passkey on this workstation?'))) throw new Error('not trusted');
+  if (!(await confirm(d, 'Trust this passkey on this computer?'))) throw new Error('not trusted');
   const p = d.store.update((p) => grants.passkeyTrust(p, o, d.now?.() ?? Date.now()));
   d.passkeys.removeOffer(o.credentialId);
   d.out('Trusted.');
@@ -650,11 +686,11 @@ export function registerPolicyCommands(
 ): void {
   program
     .command('pending')
-    .description('list what waits for a local approval on this workstation')
+    .description('list what waits for a local approval on this computer')
     .action(run(() => pendingList(make())));
   program
     .command('approve <id>')
-    .description('show a held command exactly as the runner received it, and run it after your yes')
+    .description('show a held command exactly as the Guildwise app received it, and run it after your yes')
     .option('--pin', 'deploys: run unchanged redeploys of this command without asking from now on')
     .option(
       '--always-writes',
@@ -673,11 +709,27 @@ export function registerPolicyCommands(
     .description('refuse a held command')
     .action(run((id: string) => deny(make(), id)));
 
+  const maintenance = program
+    .command('maintenance')
+    .description('the maintenance permission per organization on this computer (off by default)');
+  maintenance
+    .command('list')
+    .description('whether the maintenance permission is on, per organization')
+    .action(run(() => maintenanceList(make())));
+  maintenance
+    .command('on <organization-id>')
+    .description('let DevOps do routine upkeep for that organization on this computer, every action logged')
+    .action(run((org: string) => maintenanceSwitch(make(), 'on', org)));
+  maintenance
+    .command('off <organization-id>')
+    .description('switch the maintenance permission off for that organization (at once)')
+    .action(run((org: string) => maintenanceSwitch(make(), 'off', org)));
+
   const devops = program.command('devops').description('local DevOps grants (R18-S)');
   devops
     .command('list')
     .description(
-      'the organizations, their DevOps engineer on this workstation and the local grants (the ids `grant` takes)',
+      'the organizations, their DevOps engineer on this computer and the local grants (the ids `grant` takes)',
     )
     .action(run(() => devopsList(make())));
   devops
@@ -686,13 +738,13 @@ export function registerPolicyCommands(
       '--agent <agent-id>',
       'the DevOps agent of that organization (default: the one `devops list` shows)',
     )
-    .description('let that DevOps agent work outside the sandbox on this workstation')
+    .description('let that DevOps agent work outside the private space on this computer')
     .action(run((org: string, o: { agent?: string }) => devopsGrant(make(), org, o.agent)));
   devops.command('revoke <organization-id>').action(run((org: string) => devopsRevoke(make(), org)));
   devops
     .command('install <on|off>')
     .description(
-      "whether DevOps helpers may install the tools your projects need (sets the workstation's Install switch)",
+      "whether DevOps helpers may install the tools your projects need (sets the computer's Install switch)",
     )
     .action(run((v: string) => devopsInstallCli(make(), v)));
   devops
@@ -755,7 +807,7 @@ export function registerPolicyCommands(
   passkey.command('trust [credential-id]').action(run((p?: string) => passkeyTrust(make(), p)));
   passkey.command('remove <credential-id>').action(run((p: string) => passkeyRemove(make(), p)));
 
-  const signing = program.command('signing').description('release signing keys on this workstation (R30)');
+  const signing = program.command('signing').description('release signing keys on this computer (R30)');
   signing
     .command('add-key')
     .requiredOption('--key-id <id>', 'the minisign key id')
@@ -787,13 +839,13 @@ export function registerPolicyCommands(
 
   const policy = program
     .command('policy')
-    .description("print this workstation's local policy (policy.json)")
+    .description("print this computer's local policy (policy.json)")
     .action(
       run(() => {
         const d = make();
         const r = d.store.read();
         if (r.error) d.out(`INVALID (${r.error}): the safe defaults apply until it is fixed`);
-        else if (r.adoptable) d.out('NOT SEALED YET: the runner seals it at its next start');
+        else if (r.adoptable) d.out('NOT SEALED YET: the Guildwise app seals it at its next start');
         else if (!r.missing) d.out(`sealed with ${join(d.store.dir, POLICY_KEY_FILE)}`);
         d.out(d.store.file);
         show(d, r.policy);
@@ -801,12 +853,14 @@ export function registerPolicyCommands(
     );
   policy
     .command('accept')
-    .description('after a change made outside the runner (or a lost key): show the file and seal it as it is')
+    .description(
+      'after a change made outside the Guildwise app (or a lost key): show the file and seal it as it is',
+    )
     .action(run(() => policyAccept(make())));
   policy
     .command('record-shared-docker')
     .description(
-      'installer step after `guildwise-admin docker shared`: record the accepted shared rootless Docker daemon in the sealed policy (existing key only)',
+      'setup step after `guildwise-admin docker shared`: record the accepted shared rootless Docker daemon in the sealed policy (existing key only)',
     )
     .action(run(() => policyRecordSharedDocker(make())));
 }
@@ -854,7 +908,7 @@ export async function policyAccept(d: PolicyCliDeps): Promise<void> {
   if (!(await confirm(d, 'Seal this policy as the approval settings of this computer?')))
     throw new Error('not accepted');
   d.store.accept();
-  d.out('Sealed. The runner uses it from now on.');
+  d.out('Sealed. The Guildwise app uses it from now on.');
 }
 
 /** `guildwise-runner toolchain approve <hash>` (T2, D2): shows the entry and pins it after a typed yes. */
@@ -1067,7 +1121,7 @@ function listDir(dir: string): string[] {
 /** `guildwise-runner ceo turn`: opens one CEO owner turn with full power from this machine (R18-S). */
 export function ceoTurn(d: PolicyCliDeps, minutes = 10): string {
   if (!d.store.get().ceo.fullPower)
-    throw new Error('CEO full power is off in policy.json (ceo.fullPower): `guildwise-runner setup` sets it');
+    throw new Error(`CEO full power is off in policy.json (ceo.fullPower): \`${cliHint('setup')}\` sets it`);
   const until = openOwnerTurn(d.store.dir, Math.min(Math.max(minutes, 1), 60), d.now?.());
   d.out(
     `The next CEO owner turn until ${until} runs with full power on this machine; later ones run restricted.`,

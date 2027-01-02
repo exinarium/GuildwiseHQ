@@ -202,6 +202,11 @@ export async function needsSplitQuestionEvents(
             { id: NEEDS_SPLIT_QUESTION_OPTIONS.build, label: 'Build it as designed (over budget)' },
           ],
           recommendation: NEEDS_SPLIT_QUESTION_OPTIONS.split,
+          recommendationReason:
+            `The estimate is over the size budget of ${sizing.budget}; smaller cards review and test faster.`.slice(
+              0,
+              200,
+            ),
           blocking: true,
           routedTo: 'manager',
           chainLevel: 'desk',

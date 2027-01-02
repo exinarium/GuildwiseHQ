@@ -156,3 +156,43 @@ test('AC5: a manager sees a read-only panel and the PUT is refused; the owner ca
   const ok = await admin.put(url(), { data: { sizeBudget: 12, sizeUnit: 'changed_files', riskMap: null } });
   expect(ok.status(), await ok.text()).toBe(200);
 });
+
+test('merge check: on by default; the owner turns it off after a plain warning; a manager cannot', async ({
+  browser,
+}) => {
+  const admin = await apiAs(ADMIN.email, ADMIN.password);
+  const state = async () =>
+    (await q<{ on: boolean }>('SELECT merge_check_enabled AS on FROM projects WHERE id=$1', [projectId]))[0]
+      ?.on;
+  expect(await state()).toBe(true);
+  expect((await (await admin.get(`/api/projects/${projectId}`)).json()).project.mergeCheck).toBe(true);
+
+  const page = await (await browser.newContext({ storageState: await admin.storageState() })).newPage();
+  await page.goto(`/projects/${projectId}/settings`);
+  await expect(page.getByTestId('merge-check-state')).toHaveText('On');
+  await expect(page.getByTestId('merge-check-toggle')).toBeChecked();
+
+  // the warning comes first; "Keep it on" changes nothing
+  await page.getByTestId('merge-check-toggle').click();
+  await expect(page.getByTestId('merge-check-off-confirm')).toContainText('without being tested first');
+  await expect(page.getByTestId('merge-check-off-confirm')).toContainText('only be found after the merge');
+  expect(await state()).toBe(true);
+  await page.getByRole('button', { name: 'Keep it on' }).click();
+  expect(await state()).toBe(true);
+
+  // a manager sees it read-only and the API refuses
+  const other = await apiAs(REVMGR.email, REVMGR.password);
+  const denied = await other.put(`/api/projects/${projectId}/merge-check`, { data: { enabled: false } });
+  expect(denied.status()).toBe(403);
+  expect(await state()).toBe(true);
+  const mgr = await (await browser.newContext({ storageState: await other.storageState() })).newPage();
+  await mgr.goto(`/projects/${projectId}/settings`);
+  await expect(mgr.getByTestId('merge-check-readonly')).toBeVisible();
+  await expect(mgr.getByTestId('merge-check-toggle')).toBeDisabled();
+
+  // the owner confirms
+  await page.getByTestId('merge-check-toggle').click();
+  await page.getByRole('button', { name: 'Turn off' }).click();
+  await expect(page.getByTestId('merge-check-state')).toHaveText('Off');
+  expect(await state()).toBe(false);
+});

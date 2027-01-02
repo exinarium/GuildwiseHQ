@@ -4,7 +4,8 @@ import { apiAs } from '../support/api.ts';
 import { pool, q, waitFor } from '../support/db.ts';
 import { BASE_URL, paths } from '../support/env.ts';
 import { deleteMailFor, waitForMail } from '../support/mail.ts';
-import { click, type } from './captions.ts';
+import { openDeskItem } from '../support/ui.ts';
+import { click, openFromSettings, type } from './captions.ts';
 import { pause, prepareVideo, startRecording } from './harness.ts';
 import { allCues, CHAPTERS, TEASER_CHAPTERS, TEASER_CUES } from './narration/overview.ts';
 import { createProject, demoApi, hireAgent, pairWorkstation } from './seed.ts';
@@ -186,6 +187,8 @@ async function runBoardroom(browser: Browser, api: APIRequestContext) {
   return url;
 }
 
+const qTitle = 'Should the search also match product descriptions, or only names?';
+
 let seeded: { api: APIRequestContext; qId: string; discoveryUrl: string } | undefined;
 
 test('record the overview video', async ({ browser }) => {
@@ -262,7 +265,7 @@ test('record the overview video', async ({ browser }) => {
       blocked?.org_id,
       blocked?.project_id,
       blocked?.id,
-      'Should the search also match product descriptions, or only names?',
+      qTitle,
       'Matching descriptions finds more, but also more noise. Names only is faster and simpler.',
       'building the search box',
       JSON.stringify(options),
@@ -353,7 +356,7 @@ test('record the overview video', async ({ browser }) => {
   await beat(page);
   await chapter(3);
   await narrate('c3-a', async () => {
-    await click(page, page.getByTestId('nav-organization'));
+    await openFromSettings(page, 'organization');
     await expect(page.getByText('Acme · you are the Owner')).toBeVisible();
     await pause(1500);
   });
@@ -416,7 +419,6 @@ test('record the overview video', async ({ browser }) => {
   // ---- 5. Your desk ---------------------------------------------------------------------------------------------------
   await beat(page);
   await chapter(5);
-  const itemEl = page.getByTestId(`desk-item-${qId}`);
   await narrate('c5-a', async () => {
     const badge = page.getByTestId('desk-badge');
     const box = await badge.boundingBox();
@@ -424,8 +426,9 @@ test('record the overview video', async ({ browser }) => {
     await pause(1200);
     await click(page, link(/^Desk/));
     await expect(page.getByTestId('desk-list')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Your desk' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Desk', exact: true })).toBeVisible();
   });
+  const itemEl = await openDeskItem(page, qTitle, { click: (row) => click(page, row) });
   await narrate('c5-b', async () => {
     await itemEl.evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     await pause(1500);
@@ -575,6 +578,7 @@ test('record the overview video', async ({ browser }) => {
     await soft('wizard steps', async () => {
       await click(page, page.getByTestId('where-local'));
       await click(page, page.getByTestId('os-linux'));
+      await click(page, page.getByTestId('get-install-command'));
       await expect(page.getByTestId('install-command')).toBeVisible();
       await pause(2500);
     });
@@ -634,7 +638,7 @@ test('record the overview video', async ({ browser }) => {
     });
   });
   await narrate('c9-c', async () => {
-    await click(page, page.getByTestId('nav-organization'));
+    await openFromSettings(page, 'organization');
     await click(page, tab('Audit log'));
     await pause(3500);
   });
@@ -705,7 +709,7 @@ test('record the overview video', async ({ browser }) => {
 test('record the overview teaser', async ({ browser }) => {
   test.setTimeout(10 * 60_000);
   expect(seeded, 'the overview test seeds the stack first').toBeTruthy();
-  const { api, qId, discoveryUrl } = seeded as NonNullable<typeof seeded>;
+  const { api, discoveryUrl } = seeded as NonNullable<typeof seeded>;
   const prepared = prepareVideo({
     slug: 'overview-teaser',
     title: 'Guildwise HQ in 55 seconds',
@@ -729,7 +733,7 @@ test('record the overview teaser', async ({ browser }) => {
   });
   await narrate('t3', async () => {
     await click(page, nav.getByRole('link', { name: /^Desk/ }));
-    const item = page.getByTestId(`desk-item-${qId}`);
+    const item = await openDeskItem(page, qTitle, { click: (row) => click(page, row) });
     await item.evaluate((el) => el.scrollIntoView({ behavior: 'smooth', block: 'start' }));
     await pause(1200);
     await click(page, item.getByRole('radio', { name: /^Names and descriptions/ }));

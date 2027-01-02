@@ -4,7 +4,7 @@ Target: `apps/web` (React 19, Vite, Tailwind CSS v4 via `@tailwindcss/vite`, no 
 
 Principles:
 
-1. **Calm surface, loud signal.** Neutral cool-slate surfaces; colour is reserved for state (stage, risk, blocked, needs-you). The one decorative colour is the hi-vis lime accent, used on the dark sidebar, the live dot and the logo node, never for body text.
+1. **Calm surface, loud signal.** Neutral cool-slate surfaces; colour is reserved for state (stage, risk, blocked, needs-you). The one decorative colour is the hi-vis lime accent, used on the desk badge, the live dot and the logo node, never for body text.
 2. **Tokens, not `dark:` classes.** Components use semantic utilities (`bg-surface`, `text-muted`). The values flip with `[data-theme]`. This removes the 145 `dark:` classes in the current code and makes theming one file.
 3. **Colour never carries meaning alone.** Every status has a text label or an icon/shape as well.
 4. **Touch first, dense on desktop.** 44 px hit areas on coarse pointers, 32 to 36 px controls on desktop.
@@ -23,11 +23,11 @@ Principles:
 | `--brand-text` | `#2D3DC4` | `#9DAEFF` | Links, text-only brand buttons |
 | `--brand-soft` | `#E8EBFD` | `#1C2250` | Selected row, active chip, info-ish emphasis |
 | `--brand-soft-fg` | `#2433A8` | `#BCC7FF` | Text on `--brand-soft` |
-| `--accent` | `#D4F24A` | `#D4F24A` | Hi-vis lime. Fills only: logo node, live dot, sidebar active indicator, "new" pip |
+| `--accent` | `#D4F24A` | `#D4F24A` | Hi-vis lime. Fills only: logo node, live dot, desk badge, "new" pip |
 | `--accent-fg` | `#0D1220` | `#0D1220` | Text on `--accent` (14.8:1) |
 | `--ring` | `#3446D9` | `#9DAEFF` | Focus ring (6.4:1 on canvas, light; 8.4:1 on surface, dark) |
 
-Ink (logo tile, sidebar): `#0D1220`.
+Ink (logo tile, always-dark surfaces): `#0D1220`.
 
 ### 1.2 Neutrals
 
@@ -112,20 +112,33 @@ All pass 3:1 for graphical objects. Stage colour is used for: the 3 px top rail 
 
 The builder must read the actual `priority` and `riskTier` value sets in `packages/shared` before wiring the map (the UI today only displays `riskTier` as a raw string and `priority` as a number). Unknown values fall back to the neutral badge showing the raw value.
 
-### 1.7 Sidebar (dark in both themes)
+### 1.7 Sidebar (follows the mode)
 
-| Token | Light theme | Dark theme |
-| --- | --- | --- |
-| `--side-bg` | `#0D1220` | `#080B12` |
-| `--side-border` | `rgb(255 255 255 / 0.08)` | `rgb(255 255 255 / 0.07)` |
-| `--side-fg` (items) | `#B4BDD0` (9.9:1) | same |
-| `--side-fg-strong` (active, brand) | `#FFFFFF` (18.7:1) | same |
-| `--side-label` (group labels) | `#8D98B0` (6.5:1) | same |
-| `--side-hover` | `rgb(255 255 255 / 0.06)` | same |
-| `--side-active` | `#1E2740` | `#171F36` |
-| active indicator | 3 px `--accent` bar at the left edge | same |
+Replaced by the 2.0 design (`docs/design/v2/GW2-05-DESIGN-SYSTEM.md`): the menu (sidebar, tablet rail, phone drawer) is
+light in light mode and dark in dark mode. Every `--side-*` token is declared in both theme blocks. Ratios are WCAG 2.1
+against the menu background (translucent colours composited on it).
 
-An always-dark sidebar is the main identity device: it carries the logo, the lime accent and the desk badge, and it separates "navigation" from "work" without borders.
+| Token | Light theme | Dark theme | Source |
+| --- | --- | --- | --- |
+| `--side-bg` | `#E9ECF2` | `#0B0F18` | GW2-05 `--side` |
+| `--side-fg` (items) | `#3B4252` (8.5:1) | `#C4CBDA` (11.8:1) | GW2-05 `--side-fg` |
+| `--side-label` (group labels, roles, kbd) | `#5E687A` (4.75:1) | `#8F9AB0` (6.8:1) | GW2-05 `--side-label` |
+| `--side-fg-strong` (hover, selected) | `#12161F` | `#F3F5F9` | GW2-05 `--fg` |
+| `--side-hover` | `rgb(255 255 255 / 0.6)` | `rgb(255 255 255 / 0.06)` | prototype `.ni:hover` |
+| `--side-active` (selected item) | `#FFFFFF` | `#0F141F` | GW2-05 `--surface` |
+| `--side-active-shadow` | `0 1px 2px rgb(16 24 40 / .1), 0 0 0 1px #E2E5EA` | same with `#262E3F` | prototype `.ni.on` |
+| `--side-field` (search box) | `#FFFFFF` | `#0F141F` | GW2-05 `--surface` |
+| `--side-border` (dividers) | `rgb(13 18 32 / 0.1)` | `rgb(255 255 255 / 0.07)` | derived: ink at 10 % (light) |
+| `--side-ring` (focus) | `#3446D9` (5.9:1) | `#8796FF` (7.2:1) | GW2-05 `--brand` |
+| `--side-indicator` (3 px selected bar) | `#3446D9` | `#8796FF` | derived: GW2-05 `--brand` (no decorative lime) |
+
+The expanded sidebar shows `Logo variant="auto"` (ink letters in light, white in dark); the collapsed rail shows
+`logo-mark.svg`. The desk badge keeps `bg-accent` / `bg-danger-fill`.
+
+Ink (`--ink`, `--ink-fg`, `--ink-fg-strong`, `--ink-label`, `--ink-hover`, `--ink-active`; `bg-ink`, `text-ink-*`) is
+the always-dark surface outside the menu: the sign-in brand panel, the platform header, the shift log and command
+blocks. It keeps the former sidebar values (`#0D1220` / `#080B12`, items `#B4BDD0`, strong `#FFFFFF`, labels `#8D98B0`,
+active `#1E2740` / `#171F36`). Side utilities are used only by `components/shell`.
 
 ### 1.8 CSS to put in `apps/web/src/index.css`
 
@@ -150,8 +163,10 @@ An always-dark sidebar is the main identity device: it carries the logo, the lim
   --stage-spec:#7C3AED; --stage-todo:#64748B; --stage-rework:#C2410C; --stage-progress:#2563EB;
   --stage-blocked:#D92D3A; --stage-review:#A16207; --stage-test:#0F766E; --stage-waiting:#B45309;
   --stage-docs:#BE185D; --stage-finalize:#4D7C0F; --stage-done:#15803D;
-  --side-bg:#0D1220; --side-border:rgb(255 255 255 / .08); --side-fg:#B4BDD0; --side-fg-strong:#FFFFFF;
-  --side-label:#8D98B0; --side-hover:rgb(255 255 255 / .06); --side-active:#1E2740;
+  /* menu tokens and the ink family: see 1.7 and apps/web/src/tokens.css */
+  --side-bg:#E9ECF2; --side-fg:#3B4252; --side-label:#5E687A; /* ... */
+  --ink:#0D1220; --ink-fg:#B4BDD0; --ink-fg-strong:#FFFFFF; --ink-label:#8D98B0;
+  --ink-hover:rgb(255 255 255 / .06); --ink-active:#1E2740;
   --shadow-sm:0 1px 2px rgb(16 24 40 / .06);
   --shadow-md:0 4px 12px rgb(16 24 40 / .08), 0 1px 3px rgb(16 24 40 / .06);
   --shadow-lg:0 16px 40px rgb(16 24 40 / .18), 0 2px 6px rgb(16 24 40 / .08);
@@ -171,7 +186,8 @@ An always-dark sidebar is the main identity device: it carries the logo, the lim
   --stage-spec:#A78BFA; --stage-todo:#94A3B8; --stage-rework:#FB923C; --stage-progress:#60A5FA;
   --stage-blocked:#FF7A85; --stage-review:#EAB308; --stage-test:#2DD4BF; --stage-waiting:#FBBF24;
   --stage-docs:#F472B6; --stage-finalize:#A3E635; --stage-done:#4ADE80;
-  --side-bg:#080B12; --side-border:rgb(255 255 255 / .07); --side-active:#171F36;
+  --side-bg:#0B0F18; --side-fg:#C4CBDA; --side-label:#8F9AB0; /* ... every --side-* token, see 1.7 */
+  --ink:#080B12; --ink-active:#171F36;
   --shadow-sm:0 0 0 1px rgb(255 255 255 / .04);
   --shadow-md:0 6px 16px rgb(0 0 0 / .45), 0 0 0 1px rgb(255 255 255 / .05);
   --shadow-lg:0 20px 48px rgb(0 0 0 / .6), 0 0 0 1px rgb(255 255 255 / .06);
@@ -195,7 +211,9 @@ An always-dark sidebar is the main identity device: it carries the logo, the lim
   --color-stage-spec: var(--stage-spec); /* ...one per stage token above */
   --color-side: var(--side-bg); --color-side-fg: var(--side-fg); --color-side-strong: var(--side-fg-strong);
   --color-side-label: var(--side-label); --color-side-hover: var(--side-hover); --color-side-active: var(--side-active);
-  --color-side-line: var(--side-border);
+  --color-side-line: var(--side-border); --color-side-field: var(--side-field);
+  --color-side-ring: var(--side-ring); --color-side-indicator: var(--side-indicator);
+  --color-ink: var(--ink); /* ...ink-fg, ink-strong, ink-label, ink-hover, ink-active */
 
   --radius-control: 0.5rem;   /* 8  inputs, buttons */
   --radius-card: 0.75rem;     /* 12 panels, tiles */
@@ -257,7 +275,7 @@ Minimum body text 14 px. Inputs 16 px on touch (see CSS).
 - **Content widths** (container `mx-auto w-full`): `narrow` 640 (forms: card new, intake start), `default` 960 (lists: ledger, vaults, workstations, projects, admin, desk), `wide` 1200 (agents, org designer, card detail, metrics), `full` (board, no max). Replace the ad hoc `max-w-3xl/4xl/5xl/6xl` with these four.
 - **Radius**: 8 controls and badges' square variant, 12 cards/panels/tiles, 16 dialogs and sheets (top corners on mobile), full for pills, avatars, dots.
 - **Elevation**: panels have a 1 px `--line` border and no shadow (`shadow-sm` token is nearly invisible); hover on interactive cards adds `shadow-md`; menus/popovers `shadow-md`; dialogs/drawer `shadow-lg`. In dark mode shadows become 1 px light borders (tokens above).
-- **Focus**: global `:focus-visible` 2 px `--ring`, 2 px offset. On the dark sidebar use `outline-color: var(--accent)`. Inputs additionally get `ring-2 ring-ring/25` (a soft halo) when focused. Never `outline: none` without a replacement.
+- **Focus**: global `:focus-visible` 2 px `--ring`, 2 px offset. In the menu (`.on-side`) use `outline-color: var(--side-ring)`. Inputs additionally get `ring-2 ring-ring/25` (a soft halo) when focused. Never `outline: none` without a replacement.
 - **Motion**: durations 120 ms (hover, press), 200 ms (sidebar width, drawer, dialog, accordion), 300 ms max. Easing `--ease-out`. Dialog: fade + 4 px rise (desktop), slide up (mobile sheet). Drawer: translateX with 200 ms. Skeleton shimmer 1.4 s. Everything is disabled by the reduced-motion rule above. No motion conveys state alone.
 - **Z-index**: sidebar 30, top bar 20, sticky page bars 10, drawer backdrop 40, drawer 50, dialog backdrop 60, dialog 70, toast 80, command palette 90.
 

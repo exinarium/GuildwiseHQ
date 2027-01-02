@@ -27,6 +27,7 @@ import { FieldProperties } from '../components/forms/FieldProperties.tsx';
 import { FormCanvas } from '../components/forms/FormCanvas.tsx';
 import { FormRenderer } from '../components/forms/FormRenderer.tsx';
 import { FormSettingsPanel } from '../components/forms/FormSettingsPanel.tsx';
+import { FormStartPanel } from '../components/forms/FormStartPanel.tsx';
 import { PublishPanel } from '../components/forms/PublishPanel.tsx';
 import { SubmissionsList } from '../components/forms/SubmissionsList.tsx';
 import { LargerScreenNote } from '../components/ui/LargerScreenNote.tsx';
@@ -53,6 +54,7 @@ import {
 } from '../lib/formBuilder.ts';
 
 const NEW = 'new';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Design a form (Build tab) and check it as a client sees it (Preview tab). Every save is a new version. */
 export function FormBuilderPage() {
@@ -79,7 +81,16 @@ export function FormBuilderPage() {
   const [baseVersion, setBaseVersion] = useState(0);
   const [dirty, setDirty] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [tab, setTab] = useState<'build' | 'preview' | 'share'>('build');
+  // `?tab=share&submission=<id>` opens the Share tab at that submission (the link from a run or a card).
+  const [tab, setTab] = useState<'build' | 'preview' | 'share'>(
+    params.get('tab') === 'share' && !isNew ? 'share' : 'build',
+  );
+  const wantsShare = params.get('tab') === 'share';
+  // A link followed while the page is open does not remount it: follow the address.
+  useEffect(() => {
+    if (wantsShare && !isNew) setTab('share');
+  }, [wantsShare, isNew]);
+  const linkedSubmission = params.get('submission');
   const [announce, setAnnounce] = useState('');
   const [phoneWidth, setPhoneWidth] = useState(false);
 
@@ -347,12 +358,16 @@ export function FormBuilderPage() {
             {publication.data && (
               <PublishPanel formId={id} publication={publication.data} canEdit={canEdit} />
             )}
+            <FormStartPanel formId={id} />
             <ClientLinksPanel
               formId={id}
               canEdit={canEdit}
               published={publication.data?.status === 'published'}
             />
-            <SubmissionsList formId={id} />
+            <SubmissionsList
+              formId={id}
+              highlight={linkedSubmission && UUID.test(linkedSubmission) ? linkedSubmission : undefined}
+            />
           </div>
         ) : (
           <div>

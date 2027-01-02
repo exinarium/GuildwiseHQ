@@ -385,7 +385,14 @@ export const DeployStepSchema = z.discriminatedUnion('kind', [
   /** The server builds the image from those files with `compose build` (only the app service). */
   z.object({ kind: z.literal('build_image_server') }),
   /** This computer: rebuild and restart only the app service. */
-  z.object({ kind: z.literal('compose_up_local') }),
+  z.object({
+    kind: z.literal('compose_up_local'),
+    /**
+     * The other services of the compose file this environment starts when they are not running (never rebuilt, never
+     * recreated). Absent: every service that is not under a profile.
+     */
+    companions: z.array(ServiceNameSchema).max(20).optional(),
+  }),
   /** The server: restart only the app service. */
   z.object({ kind: z.literal('compose_up_remote') }),
   /**
@@ -719,19 +726,21 @@ function validateReleaseCopyShape(hosting: SetupEnv['hosting'], steps: DeploySte
   const at = kinds.indexOf('copy_runner_release');
   if (at < 0) return [];
   const out: string[] = [];
-  const before = 'The signed runner release must be copied before the app is built.';
+  const before = 'The signed release of the Guildwise app must be copied before the app is built.';
   if (hosting === 'this_computer') {
     if (kinds.some((k, i) => (k === 'compose_up_local' || k === 'compose_run') && i < at)) out.push(before);
     return out;
   }
   if (updateMethodOf({ steps }) === 'build_on_server') {
     out.push(
-      'The signed runner release is copied into the build on this computer. A server that builds the app itself never gets it: choose Build here and copy it.',
+      'The signed release of the Guildwise app is copied into the build on this computer. A server that builds the app itself never gets it: choose Build here and copy it.',
     );
     return out;
   }
   if (!kinds.includes('build_image_local')) {
-    out.push('Copying the signed runner release needs the step that builds the image on this computer.');
+    out.push(
+      'Copying the signed release of the Guildwise app needs the step that builds the image on this computer.',
+    );
     return out;
   }
   if (kinds.indexOf('build_image_local') < at) out.push(before);
@@ -938,10 +947,15 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
       return 'Put the approved version’s files on the server (in their own folder; nothing there is overwritten).';
     case 'build_image_server':
       return `The server builds the new image from those files (only "${env.app.service}" is built).`;
-    case 'compose_up_local':
+    case 'compose_up_local': {
+      // a saved list is where one-time services are ticked; without one, none runs
+      const jobs = s.companions?.length
+        ? ' Ticked services that run once (such as a migration) run first, once for each new version, with that version; if one fails, the update stops and the running version stays.'
+        : '';
       if (env.app.alsoRebuild)
-        return `Rebuild ${[env.app.service, ...env.app.alsoRebuild.map((x) => x.service)].map((x) => `"${x}"`).join(', ')} on this computer from the approved version, then restart only those (nothing else is stopped). If a build fails, nothing is switched.`;
-      return `Rebuild and restart only "${env.app.service}" on this computer, from the approved version (nothing else is stopped).`;
+        return `Rebuild ${[env.app.service, ...env.app.alsoRebuild.map((x) => x.service)].map((x) => `"${x}"`).join(', ')} on this computer from the approved version, then restart only those (nothing else is stopped). If a build fails, nothing is switched.${jobs}`;
+      return `Rebuild and restart only "${env.app.service}" on this computer, from the approved version (nothing else is stopped).${jobs}`;
+    }
     case 'compose_up_remote':
       return `Restart only "${env.app.service}" on the server (nothing else is stopped).`;
     case 'compose_run':
@@ -949,7 +963,7 @@ export function describeSetupStep(s: DeployStep, env: Pick<SetupEnv, 'app' | 'ho
     case 'custom_command':
       return `${s.label} (your own command: ${s.argv.join(' ')}).`;
     case 'copy_runner_release':
-      return `Copy the signed runner release that was checked for this place into ${s.dest} of the approved version, before it is built. If no signed release was prepared for this deploy, the update stops before anything is built.`;
+      return `Copy the signed release of the Guildwise app that was checked for this place into ${s.dest} of the approved version, before it is built. If no signed release was prepared for this deploy, the update stops before anything is built.`;
   }
 }
 

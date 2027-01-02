@@ -20,7 +20,7 @@ export function McpSignInList({
     return (
       <p className="text-sm text-subtle" data-testid="mcp-empty">
         No plugin MCP servers found on {ctx.workstationName}. Install and enable a Claude Code plugin that
-        provides one; the runner reports them every few minutes.
+        provides one; the Guildwise app reports them every few minutes.
       </p>
     );
   return (

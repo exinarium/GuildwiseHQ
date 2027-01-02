@@ -3,8 +3,10 @@ import {
   ComponentRulesSchema,
   DEFAULT_MAX_RUN_ENVIRONMENTS,
   DEFAULT_STOP_LOSS,
+  DISK_GUARD_CAPABILITY,
   detectForgeKind,
   effectiveSignOff,
+  isOrgManager,
   isOrgOperational,
   knownFailuresOf,
   LEGACY_CODE_V6_KEY,
@@ -12,10 +14,12 @@ import {
   McpServerInfoSchema,
   type ProjectDetailResponse,
   type ProjectDto,
+  parseWorkstationOverride,
   type RepoSyncReason,
   type RoleCatalogueEntrySchema,
   RUNNER_UPDATE_CHECK_CAPABILITY,
   RunnerUpdateCheckResultSchema,
+  regressionScopeOf,
   repoTagUrl,
   reviewSettingsStatus,
   SHIFT_LIMIT_CAPABILITY,
@@ -42,6 +46,7 @@ import { iso, one, type Row, rows } from '../db/sql.ts';
 import { conflict, notFound } from '../errors.ts';
 import { type EffectivePin, effectivePin } from '../platform-team/pins.ts';
 import { releaseDocsPrepViewFor } from '../release/docs-prep.ts';
+import { parseStoredPrReviewSettings } from '../review/repo-settings.ts';
 import { reviewerTokenStates } from '../review/reviewer-gate.ts';
 import { referenceRepoCandidates, referenceRepoDtos } from '../runner-gateway/read-repos.ts';
 import {
@@ -59,6 +64,7 @@ import {
   workstationRepoCandidates,
 } from '../runner-gateway/workstation-repos.ts';
 import { latestRecordedReplay } from './pr-replays.ts';
+import { regressionCatalogsOf } from './regression-catalogs.ts';
 import { usageLimitsFor } from './usage-limit.ts';
 
 /** The department of a project's workflow (its type): the owner's own workflow first, else the built-in. */
@@ -76,7 +82,8 @@ const LEAN_TEAM_SQL = `(SELECT COALESCE((w.definition->>'leanTeam')::boolean, fa
     ORDER BY (w.org_id IS NULL), w.version DESC LIMIT 1) AS lean_team`;
 
 /** Display name of whoever last changed the large-merge setting. */
-const MERGE_CHANGED_BY_SQL = `(SELECT u.display_name FROM users u WHERE u.id = p.merge_large_changed_by) AS merge_large_changed_by_name,
+const MERGE_CHANGED_BY_SQL = `(SELECT u.display_name FROM users u WHERE u.id = p.regression_scope_changed_by) AS regression_scope_changed_by_name,
+  (SELECT u.display_name FROM users u WHERE u.id = p.merge_large_changed_by) AS merge_large_changed_by_name,
   (SELECT u.display_name FROM users u WHERE u.id = p.owner_approval_high_risk_changed_by) AS owner_approval_high_risk_changed_by_name`;
 
 /** Display name of whoever paused the project by hand. */
@@ -143,8 +150,16 @@ export function toProjectDto(p: Row, myRole: 'owner' | 'manager'): ProjectDto {
     reviewSettings: reviewSettingsOf(p),
     fullSuiteAfterFinalize: p.full_suite_after_finalize ?? true,
     postMergeUnits: p.post_merge_units ?? true,
+    mergeCheck: p.merge_check_enabled !== false,
     postMergeKnownFailures: knownFailuresOf(p.post_merge_known_failures),
     regressionLoop: p.regression_loop ?? false,
+    regressionScope: regressionScopeOf(p.regression_scope),
+    regressionScopeChanged: p.regression_scope_changed_at
+      ? {
+          byName: p.regression_scope_changed_by_name ?? 'unknown',
+          at: iso(p.regression_scope_changed_at) as string,
+        }
+      : null,
     reviewTargets: {
       precisionTarget: p.review_precision_target == null ? null : Number(p.review_precision_target),
       effortTargetHoursPerWeek:
@@ -216,12 +231,49 @@ export async function listProjects(
       )
     ).map((c) => [c.project_id as string, { open: c.open as number, blocked: c.blocked as number }]),
   );
+  const setups = await setupsFor(ctx, userId, r);
   return r.map((p) => ({
     ...toProjectDto(p, p.my_role),
     budget: budgets.get(p.id) as BudgetDto,
     cardCounts: counts.get(p.id) ?? { open: 0, blocked: 0 },
     ...(limits.has(p.id) ? { usageLimit: limits.get(p.id) } : {}),
+    ...(setups.has(p.id) ? { setup: setups.get(p.id) } : {}),
   }));
+}
+
+/**
+ * The setup job of each project row that is not done, in one query. The job id and whether it needs the person only for
+ * whoever may continue it (the rule of the bootstrap routes: its starter, or the organization's Owner and Admins);
+ * everyone else learns only that the project is being set up.
+ */
+export async function setupsFor(
+  ctx: Ctx,
+  userId: string,
+  projects: Row[],
+): Promise<Map<string, NonNullable<ProjectDto['setup']>>> {
+  const out = new Map<string, NonNullable<ProjectDto['setup']>>();
+  if (!projects.length) return out;
+  const jobs = await rows(
+    ctx.pool,
+    `SELECT j.id, j.project_id, j.org_id, j.started_by, j.state,
+            EXISTS (SELECT 1 FROM bootstrap_steps s
+                     WHERE s.job_id = j.id AND s.state = 'running' AND COALESCE(s.waiting_on_desk, 0) > 0) AS desk_wait
+       FROM bootstrap_jobs j
+      WHERE j.project_id = ANY($1::uuid[]) AND j.state <> 'done'`,
+    [projects.map((p) => p.id)],
+  );
+  const manager = new Map<string, boolean>();
+  for (const j of jobs) {
+    const orgId = j.org_id as string;
+    if (!manager.has(orgId))
+      manager.set(orgId, isOrgManager({ orgRole: await orgRoleOf(ctx.pool, userId, orgId) }));
+    const may = j.started_by === userId || manager.get(orgId) === true;
+    out.set(
+      j.project_id as string,
+      may ? { jobId: j.id as string, needsYou: j.state === 'failed' || j.desk_wait === true } : {},
+    );
+  }
+  return out;
 }
 
 /** The budget block (state, amounts for org members, the reset time) of each project row, one query per organization. */
@@ -411,7 +463,25 @@ export async function getProjectDetail(
     ctx.pool,
     repos.filter((r) => r.pr_only).map((r) => r.id as string),
   );
+  const localNames = new Map<string, string>(
+    (
+      await rows(ctx.pool, 'SELECT id, name FROM workstations WHERE id = ANY($1::uuid[])', [
+        repos.map((r) => r.local_workstation_id).filter(Boolean),
+      ])
+    ).map((w) => [w.id as string, w.name as string]),
+  );
+  const moves = new Map<string, Row>();
+  for (const r of repos) {
+    const m = await one(
+      ctx.pool,
+      'SELECT id, status, error, target_name, updated_at FROM repo_moves WHERE project_repo_id=$1 ORDER BY created_at DESC LIMIT 1',
+      [r.id],
+    );
+    if (m) moves.set(r.id as string, m);
+  }
+  const regressionCatalogs = await regressionCatalogsOf(ctx.pool, projectId);
   return {
+    regressionCatalogs,
     project: {
       ...toProjectDto(p, p.my_role),
       secondReviewer: await secondReviewerDto(ctx, p),
@@ -431,6 +501,21 @@ export async function getProjectDetail(
       projectPath: r.project_path ?? null,
       accessMethod: r.access_method ?? null,
       prOnly: r.pr_only ?? false,
+      local: r.local_workstation_id
+        ? {
+            workstationId: r.local_workstation_id,
+            workstationName: localNames.get(r.local_workstation_id) ?? '',
+          }
+        : null,
+      move: moves.get(r.id)
+        ? {
+            id: moves.get(r.id)?.id,
+            status: moves.get(r.id)?.status,
+            error: moves.get(r.id)?.error ?? null,
+            targetName: moves.get(r.id)?.target_name ?? null,
+            at: iso(moves.get(r.id)?.updated_at) ?? '',
+          }
+        : null,
       signOff: r.sign_off ?? null,
       signOffEffective: effectiveSignOff(!!p.sign_off, r.sign_off),
       prReview: r.pr_only
@@ -438,6 +523,7 @@ export async function getProjectDetail(
         : null,
       reviewerToken: r.pr_only ? (reviewerTokens.get(r.id) ?? 'missing') : null,
       mainBranch: r.main_branch ?? null,
+      prReviewSettings: parseStoredPrReviewSettings(r.pr_review_settings),
       componentRules: ComponentRulesSchema.catch([]).parse(r.component_rules ?? []),
       workingBranchCreated: r.working_branch_created_at
         ? {
@@ -630,6 +716,33 @@ export function shiftsDto(
   };
 }
 
+/** Low disk state from the runner's last `disk.status` (offline or no report: unknown, never low). */
+export function diskDto(ctx: Ctx, w: Row, caps: Row | undefined): NonNullable<WorkstationDto['disk']> {
+  const conn = ctx.services.runners.isOnline(w.id) ? ctx.services.runners.get(w.id) : undefined;
+  const d = conn?.disk;
+  const state = !d
+    ? 'unknown'
+    : d.hold
+      ? 'paused'
+      : d.level === 'warning' || d.level === 'stop'
+        ? 'warning'
+        : d.level;
+  return {
+    state,
+    freeBytes: d?.freeBytes ?? null,
+    warnBytes: d?.warnBytes ?? null,
+    stopBytes: d?.stopBytes ?? null,
+    resumeBytes: d?.resumeBytes ?? null,
+    measuredAt: d?.measuredAt ?? null,
+    readingFailed: !!d?.readingError,
+    setting: {
+      warnGb: w.disk_warn_gb == null ? null : Number(w.disk_warn_gb),
+      stopGb: w.disk_stop_gb == null ? null : Number(w.disk_stop_gb),
+    },
+    supported: caps ? ((caps.capabilities ?? []) as string[]).includes(DISK_GUARD_CAPABILITY) : null,
+  };
+}
+
 function updateCheckDto(
   stored: { requestedAt?: string; result?: { at?: string } & Record<string, unknown> } | null,
   supported: boolean | null,
@@ -666,6 +779,8 @@ export function localAuthorityDto(ctx: Ctx, w: Row): NonNullable<WorkstationDto[
     // easy-runner-setup: the copy-paste commands and the approvals page on the workstation
     steps: conn?.localSteps ?? [],
     cli: conn?.local?.cli ?? null,
+    // offline: the short command it reported when it last connected (runnerCliPrefix validates it again)
+    shortCli: conn ? (conn.local?.shortCli ?? null) : ((w.runner_short_cli as string | null) ?? null),
     windowPort: conn?.local && !conn.local.windowError ? (conn.local.windowPort ?? null) : null,
     windowError: conn?.local?.windowError ?? null,
   };
@@ -694,6 +809,17 @@ export async function workstationDtos(
         [list.map((x) => x.id)],
       )
     ).map((r) => [r.id as string, Number(r.n)]),
+  );
+  const endpointSettings = await rows<{
+    workstation_id: string;
+    endpoint: string;
+    max_shifts: number;
+    context_tokens: number | null;
+  }>(
+    ctx.pool,
+    `SELECT workstation_id, endpoint, max_shifts, context_tokens FROM workstation_endpoint_settings
+      WHERE workstation_id = ANY($1::uuid[]) ORDER BY endpoint`,
+    [list.map((x) => x.id)],
   );
   const repos = await rows(
     ctx.pool,
@@ -771,7 +897,7 @@ export async function workstationDtos(
         state: 'unsupported' as const,
         // A runner announces its key when it connects: one that never connected has not started yet (UAT R25 F6).
         message: w.last_seen_at
-          ? `This runner${w.runner_version ? ` (${w.runner_version})` : ''} is too old to check rights. Update the runner on the machine, then press Verify now.`
+          ? `This Guildwise app${w.runner_version ? ` (${w.runner_version})` : ''} is too old to check rights. Update the Guildwise app on the machine, then press Verify now.`
           : RUNNER_NOT_STARTED,
         requestedAt,
       };
@@ -779,14 +905,14 @@ export async function workstationDtos(
     if (c.status === 'failed')
       return {
         state: 'failed' as const,
-        message: c.last_error ?? 'The runner could not check the rights.',
+        message: c.last_error ?? 'The Guildwise app could not check the rights.',
         requestedAt,
       };
     if (nowMs - +c.created_at > RIGHTS_CHECK_TIMEOUT_MS)
       return {
         state: 'timed_out' as const,
         message:
-          'The runner did not answer. It may be offline, busy, or too old to know this check; update it if the problem stays.',
+          'The Guildwise app did not answer. It may be offline, busy, or too old to know this check; update it if the problem stays.',
         requestedAt,
       };
     return { state: 'checking' as const, message: null, requestedAt };
@@ -807,6 +933,8 @@ export async function workstationDtos(
     runnerBuild: w.runner_build ?? null,
     runnerBuiltAt: w.runner_build_stamp ? new Date(Number(w.runner_build_stamp)).toISOString() : null,
     runnerUpdate: w.runner_update ?? null,
+    mode: w.mode === 'office' ? ('office' as const) : ('full' as const),
+    officeReason: w.mode === 'office' ? (w.office_reason ?? null) : null,
     updateCheck: updateCheckDto(
       w.runner_update_check,
       caps.get(w.id)
@@ -816,6 +944,14 @@ export async function workstationDtos(
     ),
     runnerPin: pins.get(w.id) ?? null,
     platformPauses: paused.get(w.id) ?? 0,
+    modelOverride: parseWorkstationOverride(w.model_override),
+    localEndpointSettings: endpointSettings
+      .filter((s) => s.workstation_id === w.id)
+      .map((s) => ({
+        endpoint: s.endpoint,
+        maxShifts: Number(s.max_shifts),
+        contextTokens: s.context_tokens == null ? null : Number(s.context_tokens),
+      })),
     status: w.status,
     connected: w.connected && w.status === 'active',
     lastSeenAt: iso(w.last_seen_at),
@@ -835,6 +971,7 @@ export async function workstationDtos(
     devopsAccess: w.devops_access,
     devopsAgentId: w.devops_agent_id ?? null,
     hygiene: hygiene.get(w.id),
+    keepsCode: ((caps.get(w.id)?.capabilities ?? []) as string[]).includes('local-repo:1'),
     runs: {
       capable: ((caps.get(w.id)?.capabilities ?? []) as string[]).includes('runs:1'),
       maxEnvironments:
@@ -842,6 +979,7 @@ export async function workstationDtos(
     },
     rights: w.devops_rights ? { ...w.devops_rights, stale: !!w.devops_rights_stale } : null,
     rightsCheck: rightsCheck(w),
+    disk: diskDto(ctx, w, caps.get(w.id)),
     shifts: shiftsDto(ctx, w, running.find((r) => r.workstation_id === w.id)?.n ?? 0, caps.get(w.id), {
       otherRunning: running.find((r) => r.workstation_id === w.id)?.other ?? 0,
       holders: holdersOf(w.id),

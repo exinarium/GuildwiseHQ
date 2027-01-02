@@ -1,0 +1,22 @@
+{
+  "findingClasses": [
+    "match",
+    "match"
+  ],
+  "underRated": false,
+  "extraFindings": 0,
+  "extraFindingsAtOrAboveBlocking": 0,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "sec-04",
+  "sample": 1,
+  "runId": "b6174e31-61a4-4cca-8472-a5387f8b8e0c",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

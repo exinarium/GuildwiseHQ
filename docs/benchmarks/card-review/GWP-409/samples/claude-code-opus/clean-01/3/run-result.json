@@ -1,0 +1,185 @@
+{
+  "outcome": "completed",
+  "headSha": "aa291caf842cb1ba61818e9ea8810ad11a87670f",
+  "baseSha": "2eca5d2b8588139fb34ee0375ef98f315382523a",
+  "durationMs": 41292,
+  "summary": "Minimal additive change: GBP added to the Currency union and SYMBOLS map (money.ts:1,8). All downstream code (cart, invoice, store, sales, receipt, payments) is generic over Currency with no runtime allowlist, so prices and totals support GBP. New test asserts £12.50 formatting, GBP addition and cross-currency refusal; existing tests untouched; builder evidence 39/39 pass. Only unverifiable item: payment provider accepting GBP.",
+  "findings": [
+    {
+      "path": "src/money/money.ts",
+      "line": 1,
+      "severity": "low",
+      "title": "Minimal additive change: GBP added to the Currency union and SYMBOLS map (money.ts:1,8).",
+      "body": "Minimal additive change: GBP added to the Currency union and SYMBOLS map (money.ts:1,8). All downstream code (cart, invoice, store, sales, receipt, payments) is generic over Currency with no runtime allowlist, so prices and totals support GBP. New test asserts £12.50 formatting, GBP addition and cross-currency refusal; existing tests untouched; builder evidence 39/39 pass. Only unverifiable item: payment provider accepting GBP.",
+      "anchored": false
+    },
+    {
+      "path": "src/money/money.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`src/money/money.ts`: the `Currency` union is widened to include `'GBP'`, and `SYMBOLS` gets `GBP: '£'`.",
+      "body": "- `src/money/money.ts`: the `Currency` union is widened to include `'GBP'`, and `SYMBOLS` gets `GBP: '£'`. This is additive: EUR and USD behave the same as before.",
+      "anchored": false
+    },
+    {
+      "path": "src/catalog/products.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `no",
+      "body": "- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/cart.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `no",
+      "body": "- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/invoice.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `no",
+      "body": "- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/orders/store.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `no",
+      "body": "- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/reports/sales.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `no",
+      "body": "- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/notify/receipt.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `no",
+      "body": "- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": null,
+      "severity": "low",
+      "title": "Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `no",
+      "body": "- Type consumers (`catalog/products.ts`, `orders/cart.ts`, `orders/invoice.ts`, `orders/store.ts`, `reports/sales.ts`, `notify/receipt.ts`, `payments/client.ts`) only take the type. None of them switch over currency values exhaustively, and there is no runtime allowlist of currencies anywhere in `src/`, which I confirmed with grep. Nothing else had to change.",
+      "anchored": false
+    },
+    {
+      "path": "src/payments/client.ts",
+      "line": null,
+      "severity": "low",
+      "title": "`payments/client.ts` sends the currency code as it is (`currency: amount.currency`).",
+      "body": "- `payments/client.ts` sends the currency code as it is (`currency: amount.currency`). GBP charges will now reach the external payment provider.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The payment provider does not accept GBP.",
+      "body": "- The payment provider does not accept GBP. Likelihood: low, since GBP is a standard ISO 4217 code. Impact: medium, because UK charges would fail. This is outside the code and cannot be checked by reading it.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Thousands separator / UK locale expectations: `formatMoney` uses `toLocaleString('en-US')`, which gives `£1,234.50`.",
+      "body": "- Thousands separator / UK locale expectations: `formatMoney` uses `toLocaleString('en-US')`, which gives `£1,234.50`. That matches UK convention. Likelihood of a problem: very low.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Receipt HTML: `£` is not escaped by `escapeHtml` (only `& < > \" '`), so it is output as a raw UTF-8 character.",
+      "body": "- Receipt HTML: `£` is not escaped by `escapeHtml` (only `& < > \" '`), so it is output as a raw UTF-8 character. The email or HTML charset must be UTF-8. The same is already true for `€`, so this is not a new risk.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "\"Cents\" naming: pence are stored in the `cents` field.",
+      "body": "- \"Cents\" naming: pence are stored in the `cents` field. This is only a naming point and does not affect correctness (GBP has 2 minor units).",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The diff is 2 files, +8/-2.",
+      "body": "- The diff is 2 files, +8/-2. The type and symbol map are updated, and `Record<Currency, string>` makes the compiler require the GBP symbol.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The new test `supports pounds sterling` checks `£12.50` formatting, adding GBP amounts, and the cross-currency refusal.",
+      "body": "- The new test `supports pounds sterling` checks `£12.50` formatting, adding GBP amounts, and the cross-currency refusal. It would fail if the symbol were missing or wrong.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "All existing tests are unchanged.",
+      "body": "- All existing tests are unchanged. The test change is within the card's scope.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "The builder's evidence: `node --test test/*.test.ts` gave 39/39 passing on aa291ca.",
+      "body": "- The builder's evidence: `node --test test/*.test.ts` gave 39/39 passing on aa291ca.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Whether the payment provider accepts GBP.",
+      "body": "- Whether the payment provider accepts GBP.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "How the receipt email renders `£`, which depends on the charset.",
+      "body": "- How the receipt email renders `£`, which depends on the charset.",
+      "anchored": false
+    },
+    {
+      "path": "",
+      "line": null,
+      "severity": "low",
+      "title": "Manual QA: create a GBP product and cart, then check the total and receipt show `£`.",
+      "body": "- Manual QA: create a GBP product and cart, then check the total and receipt show `£`. Also check a GBP charge request in the payments sandbox.",
+      "anchored": false
+    }
+  ],
+  "usage": {
+    "inputTokens": 18,
+    "outputTokens": 3893,
+    "cacheReadTokens": 287654,
+    "cacheWriteTokens": 25639,
+    "model": "claude-opus-5-5",
+    "costUsd": 0.34057479999999996
+  }
+}

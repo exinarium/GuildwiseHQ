@@ -53,6 +53,7 @@ describe('projection rebuild', () => {
       kind: 'question',
       text: 'Tabs or spaces?',
       options: ['tabs', 'spaces'],
+      recommend: 1,
       doing: 'x',
       blocking: true,
     });

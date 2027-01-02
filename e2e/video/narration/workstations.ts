@@ -15,7 +15,7 @@ export const CHAPTERS: NarratedChapter[] = [
     cues: [
       {
         id: 'c1-a',
-        text: 'Open Workstations in the sidebar. This organization has two: one online and one offline.',
+        text: 'Open Computers from Settings, under More pages. This organization has two: one online and one offline.',
       },
       {
         id: 'c1-b',

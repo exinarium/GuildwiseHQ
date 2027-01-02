@@ -1,6 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { type GitConnection, parseRemote, type RepoRef } from '@aom/shared';
-import { errText, ForgeHttpError, ForgeUnavailableError, isHttps, jsonCall, tokenHelperEnv } from './http.ts';
+import { cliHint } from '../policy/local-command.ts';
+import {
+  errText,
+  ForgeHttpError,
+  ForgeUnavailableError,
+  isHttps,
+  isNoAnswer,
+  isRefusal,
+  jsonCall,
+  tokenHelperEnv,
+} from './http.ts';
 import type {
   BranchRules,
   ChangeState,
@@ -157,7 +167,7 @@ export class AzureDevOpsForge implements Forge {
     const a = await this.auth(urlOrg);
     if (!a)
       throw new ForgeUnavailableError(
-        'not connected to Azure DevOps: run `guildwise-runner git-connect azure-devops`',
+        `not connected to Azure DevOps: run \`${cliHint('git-connect azure-devops')}\``,
       );
     return jsonCall<T>(this.env.fetch, url, { ...init, headers: { authorization: a.header } });
   }
@@ -172,7 +182,7 @@ export class AzureDevOpsForge implements Forge {
         state: 'not_connected',
         detail:
           this.env.tokens.problem?.() ??
-          'Use a Microsoft Entra service principal (set the AZURE_TENANT_ID, AZURE_CLIENT_ID and client credential variables, or `az login --service-principal`), or run `guildwise-runner git-connect azure-devops --organization <name>` and paste a personal access token (Code: read and write).',
+          `Use a Microsoft Entra service principal (set the AZURE_TENANT_ID, AZURE_CLIENT_ID and client credential variables, or \`az login --service-principal\`), or run \`${cliHint('git-connect azure-devops --organization <name>')}\` and paste a personal access token (Code: read and write).`,
       };
     const org = this.org(a);
     if (!org)
@@ -192,10 +202,28 @@ export class AzureDevOpsForge implements Forge {
       );
       return { ...base, state: 'connected', method: methodOf(a), account: org };
     } catch (err) {
+      if (isRefusal(err))
+        return {
+          ...base,
+          state: 'not_connected',
+          problem: 'token_refused',
+          detail: `Azure DevOps refused the credential for ${org} (${errText(err)}).`,
+        };
+      if (isNoAnswer(err))
+        return {
+          ...base,
+          state: 'unavailable',
+          problem: 'unreachable',
+          detail:
+            `Could not reach Azure DevOps to check the credential for ${org} (${errText(err)}). Git itself may still work.`.slice(
+              0,
+              400,
+            ),
+        };
       return {
         ...base,
         state: 'not_connected',
-        detail: `Azure DevOps refused the credential for ${org} (${errText(err)}).`,
+        detail: `Could not check the credential for ${org} with Azure DevOps (${errText(err)}).`,
       };
     }
   }
@@ -233,7 +261,7 @@ export class AzureDevOpsForge implements Forge {
     const org = this.org(a);
     if (!org)
       throw new Error(
-        'choose an Azure DevOps organization: `guildwise-runner git-connect azure-devops --organization <name>`',
+        `choose an Azure DevOps organization: \`${cliHint('git-connect azure-devops --organization <name>')}\``,
       );
     const res = await this.call<{ value: AzRepo[] }>(
       `https://${this.host}/${encodeURIComponent(org)}/_apis/git/repositories?${API}`,

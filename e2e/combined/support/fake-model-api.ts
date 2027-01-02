@@ -24,6 +24,8 @@ export interface FakeApiScript {
   commands(text: string): string[];
   /** A conversation the box started itself (a direct call through the route): answered with this one command. */
   direct?: { marker: string; command: string };
+  /** Called synchronously for each request, before it is answered: the session is alive at that moment. */
+  onRequest?(body: Record<string, unknown>): void;
 }
 
 const USAGE_IN = 11;
@@ -64,6 +66,11 @@ export async function startFakeApi(script: FakeApiScript): Promise<FakeApi> {
         return;
       }
       bodies.push(body);
+      try {
+        script.onRequest?.(body);
+      } catch {
+        // a hook error never breaks the API
+      }
       if (req.url.startsWith('/v1/messages/count_tokens')) {
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end('{"input_tokens":10}');

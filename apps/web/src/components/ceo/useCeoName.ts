@@ -1,9 +1,19 @@
-import { useCeoStatus } from '../../api/queries/ceo.ts';
-import { useActiveOrgRole } from '../../lib/orgRole.ts';
+import { DEFAULT_CEO_NAME } from '@aom/shared';
+import { useMe } from '../../api/queries/auth.ts';
 
-/** The CEO's name for texts like "DevOps now works through <name>" (the status is an Admin endpoint: only fetched when asked). */
-export function useCeoName(enabled = true): string {
-  const role = useActiveOrgRole();
-  const status = useCeoStatus(enabled && (role === 'owner' || role === 'admin'));
-  return status.data?.agent?.name ?? 'your CEO';
+/**
+ * The name the organization gave its CEO, or null when it has none (no CEO hired yet, or a blank name). The one reader
+ * of the name: texts that fall back to the word "CEO" use this, texts that fall back to Ada use `useCeoName`.
+ */
+export function useConfiguredCeoName(): string | null {
+  const me = useMe();
+  return me.data?.activeOrg?.ceoName?.trim() || null;
+}
+
+/**
+ * The CEO's name for texts like "DevOps now works through <name>": the name the organization gave its CEO, or Ada.
+ * It comes with the signed-in person's organization, so every role sees it. `_enabled` is kept for the callers.
+ */
+export function useCeoName(_enabled = true): string {
+  return useConfiguredCeoName() ?? DEFAULT_CEO_NAME;
 }

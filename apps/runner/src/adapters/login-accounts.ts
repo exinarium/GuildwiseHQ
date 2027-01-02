@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
+import { type AiPlanFacts, type ClaudeAccountInfo, MAIN_ACCOUNT } from '@aom/shared';
 import {
   CodexRuntimeConfigSchema,
   GeminiRuntimeConfigSchema,
@@ -43,6 +43,16 @@ export interface LoginRuntimeDef {
   emailOf(folder: string): string | undefined;
   /** The command that signs a folder in from a terminal (display). */
   terminalLogin(rootDisplay: string): string;
+  /** Non-secret plan facts of the login, when it says them. Never a token. */
+  planFactsOf?(folder: string): AiPlanFacts | undefined;
+  /** The provider's name on the page (ChatGPT, Gemini). */
+  provider: string;
+  /** The files that make up a sign-in in a login folder (signing out removes these and nothing else). */
+  signInFiles(folder: string): string[];
+  /** The lock folders the adapters take around the login files of a login folder, in a fixed order. */
+  lockFiles(folder: string): string[];
+  /** The one step to sign out in a terminal, when the runner does not do it itself (a command, never a path or a value). */
+  signOutStep: string;
 }
 
 const readJson = (file: string): Record<string, unknown> | undefined => {
@@ -67,6 +77,33 @@ function emailOfJwt(token: unknown): string | undefined {
   }
 }
 
+/** The ChatGPT plan claim of an id token (`chatgpt_plan_type`), unverified, for display only. */
+export function chatgptPlanOfJwt(token: unknown): string | undefined {
+  if (typeof token !== 'string') return undefined;
+  try {
+    const body = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as Record<
+      string,
+      unknown
+    >;
+    const auth = body['https://api.openai.com/auth'];
+    const t =
+      auth && typeof auth === 'object' ? (auth as Record<string, unknown>).chatgpt_plan_type : undefined;
+    return typeof t === 'string' && /^[\w .-]{1,60}$/.test(t.trim()) ? t.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Codex plan facts: the id token's plan claim, or an API key login (`OPENAI_API_KEY` without tokens). */
+export function codexPlanFacts(folder: string): AiPlanFacts | undefined {
+  const j = readJson(join(folder, 'auth.json'));
+  if (!j) return undefined;
+  const tokens = j.tokens as { id_token?: unknown } | undefined;
+  if (!tokens && typeof j.OPENAI_API_KEY === 'string' && j.OPENAI_API_KEY.length > 0) return { apiKey: true };
+  const type = chatgptPlanOfJwt(tokens?.id_token);
+  return type ? { type } : undefined;
+}
+
 export const CODEX_DEF: LoginRuntimeDef = {
   runtime: 'codex',
   label: 'Codex',
@@ -86,6 +123,11 @@ export const CODEX_DEF: LoginRuntimeDef = {
   emailOf: (folder) =>
     emailOfJwt((readJson(join(folder, 'auth.json'))?.tokens as { id_token?: unknown })?.id_token),
   terminalLogin: (root) => `CODEX_HOME=${root} codex login --device-auth`,
+  planFactsOf: codexPlanFacts,
+  provider: 'ChatGPT',
+  signInFiles: (folder) => [join(folder, 'auth.json')],
+  lockFiles: (folder) => [join(folder, 'auth.json.aom-lock')],
+  signOutStep: 'Run `codex logout` in a terminal on this computer.',
 };
 
 const GEMINI_FILES = ['oauth_creds.json', 'gemini-credentials.json'] as const;
@@ -109,6 +151,13 @@ export const GEMINI_DEF: LoginRuntimeDef = {
     return typeof a === 'string' ? a.slice(0, 200) : undefined;
   },
   terminalLogin: (root) => `GEMINI_CLI_HOME=${root} GEMINI_FORCE_FILE_STORAGE=true gemini`,
+  provider: 'Gemini',
+  signInFiles: (folder) =>
+    ['gemini-credentials.json', 'oauth_creds.json', 'google_accounts.json'].map((n) => join(folder, n)),
+  // the Gemini adapter locks beside whichever login file is there: take both names
+  lockFiles: (folder) =>
+    ['gemini-credentials.json.aom-lock', 'oauth_creds.json.aom-lock'].map((n) => join(folder, n)),
+  signOutStep: 'Open `gemini` in a terminal on this computer and use /auth to sign out.',
 };
 
 export const loginDef = (runtime: LoginRuntime): LoginRuntimeDef =>
@@ -167,10 +216,11 @@ export class LoginAccount {
     const limited = this.usage.state === 'limited';
     const until = this.usage.limitedUntil;
     const email = this.def.emailOf(this.folder);
+    const planFacts = this.def.planFactsOf?.(this.folder);
     const login = this.auth.state;
     const detail =
       login === 'none'
-        ? `Not signed in. Sign in from the Integrations page, or run: ${this.terminalLogin()}`
+        ? `Not signed in. Sign in from Settings, AI accounts, or run: ${this.terminalLogin()}`
         : login === 'expired'
           ? `The login does not work any more. Sign in again: ${this.terminalLogin()}`
           : undefined;
@@ -180,6 +230,7 @@ export class LoginAccount {
       source: 'config_dir',
       configDir: displayDir(this.root, this.ctx.home),
       ...(email ? { email } : {}),
+      ...(planFacts ? { planFacts } : {}),
       login,
       usage: limited ? 'limited' : 'ok',
       ...(limited && until
@@ -203,6 +254,11 @@ export interface LoginRegistryDeps {
   mainFolder: () => string;
   /** `<dataDir>/<runtime>-accounts-state.json`; absent: state is kept in memory only. */
   stateFile?: string;
+  /**
+   * Called at each re-read with every login folder the configuration names (main and named accounts), so a folder is
+   * remembered before it can leave the configuration. Never breaks the registry.
+   */
+  seen?: (folders: string[]) => void;
   now?: () => Date;
   zone?: string;
 }
@@ -316,6 +372,12 @@ export class LoginAccountRegistry {
       return;
     }
     const mainFolder = resolve(this.deps.mainFolder());
+    if (this.deps.seen)
+      try {
+        this.deps.seen([mainFolder, ...cfgs.map((c) => this.def.loginFolder(this.rootOf(c)))]);
+      } catch {
+        // remembering never breaks the registry
+      }
     const main = this.byKey.get(MAIN_ACCOUNT);
     if (!main || main.folder !== mainFolder)
       this.byKey.set(
@@ -349,6 +411,26 @@ export class LoginAccountRegistry {
   get main(): LoginAccount {
     this.refresh();
     return this.byKey.get(MAIN_ACCOUNT) as LoginAccount;
+  }
+
+  /** The main login folder as the configuration names it now (read fresh at each call, never kept). */
+  mainFolder(): string {
+    return resolve(this.deps.mainFolder());
+  }
+
+  /**
+   * Is `key` a registered account, from a fresh read of the configuration? Main always is. Undefined when the configuration
+   * cannot be read (then nothing counts as removed).
+   */
+  registered(key: string): boolean | undefined {
+    if (key === MAIN_ACCOUNT) return true;
+    let cfgs: LoginAccountConfig[];
+    try {
+      cfgs = this.deps.accounts();
+    } catch {
+      return undefined;
+    }
+    return cfgs.some((c) => c.key === key);
   }
 
   infos(): ClaudeAccountInfo[] {
@@ -456,7 +538,7 @@ export function swapMainLoginAccount(
   const cfg = loadConfig(configPath);
   const cur = cfg.runtimes[def.runtime];
   const acct = cur?.accounts.find((a) => a.key === key);
-  if (!cur || !acct) return { ok: false, error: `there is no account ${key} on this workstation` };
+  if (!cur || !acct) return { ok: false, error: `there is no account ${key} on this computer` };
   const acctRoot = expandHome(acct.loginDir ?? `~/${def.ownedDirName(key)}`, home);
   const newMainFolder = def.loginFolder(acctRoot);
   const oldRoot = def.rootOfLoginFolder(resolve(currentMainFolder));
@@ -514,7 +596,7 @@ export function ensureLoginAccount(
       } catch {
         // not supported everywhere
       }
-      writeFileSync(join(root, OWNER_MARKER), `created by the Guildwise runner for account ${key}\n`, {
+      writeFileSync(join(root, OWNER_MARKER), `created by the Guildwise app for account ${key}\n`, {
         mode: 0o600,
       });
     }
@@ -527,4 +609,13 @@ export function ensureLoginAccount(
       error: `Could not set the account up: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+/** Points the main login of a runtime at a folder (`runtimes.<runtime>.loginDir`); the named accounts are kept. */
+export function setMainLoginDir(configPath: string, runtime: RuntimeKey, loginDir: string): void {
+  const cfg = loadConfig(configPath);
+  saveConfig(
+    configPath,
+    withRuntime(cfg, runtime, (c) => ({ ...c, loginDir })),
+  );
 }

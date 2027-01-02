@@ -123,7 +123,7 @@ async function createItem(ctx: Ctx, tx: Tx, w: Wanted): Promise<void> {
             subkind: RELEASE_SIGNATURE_SUBKIND,
             title: `Sign release ${version} for ${targetName} on your Mac`.slice(0, 280),
             body:
-              `The runner of release ${version} is packaged for ${targetName}, and it deploys only with your signature. ` +
+              `The Guildwise app of release ${version} is packaged for ${targetName}, and it deploys only with your signature. ` +
               `Open the release sheet, download manifest.json, sign it with \`minisign -S -s <your key> -m manifest.json\`, ` +
               `then upload the .minisig. ${targetName} trusts key ${w.keyId}.`,
             options: [],

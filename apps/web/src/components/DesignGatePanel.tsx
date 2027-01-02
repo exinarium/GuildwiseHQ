@@ -1,6 +1,13 @@
-import type { CardApproval, CardDetailResponse, ProjectDetailResponse } from '@aom/shared';
+import {
+  type CardApproval,
+  type CardDetailResponse,
+  type DesignApprovalDto,
+  type ProjectDetailResponse,
+  withCeoName,
+} from '@aom/shared';
 import { useSetCardDesignGate } from '../api/queries/cards.ts';
 import { useSetDesignGate } from '../api/queries/projects.ts';
+import { useCeoName } from './ceo/useCeoName.ts';
 import { Badge, ErrorBox, Panel } from './ui.tsx';
 
 /** A checkbox row with a tap target of at least 44 px (touch). */
@@ -97,6 +104,55 @@ export function CardDesignGateSwitch({
   );
 }
 
+const DECIDER_WORD: Record<'architect' | 'ada' | 'owner', string> = {
+  architect: 'architect',
+  ada: 'Ada',
+  owner: 'you',
+};
+
+/**
+ * Who approved the design (another architect, Ada or you) and the reasons of the last send-back. Shown on the card
+ * page and above the design report at the gate.
+ */
+export function DesignApprovalHistory({ approval }: { approval: DesignApprovalDto }) {
+  const ceoName = useCeoName();
+  const decider = (role: keyof typeof DECIDER_WORD) => withCeoName(DECIDER_WORD[role], ceoName);
+  const by = approval.decidedBy;
+  const sb = approval.lastSendBack;
+  return (
+    <div className="flex flex-col gap-1 text-sm" data-testid="design-approval-history">
+      {approval.state === 'approved' && by && (
+        <p className="text-fg" data-testid="design-approved-by">
+          Design approved by {by.role === 'owner' ? 'you' : by.name} ({decider(by.role)})
+          {by.note ? `: ${by.note}` : ''}
+        </p>
+      )}
+      {approval.state !== 'approved' && (
+        <p className="text-muted" data-testid="design-approval-state">
+          {approval.route === 'architect'
+            ? 'Another architect reviews the design.'
+            : approval.route === 'ada'
+              ? withCeoName('Ada decides the design.', ceoName)
+              : 'You decide the design.'}{' '}
+          Send-backs: {approval.sendBacks} of {approval.limit}.
+        </p>
+      )}
+      {sb && (
+        <div data-testid="design-sendback">
+          <p className="text-muted">
+            Last sent back by {sb.name} ({decider(sb.role)}):
+          </p>
+          <ul className="list-inside list-disc text-muted" data-testid="design-sendback-reasons">
+            {sb.reasons.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * The design gate on the approval panel: the existing design report in place of a diff. The report scrolls inside the
  * panel, so the buttons stay reachable while the soft keyboard is open for the return note.
@@ -104,12 +160,16 @@ export function CardDesignGateSwitch({
 export function ApprovalDesign({
   design,
   defaultOpen,
+  designApproval,
 }: {
   design: NonNullable<CardApproval['design']>;
   defaultOpen: boolean;
+  /** The architect's or Ada's decisions so far (code v9), shown above the report. */
+  designApproval?: DesignApprovalDto | null;
 }) {
   return (
     <div className="flex flex-col gap-2 text-sm" data-testid="approval-design">
+      {designApproval && <DesignApprovalHistory approval={designApproval} />}
       {design.reasonText && (
         <p className="text-muted" data-testid="approval-design-reason">
           Why the design stops here: {design.reasonText}.

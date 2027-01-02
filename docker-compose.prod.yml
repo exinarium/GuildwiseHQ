@@ -5,6 +5,8 @@ services:
   postgres:
     image: postgres:18
     restart: unless-stopped
+    # An init process as PID 1 reaps a health check left behind by its timeout; Postgres as PID 1 would treat it as a crash.
+    init: true
     environment:
       POSTGRES_USER: aom
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}

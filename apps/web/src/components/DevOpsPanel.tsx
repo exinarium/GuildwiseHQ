@@ -22,6 +22,7 @@ import { useCeoName } from './ceo/useCeoName.ts';
 import { AskDevOpsButton } from './devops/AskDevOps.tsx';
 import { DevOpsRequestActions } from './devops/DevOpsRequestActions.tsx';
 import { FixWithDevOps } from './devops/FixWithDevOps.tsx';
+import { FreeShiftWait } from './FreeShiftWait.tsx';
 import { Badge, Button, ErrorBox, Select, TextArea, TextInput } from './ui.tsx';
 
 const TONE = {
@@ -92,7 +93,7 @@ export function DevOpsPanel({ w }: { w: WorkstationDto }) {
       <div className="mt-2 flex flex-col gap-1 sm:flex-row sm:items-end">
         <div className="flex-1">
           <TextArea
-            label="Writable paths outside the agent sandbox (one per line)"
+            label="Writable paths outside the private space of the agents (one per line)"
             rows={2}
             value={pathsText}
             onChange={(e) => setPaths(e.target.value)}
@@ -165,7 +166,7 @@ function RightsStatus({
         <Button disabled={checking || unsupported || !w.connected} onClick={() => verify.mutate(w.id)}>
           {checking ? 'Verifying...' : 'Verify now'}
         </Button>
-        {!w.connected && <span className="text-xs text-subtle">The runner is offline.</span>}
+        {!w.connected && <span className="text-xs text-subtle">The Guildwise app is offline.</span>}
         {w.rights && (
           <span className="text-xs text-subtle">
             Checked {formatDateTime(w.rights.checkedAt)}
@@ -175,7 +176,7 @@ function RightsStatus({
       </div>
       {checking && (
         <p role="status" className="mt-1 text-xs text-subtle" data-testid="rights-checking">
-          Asking the runner to check these rights. This page updates when it answers.
+          Asking the Guildwise app to check these rights. This page updates when it answers.
         </p>
       )}
       {check && (check.state === 'failed' || check.state === 'timed_out' || unsupported) && (
@@ -281,7 +282,7 @@ function AskDevOps({ workstationId, name }: { workstationId: string; name: strin
       onSuccess: (c) =>
         openCeoChat(nav, c.threadId, {
           prefill: `Ask DevOps on ${name}: ${text.trim()}`,
-          context: [`Workstation: ${name} (${workstationId})`],
+          context: [`Computer: ${name} (${workstationId})`],
         }),
     });
   };
@@ -340,6 +341,7 @@ function RequestRow({ r }: { r: DevOpsRequestDto }) {
         onClick={() => setOpen((o) => !o)}
       >
         <Badge tone={TONE[r.status]}>{STATUS_LABEL[r.status]}</Badge>
+        {r.status === 'queued' && <FreeShiftWait wait={r.wait} testId="devops-free-shift-wait" />}
         <span className="min-w-0 flex-1 truncate font-medium">{r.summary}</span>
         <span className="text-xs text-subtle">
           {r.requestedBy.name ?? r.requestedBy.kind}
@@ -405,17 +407,17 @@ function RequestThread({ id }: { id: string }) {
           <p className="font-medium">Approval needed: {request.approval.action}</p>
           <p className="text-xs text-muted" data-testid="devops-approval-parties">
             {request.approval.managerApproved && !request.approval.workstationUserAgreed
-              ? "An Owner or Admin approved. The workstation's user has to agree too, because it is their machine."
+              ? "An Owner or Admin approved. The computer's user has to agree too, because it is their machine."
               : request.approval.workstationUserAgreed && !request.approval.managerApproved
-                ? "The workstation's user agrees. An Owner or Admin has to approve too."
-                : "An Owner or Admin approves, and the workstation's user must agree (one person can be both)."}
+                ? "The computer's user agrees. An Owner or Admin has to approve too."
+                : "An Owner or Admin approves, and the computer's user must agree (one person can be both)."}
           </p>
           <p>{request.approval.reason}</p>
           {request.approval.commands.length > 0 && (
             <pre
               // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be keyboard reachable
               tabIndex={0}
-              className="mt-1 overflow-x-auto rounded bg-side p-2 text-xs text-side-strong"
+              className="mt-1 overflow-x-auto rounded bg-ink p-2 text-xs text-ink-strong"
             >
               {request.approval.commands.join('\n')}
             </pre>

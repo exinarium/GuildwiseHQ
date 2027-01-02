@@ -15,6 +15,7 @@ import { one, type Queryable, type Row, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, forbidden, notFound } from '../errors.ts';
 import type { AppendInput } from '../eventstore/types.ts';
+import { ceoName } from '../push/ceo-name.ts';
 
 /**
  * Standing orders with full power (docs/design/ceo-front-door.md section 3.4). The Owner marks one of his own standing
@@ -62,7 +63,7 @@ export async function orderEligibility(db: Queryable, entry: Row, ownerId: strin
     if (!caused) return { eligible: true, reason: null, escalated };
     return {
       eligible: false,
-      reason: 'the CEO created this order: approve it on the desk first, then mark it',
+      reason: `${await ceoName(db, entry.org_id)} created this order: approve it on the desk first, then mark it`,
       escalated,
     };
   }
@@ -201,8 +202,14 @@ export async function authorizeOrder(
 ): Promise<void> {
   await withAppendTx(ctx.pool, async (tx) => {
     const e = await lockOrder(tx, entryId);
-    if ((await orgRoleOf(tx, user.id, e.org_id)) !== 'owner')
-      throw forbidden('only the organization Owner can give the CEO full power on an order');
+    const role = await orgRoleOf(tx, user.id, e.org_id);
+    // The CEO is named only to members: someone outside the organization does not learn its CEO's name.
+    if (role !== 'owner')
+      throw forbidden(
+        role
+          ? `only the organization Owner can give ${await ceoName(tx, e.org_id)} full power on an order`
+          : 'only the organization Owner can give full power on an order',
+      );
     const owner = await orgOwnerId(tx, e.org_id);
     const el = await orderEligibility(tx, e, owner);
     if (!el.eligible) throw conflict('not_eligible', el.reason ?? 'this order cannot carry full power');
@@ -315,7 +322,7 @@ export async function escalateOrder(
           kind: 'alert',
           subkind: 'order_escalation',
           title: `${rewordForOrg('Take over this standing order as your own?', orgMode?.mode)} ${String(e.title).slice(0, 120)}`,
-          body: `${(await one(tx, 'SELECT display_name FROM users WHERE id=$1', [user.id]))?.display_name ?? 'An Admin'} ${rewordForOrg('asks you to take over the standing order', orgMode?.mode)} "${e.title}". ${rewordForOrg('Only you can let the CEO enforce an order with full power. Open the Ledger, read the order, and mark it as yours.', orgMode?.mode)}${note ? `\n\nTheir note: ${note}` : ''}`,
+          body: `${(await one(tx, 'SELECT display_name FROM users WHERE id=$1', [user.id]))?.display_name ?? 'An Admin'} ${rewordForOrg('asks you to take over the standing order', orgMode?.mode)} "${e.title}". Only you can let ${await ceoName(tx, e.org_id)} enforce an order with full power. ${rewordForOrg('Open the Ledger, read the order, and mark it as yours.', orgMode?.mode)}${note ? `\n\nTheir note: ${note}` : ''}`,
           options: [],
           blocking: false,
           pinned: false,

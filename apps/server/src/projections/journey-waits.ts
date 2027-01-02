@@ -75,14 +75,14 @@ export const journeyWaitProjectors: Record<string, Projector> = {
       p.via === 'desk'
         ? 'Link shown on the desk'
         : p.via === 'offline_email'
-          ? 'Secure link emailed (runner back online)'
+          ? 'Secure link emailed (Guildwise app back online)'
           : 'Link passed to a webhook step',
     );
   },
 
   JourneyWaitOfflinePending: async (tx, e) => {
     const p = ev<'JourneyWaitOfflinePending'>(e).payload;
-    await note(tx, p.waitId, p.attemptedAt, 'offline_pending', 'Documents pending, runner offline');
+    await note(tx, p.waitId, p.attemptedAt, 'offline_pending', 'Documents pending, computer offline');
   },
 
   JourneyWaitTimedOut: async (tx, e) => {

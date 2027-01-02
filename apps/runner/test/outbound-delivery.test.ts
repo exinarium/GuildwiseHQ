@@ -202,7 +202,7 @@ describe('delivery.send on the runner', () => {
     });
     expect(r).toEqual({
       ok: false,
-      error: 'WhatsApp is not connected on this workstation',
+      error: 'WhatsApp is not connected on this computer',
       retryable: false,
     });
     expect(lines.join('\n')).not.toContain('SECRET BODY');
@@ -272,5 +272,28 @@ describe('integration adapters', () => {
     const wrong = await a.connect('other@p.iam.gserviceaccount.com', 'service_account', { keyJson });
     expect('error' in wrong && wrong.error).toContain('real@p.iam.gserviceaccount.com');
     expect(await a.instances()).toEqual([]);
+  });
+
+  it('WhatsApp and Sheets with nothing saved say so with "computer"; the stored scope value stays', async () => {
+    const d = dir();
+    const wa = await new WhatsappIntegration(env(d), { fetch: fake([]).fn }).status('106540352242922');
+    expect(wa).toMatchObject({
+      kind: 'whatsapp',
+      scope: 'workstation',
+      state: 'not_connected',
+      detail: 'No WhatsApp access token is saved for this phone number on this computer.',
+    });
+    expect(wa.detail).not.toContain('workstation');
+
+    const gs = await new GoogleSheetsIntegration(env(d), { fetch: fake([]).fn }).status(
+      'x@p.iam.gserviceaccount.com',
+    );
+    expect(gs).toMatchObject({
+      kind: 'google-sheets',
+      scope: 'workstation',
+      state: 'not_connected',
+      detail: 'No service account key is saved for this account on this computer.',
+    });
+    expect(gs.detail).not.toContain('workstation');
   });
 });

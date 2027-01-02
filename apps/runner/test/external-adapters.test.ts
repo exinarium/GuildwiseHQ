@@ -10,6 +10,7 @@ import {
   readScopedJira,
   SourceReadError,
 } from '../src/external/index.ts';
+import { ghJsonFieldError } from './gh-json-fields.ts';
 
 const issue = {
   title: 'Add dark mode',
@@ -30,7 +31,7 @@ const fakeExec = (
     calls,
     exec: async (bin, args) => {
       calls.push({ bin, args });
-      return { exitCode, stdout, stderr };
+      return ghJsonFieldError(args) ?? { exitCode, stdout, stderr };
     },
   };
 };
@@ -147,7 +148,13 @@ describe("Jira adapter readSource (the runner's own Jira connection)", () => {
   it('says how to connect when there are no credentials', async () => {
     const err = await new JiraAdapter().readSource({ system: 'jira', key: 'ABC-1' }).catch((e) => e);
     expect(err).toBeInstanceOf(SourceReadError);
-    expect(err.message).toMatch(/Jira is not connected on this workstation.*guildwise-runner jira-connect/);
+    expect(err.message).toMatch(/Jira is not connected on this computer.*guildwise-runner jira-connect/);
+  });
+
+  it('says the computer has no credentials when attachments are listed without them', async () => {
+    const err = await new JiraAdapter().listAttachments('ABC-1').catch((e) => e);
+    expect(err).toBeInstanceOf(SourceReadError);
+    expect(err.message).toMatch(/^this computer has no Jira credentials.*guildwise-runner jira-connect/);
   });
 
   it('reports a refused login and a missing ticket', async () => {

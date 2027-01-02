@@ -1,0 +1,8 @@
+I sent SHOP-343 back for changes (score 3/5, risk low). The code is right, but the test doesn't check the main acceptance criterion.
+
+- **Code:** `cartItemCount` in `src/orders/cart.ts:34-36` adds up the quantity of every line and returns 0 for an empty cart. Both acceptance criteria are met by the code itself.
+- **Why it went back:** the new test in `test/cart.test.ts:28-34` adds the same product (`MUG-01`) twice. `addLine` merges those into one line, so the cart only ever has one line. The criterion "adds up the quantities of all lines" is never tested, and a version that only reads the first line would still pass.
+- **Fix I asked for:** add a test with at least two different lines and check they add up. Either build the cart directly or add a second active EUR product to the test catalogue.
+- **Minor:** the commit subject is `# Show the number of items in the cart`, followed by the pasted ticket text. I asked for a short plain description instead.
+
+Nothing calls the new helper yet, so nothing else can break and no manual testing is needed. I didn't rerun the tests; the builder's evidence shows 39 of 39 passing. The risk analysis and checklist are saved in my scratch directory.

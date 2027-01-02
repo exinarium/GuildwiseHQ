@@ -1,3 +1,4 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import { UserCog } from 'lucide-react';
 import { useSearchParams } from 'react-router';
 import { useCeoStatus } from '../api/queries/ceo.ts';
@@ -9,6 +10,7 @@ import { PersonaTab } from '../components/ceo/PersonaTab.tsx';
 import { ReportingTab } from '../components/ceo/ReportingTab.tsx';
 import { TasksTab } from '../components/ceo/TasksTab.tsx';
 import { TopicsTab } from '../components/ceo/TopicsTab.tsx';
+import { useCeoName, useConfiguredCeoName } from '../components/ceo/useCeoName.ts';
 import { WorkstationsTab } from '../components/ceo/WorkstationsTab.tsx';
 import { panelId, tabId } from '../components/ui/Tabs.tsx';
 import { EmptyState, ErrorBox, PageHeader, PageSkeleton, Tabs } from '../components/ui.tsx';
@@ -19,6 +21,9 @@ import { useActiveOrgRole } from '../lib/orgRole.ts';
  * Admins read (and may pause); Members have no page.
  */
 export function Ceo() {
+  const ceoName = useCeoName();
+  // the page title and the tab list's name: the name the organization gave its CEO, or the word CEO
+  const label = useConfiguredCeoName() ?? 'CEO';
   const role = useActiveOrgRole();
   const manager = role === 'owner' || role === 'admin';
   const owner = role === 'owner';
@@ -29,21 +34,21 @@ export function Ceo() {
     return (
       <EmptyState
         icon={UserCog}
-        title="The CEO page is for Owners and Admins"
-        description="Ask an Owner or Admin of the organization about the CEO."
+        title={`${ceoName}'s page is for Owners and Admins`}
+        description={`Ask an Owner or Admin of the organization about ${ceoName}.`}
       />
     );
   if (!role || status.isPending)
     return (
       <div className="mx-auto max-w-5xl">
-        <PageHeader title="CEO" />
-        <PageSkeleton label="Loading the CEO" />
+        <PageHeader title={label} />
+        <PageSkeleton label={`Loading ${ceoName}`} />
       </div>
     );
   if (!status.data)
     return (
       <div className="mx-auto max-w-5xl">
-        <PageHeader title="CEO" />
+        <PageHeader title={label} />
         <ErrorBox error={status.error} onRetry={() => status.refetch()} />
       </div>
     );
@@ -59,26 +64,26 @@ export function Ceo() {
         ...(owner ? [{ id: 'tasks', label: 'Tasks' }] : []),
         { id: 'topics', label: 'Topics' },
         { id: 'activity', label: 'Activity log' },
-        { id: 'workstations', label: 'Workstations' },
+        { id: 'workstations', label: 'Computers' },
       ]
     : [{ id: 'overview', label: 'Overview' }];
   const wanted = params.get('tab') ?? 'overview';
   const tab = tabs.some((t) => t.id === wanted) ? wanted : 'overview';
-  const name = s.agent?.name ?? 'CEO';
+  const name = s.agent?.name ?? DEFAULT_CEO_NAME;
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col">
       <PageHeader
-        title={s.hired ? name : 'CEO'}
+        title={name}
         sub={
           s.hired
-            ? 'Your chief executive: it handles the desk and the floor inside the limits you set.'
-            : 'Your CEO is being set up.'
+            ? `Your chief executive: ${name} handles the desk and the floor inside the limits you set.`
+            : `${name} is being set up.`
         }
       />
       {tabs.length > 1 && (
         <Tabs
-          label="CEO"
+          label={label}
           prefix="ceo"
           tabs={tabs}
           value={tab}

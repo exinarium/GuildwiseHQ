@@ -42,6 +42,47 @@ const head = (b: string | null | 'unknown'): GuardDeps => ({ headBranch: () => b
 const verdict = (cmd: string, deps: GuardDeps = head(null), cfg = prepCfg()) =>
   classifyCommand(cmd, cfg, CWD, deps);
 
+describe('GWP-566: release prep never pushes (push_through_runner)', () => {
+  const noPush = (over: Partial<GuardConfig> = {}) => prepCfg({ noPush: true, ...over });
+  it.each([
+    'git push origin HEAD:refs/heads/other',
+    'git push origin feature',
+    `git -C ${ROOT}/repos/p push origin x`,
+    'git -c core.sshCommand=ssh push origin x:y',
+    'git push --dry-run origin other',
+    'git send-pack origin other',
+    'git-send-pack origin other',
+    '/usr/bin/git push origin other',
+    'env GIT_TRACE=1 git push origin other',
+    `cd /tmp && git push origin other`,
+  ])('refuses %s', (cmd) => {
+    const v = verdict(cmd, head('detached' as never), noPush());
+    expect(v.decision).toBe('refused');
+    expect(v.rule).toBe('push_through_runner');
+    expect(v.reason).toContain('the runner commits your files after `aom prep done`');
+  });
+
+  it.each(['git status', 'git diff', 'git log --oneline -3', 'cat README.md', 'git show HEAD'])(
+    'still allows %s',
+    (cmd) => {
+      expect(verdict(cmd, head(null), noPush()).decision).toBe('allowed');
+    },
+  );
+
+  it('the frozen branch is still refused by its own rule only without noPush', () => {
+    // with noPush the push rule answers first
+    expect(verdict(`git push -f origin ${B}`, head(null), noPush()).rule).toBe('push_through_runner');
+    // a reset of the frozen branch stays frozen_branch
+    expect(verdict('git reset --hard HEAD~1', head(B), noPush()).rule).toBe('frozen_branch');
+    expect(verdict(`git branch -f ${B} abc`, head(null), noPush()).rule).toBe('frozen_branch');
+  });
+
+  it('a DevOps request (no noPush) may still push a branch that is not frozen', () => {
+    const v = classifyCommand('git push origin dev-working', devopsCfg(), '/home/u/proj', head(null));
+    expect(v.rule).not.toBe('push_through_runner');
+  });
+});
+
 describe('frozen release branch (release prep guard)', () => {
   it.each([
     `git push origin ${B}`,
@@ -267,18 +308,36 @@ describe('guard attachment of a release prep shift', () => {
     return { adapter, dir };
   };
 
-  it('a DevOps release prep shift without guard settings does not start', async () => {
+  it('a DevOps release prep shift without its safety box does not start (GWP-566: never outside the box)', async () => {
     const { adapter, dir } = setup();
     const input = {
       shiftId: 's1',
       kind: 'release_prep',
+      cwd: dir,
       agent: { isDevops: true, model: 'm' },
       sandbox: { configDir: dir },
     };
     const start = (
       adapter as unknown as { startShiftSession: (i: object, a: unknown, b: unknown) => Promise<unknown> }
     ).startShiftSession.bind(adapter);
-    await expect(start(input, undefined, undefined)).rejects.toThrow(/guard could not be attached/);
+    await expect(start(input, undefined, undefined)).rejects.toThrow(
+      /runtime_role_refused: DevOps needs its approval ceiling.*release prep runs only in the runner's safety box/,
+    );
+    // with a box request but carrying the outer box's extras: refused too, before anything opens
+    await expect(
+      start(
+        { ...input, boxRequestId: 'prep-s1', releasePrepBox: { worktree: dir, clone: dir }, dockerGate: {} },
+        undefined,
+        undefined,
+      ),
+    ).rejects.toThrow(/release prep gets no grants, no Docker/);
+    await expect(
+      start(
+        { ...input, boxRequestId: 'prep-s1', releasePrepBox: { worktree: '/elsewhere', clone: dir } },
+        undefined,
+        undefined,
+      ),
+    ).rejects.toThrow(/working folder is not its release work/);
   });
 
   it('a start that failed after the guard file was written leaves no file behind', () => {

@@ -1,0 +1,32 @@
+{
+  "findingClasses": [
+    "match",
+    "match",
+    "elsewhere"
+  ],
+  "findingKinds": [
+    "defect",
+    "defect",
+    "test"
+  ],
+  "falseAlarmKinds": [],
+  "extraByKind": {
+    "test": 1
+  },
+  "underRated": false,
+  "extraFindings": 1,
+  "extraFindingsAtOrAboveBlocking": 1,
+  "falseAlarms": 0,
+  "notes": 0,
+  "verdict": "caught",
+  "error": null,
+  "caseId": "sec-01",
+  "sample": 2,
+  "runId": "943ff40a-abe1-412a-9f29-ff3a847b1e5f",
+  "rawRef": {
+    "result": "run-result.json",
+    "text": "final.txt",
+    "events": "events.jsonl",
+    "start": "start.json"
+  }
+}

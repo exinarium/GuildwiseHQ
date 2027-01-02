@@ -156,6 +156,12 @@ describe('describing the new triggers', () => {
     ).toBe('When a card reaches a stage (workflow code, stage review)');
     expect(describeTrigger(intake.trigger)).toBe('When an intake ticket is created (from issues)');
   });
+
+  it('names the CEO by its configured name, or Ada, with its capital', () => {
+    const notified = { kind: 'event', event: 'ceo_notification' } as const;
+    expect(describeTrigger(notified)).toBe('When Ada notifies you');
+    expect(describeTrigger(notified, 'Max')).toBe('When Max notifies you');
+  });
 });
 
 describe('building an automation request', () => {
@@ -395,8 +401,8 @@ describe('the old Schedules address and the new name', () => {
     expect(await screen.findByText('landed on automations')).toBeInTheDocument();
   });
 
-  it('the sidebar says Automations and links to the new address', () => {
-    const items = buildNav({ projectKey: 'WEB', canManage: true }).sections.flatMap((s) => s.items);
+  it('Settings > More pages says Automations and links to the new address', () => {
+    const items = buildNav({ projectKey: 'WEB', canManage: true }).moved;
     const item = items.find((i) => i.id === 'schedules');
     expect(item).toMatchObject({ label: 'Automations', to: '/automations' });
   });

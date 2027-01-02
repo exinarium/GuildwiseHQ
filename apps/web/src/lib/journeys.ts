@@ -37,7 +37,9 @@ export function addStep(def: JourneyDefinition, kind: JourneyStep['kind'], label
             contentType: 'application/json',
             body: '',
           }
-        : { kind, id, label };
+        : kind === 'pr_review'
+          ? { kind, id, label, source: { from: 'previous_card' } }
+          : { kind, id, label };
   return { ...def, steps: [...def.steps, step] };
 }
 

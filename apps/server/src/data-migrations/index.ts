@@ -5,6 +5,7 @@ import { migrateBusinessBuiltin } from './business-builtin.ts';
 import { migrateCardCompletionInherit } from './card-completion-inherit.ts';
 import { migrateCeoAuthority, migrateCeoDecisionDedupe } from './ceo-authority.ts';
 import { migrateCeoBuiltin } from './ceo-builtin.ts';
+import { migrateCeoHomeRepair } from './ceo-home-repair.ts';
 import { migrateCeoModels } from './ceo-models.ts';
 import { migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 import { migrateCodeBugfixRetired } from './code-bugfix-retired.ts';
@@ -16,6 +17,7 @@ import { migrateDeskAttentionRelease } from './desk-attention-release.ts';
 import { migrateGraphBackfill } from './graph-backfill.ts';
 import { migrateGuidedMode } from './guided-mode.ts';
 import { migrateGuildwiseRunnerRule } from './guildwisehq-runner-rule.ts';
+import { migrateGw2DocsAdopt } from './gw2-docs-adopt.ts';
 import { migrateMissingDevops } from './missing-devops.ts';
 import { migrateNoPersonal } from './no-personal.ts';
 import { migrateOrgInboxes } from './org-inboxes.ts';
@@ -55,6 +57,7 @@ export {
   migrateCeoDecisionDedupe,
 } from './ceo-authority.ts';
 export { CEO_BUILTIN_MIGRATION, type CeoBuiltinReport, migrateCeoBuiltin } from './ceo-builtin.ts';
+export { CEO_HOME_REPAIR_MIGRATION, migrateCeoHomeRepair } from './ceo-home-repair.ts';
 export { CEO_MODELS_MIGRATION, type CeoModelsReport, migrateCeoModels } from './ceo-models.ts';
 export { CEO_WORKING_BRANCH_MIGRATION, migrateCeoWorkingBranch } from './ceo-working-branch.ts';
 export {
@@ -88,6 +91,7 @@ export {
   migrateGraphBackfill,
 } from './graph-backfill.ts';
 export { GUILDWISEHQ_RUNNER_RULE_MIGRATION, migrateGuildwiseRunnerRule } from './guildwisehq-runner-rule.ts';
+export { GW2_ADOPT_FILES, GW2_DOCS_ADOPT_MIGRATION, migrateGw2DocsAdopt } from './gw2-docs-adopt.ts';
 export {
   findMissingDevopsPairs,
   formatMissingDevopsSummary,
@@ -195,6 +199,9 @@ export const DATA_MIGRATIONS: Array<{ name: string; run: (env: DataMigrationEnv)
   // after the release: it picks only released items, the release only items that are not released.
   { name: 'desk-attention-rearm-2026-12', run: (env) => migrateDeskAttentionRearm(env) },
   { name: 'code-bugfix-retired-2026-12', run: (env) => migrateCodeBugfixRetired(env) },
+  { name: 'gw2-docs-adopt-2026-12', run: (env) => migrateGw2DocsAdopt(env) },
+  // every boot: a CEO left on a removed computer gets a home again (owner card 278)
+  { name: 'ceo-home-repair-2026-12', run: (env) => migrateCeoHomeRepair(env) },
 ];
 
 export async function runDataMigrations(env: DataMigrationEnv): Promise<void> {

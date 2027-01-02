@@ -78,12 +78,14 @@ export interface World {
   workstationId: string;
   runnerToken: string;
   baseUrl: string;
-  /** Connect a fake runner with hello (repos matching the toy repo) and wait for welcome + reconcile. */
+  /** Connect a fake runner with hello (repos matching the toy repo) and wait for welcome only; reconcile (and the project's local vault) may still be in progress. */
   connectRunner(opts?: {
     hello?: boolean;
     capabilities?: string[];
     legacyVaults?: boolean;
     maxRunEnvironments?: number;
+    /** What the runner says about how it runs here (the hello's `local`). */
+    local?: { cli?: string };
   }): Promise<FakeRunner>;
   hire(
     name: string,
@@ -198,6 +200,7 @@ export async function createWorld(
             : {}),
           ...(o.legacyVaults ? { legacyVaults: true } : {}),
           ...(o.maxRunEnvironments ? { maxRunEnvironments: o.maxRunEnvironments } : {}),
+          ...(o.local ? { local: o.local } : {}),
         });
         await r.waitFor('welcome');
         await t.app.ctx.notifier.flush();

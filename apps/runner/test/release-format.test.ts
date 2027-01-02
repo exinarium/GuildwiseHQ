@@ -231,7 +231,7 @@ describe('formatReleaseFiles', () => {
     const { exec: _e, ...noExec } = base;
     expect(await formatReleaseFiles({ ...noExec, worktree: f.wt, repoPath: f.clone })).toMatchObject({
       state: 'skipped',
-      reason: 'this runner cannot run programs for the release commit',
+      reason: 'this Guildwise app cannot run programs for the release commit',
     });
     expect(
       (await formatReleaseFiles({ ...base, platform: 'win32', worktree: f.wt, repoPath: f.clone })).state,

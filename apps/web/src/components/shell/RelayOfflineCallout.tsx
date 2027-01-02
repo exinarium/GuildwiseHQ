@@ -15,22 +15,22 @@ export function RelayOfflineCallout({ notice }: { notice: RelayOfflineNotice }) 
     <Callout
       tone="warning"
       role="status"
-      title="Runner offline: messages are waiting at the provider"
+      title="Guildwise app offline: messages are waiting at the provider"
       data-testid="relay-offline-banner"
     >
       <ul className="list-disc pl-4">
         {notice.items.map((i) => (
           <li key={i.id} data-testid={`relay-offline-${i.id}`}>
-            <strong>{i.label}</strong> has no connected runner {sinceText(i.since)}
+            <strong>{i.label}</strong> has no connected Guildwise app {sinceText(i.since)}
             {i.refused > 0 && ` (${i.refused} ${i.refused === 1 ? 'request' : 'requests'} refused)`}.
           </li>
         ))}
       </ul>
       <p>
-        The provider keeps the messages and sends them again. {notice.retryText} Start the runner on your
-        workstation to receive them.{' '}
-        <Link to="/workstations" className="font-medium underline" data-testid="relay-offline-link">
-          Open Workstations
+        The provider keeps the messages and sends them again. {notice.retryText} Start the Guildwise app on
+        your computer to receive them.{' '}
+        <Link to="/settings/computers" className="font-medium underline" data-testid="relay-offline-link">
+          Open Computers
         </Link>
       </p>
     </Callout>

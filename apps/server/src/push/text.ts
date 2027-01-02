@@ -1,14 +1,6 @@
-import { maskText } from '@aom/shared';
+import { cleanText, shorten } from './watch-text.ts';
 
-/** A notification body: one plain line of at most 140 characters, no code, no secrets, no paths or ids. */
-export function safeBody(text: string | null | undefined, max = 140): string {
-  const plain = maskText(
-    (text ?? '')
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/`[^`]*`/g, ' ')
-      .replace(/[#*_>]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim(),
-  );
-  return plain.length > max ? `${plain.slice(0, max - 1).trimEnd()}…` : plain;
+/** A notification body: one plain line of at most `max` characters (word boundary), no code, no secrets, no paths or ids. */
+export function safeBody(text: string | null | undefined, max = 160): string {
+  return shorten(cleanText(text), max);
 }

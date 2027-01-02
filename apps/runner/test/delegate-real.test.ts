@@ -77,6 +77,9 @@ describe.skipIf(!enabled)(
       });
       spawnSync('git', ['-C', repo, 'worktree', 'add', '-q', '-b', 'X-1', cwd]);
       const outside = join(root, 'outside.txt');
+      const host: { modelUpstream?: string; proxyTest: { allowPrivate: true } } = {
+        proxyTest: { allowPrivate: true },
+      };
       const adapter = new ClaudeCodeAdapter(
         ClaudeRuntimeConfigSchema.parse({
           bin: CLAUDE,
@@ -84,6 +87,7 @@ describe.skipIf(!enabled)(
           apiKey: 'sk-ant-fake-fake-fake',
         }),
         paths,
+        host as never,
       );
       const capabilities = new CapabilityRegistry();
       const parsed = indexCapabilityTree({
@@ -97,6 +101,7 @@ describe.skipIf(!enabled)(
       process.env.AOM_CLAUDE_SMOKE = '1';
       try {
         const api = await fakeApi(`echo CHILD-WROTE > ${cwd}/CHILD.txt; echo OUT > ${outside}; echo DONE`);
+        host.modelUpstream = api.url;
         const runner = new DelegateRunner({
           adapters: new Map([['claude-code', adapter]]),
           capabilities,
@@ -136,6 +141,7 @@ describe.skipIf(!enabled)(
         // the same target under a parent that may only read: the child only reads, whatever the persona declares
         rmSync(join(cwd, 'CHILD.txt'));
         const reader = await fakeApi(`echo READER-WROTE > ${cwd}/READER.txt; echo DONE2`);
+        host.modelUpstream = reader.url;
         const readerRunner = new DelegateRunner({
           adapters: new Map([['claude-code', adapter]]),
           capabilities,

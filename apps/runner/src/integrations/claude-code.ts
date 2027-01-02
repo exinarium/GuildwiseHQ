@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import type { IntegrationScope, IntegrationStatus } from '@aom/shared';
 import { MAIN_ACCOUNT } from '@aom/shared';
+import { rememberConfigFolders } from '../adapters/account-folders.ts';
 import {
   ensureClaudeAccount,
   registerAccount,
@@ -8,12 +9,17 @@ import {
   unregisterAccount,
 } from '../adapters/claude-account-provision.ts';
 import { type ClaudeAccount, readProfile } from '../adapters/claude-accounts.ts';
+import { withLock } from '../adapters/claude-auth.ts';
+import { removeAccountCopiesLocked } from '../adapters/login-copies.ts';
+import { cliHint } from '../policy/local-command.ts';
+import { keyEnding, signInRoute } from './ai-connect.ts';
 import {
   ClaudeCredentialStore,
   claudeAccountFile,
   resolveClaudeCredential,
   SETUP_TOKEN_DAYS,
 } from './claude-store.ts';
+import { claudeNextStep, exitReason, failureMessage } from './login-failure.ts';
 import type { LoginSpec, ParseResult, Transcript } from './session.ts';
 import { findUrl } from './terminal.ts';
 import {
@@ -31,15 +37,74 @@ export const hostAllowed = (host: string, allowed: readonly string[]): boolean =
 
 /** The token `claude setup-token` prints (a year-long OAuth token). */
 export const SETUP_TOKEN_RE = /sk-ant-oat01-[A-Za-z0-9_-]{20,}/g;
+export const SETUP_TOKEN_PREFIX = 'sk-ant-oat01-';
+/** Characters after the prefix in a whole token. Real tokens are longer (about 95); anything shorter was cut. */
+export const SETUP_TOKEN_MIN_BODY = 80;
+const TOKEN_LINE = /^[A-Za-z0-9_-]+$/;
+const MAX_JOINED_LINES = 4;
+const MAX_TOKEN_LENGTH = 300;
+
+/** A whole setup token: the prefix and at least `SETUP_TOKEN_MIN_BODY` token characters, nothing else. */
+export const isWholeSetupToken = (s: string): boolean =>
+  s.startsWith(SETUP_TOKEN_PREFIX) &&
+  s.length - SETUP_TOKEN_PREFIX.length >= SETUP_TOKEN_MIN_BODY &&
+  TOKEN_LINE.test(s.slice(SETUP_TOKEN_PREFIX.length));
+
+const CUT_SHORT = 'Claude printed a token that was cut short, so nothing was saved.';
+
+/**
+ * The setup token in cleaned terminal text, joined across the lines a narrow terminal wrapped it over. The last one
+ * printed counts (the screen is redrawn). `pending`: the token is at the very end of a running CLI's output, so more of
+ * it may still come; `partial`: it ended but is too short to be whole.
+ */
+export function findSetupToken(
+  text: string,
+  ended: boolean,
+): { token: string } | { partial: true } | { pending: true } | undefined {
+  const lines = text.split('\n');
+  let found: { token: string; line: number; rest: string } | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    let at = line.indexOf(SETUP_TOKEN_PREFIX);
+    while (at >= 0) {
+      const body = /^[A-Za-z0-9_-]*/.exec(line.slice(at + SETUP_TOKEN_PREFIX.length))?.[0] ?? '';
+      let token = SETUP_TOKEN_PREFIX + body;
+      const rest = line.slice(at + token.length);
+      let last = i;
+      // the token reached the end of its line: a narrow terminal may have wrapped it onto the next ones
+      if (rest === '')
+        while (
+          last + 1 < lines.length &&
+          last - i < MAX_JOINED_LINES &&
+          TOKEN_LINE.test(lines[last + 1] as string) &&
+          token.length + (lines[last + 1] as string).length <= MAX_TOKEN_LENGTH
+        ) {
+          last += 1;
+          token += lines[last] as string;
+        }
+      found = { token, line: last, rest };
+      at = line.indexOf(SETUP_TOKEN_PREFIX, at + SETUP_TOKEN_PREFIX.length);
+    }
+  }
+  if (!found) return undefined;
+  const after = found.rest + lines.slice(found.line + 1).join('\n');
+  const terminated = ended || /\S/.test(after);
+  if (!terminated) return { pending: true };
+  // "sk-ant-oat01-..." in help text is a placeholder, not a cut token
+  if (found.token === SETUP_TOKEN_PREFIX) return undefined;
+  return isWholeSetupToken(found.token) ? { token: found.token } : { partial: true };
+}
 
 /**
  * Matchers for `claude setup-token` (recorded under apps/runner/test/fixtures/integrations): the Ink screen prints
  * "Browser didn't open? Use the url below", an OSC 8 link, then "Paste code here if prompted >". A wrong code gives
- * "OAuth error: ... Press Enter to retry"; a good one prints the token.
+ * "OAuth error: ... Press Enter to retry"; a good one prints the token, which is taken only once it is whole.
  */
 export function parseSetupToken(t: Transcript): ParseResult {
-  const tokens = [...t.text.matchAll(SETUP_TOKEN_RE)].map((m) => m[0]);
-  if (tokens.length > 0) return { done: true, secrets: [tokens[tokens.length - 1] as string] };
+  const found = findSetupToken(t.text, t.ended === true);
+  if (found && 'token' in found) return { done: true, secrets: [found.token] };
+  if (found && 'partial' in found) return { failed: failureMessage(CUT_SHORT, claudeNextStep()) };
+  if (found && 'pending' in found) return {};
   if (/OAuth error/i.test(t.sinceInput))
     return { failed: 'Anthropic did not accept the code. Start the sign-in again and paste the new code.' };
   const url = findUrl(t.raw, (u) => hostAllowed(u.hostname, CLAUDE_SIGN_IN_HOSTS));
@@ -129,8 +194,10 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
           : undefined;
       const pastExpiry = expiresAt !== undefined && Date.parse(expiresAt) < now.getTime();
       const state = expired || pastExpiry ? 'expired' : 'connected';
+      const ending = cred.authMode === 'api_key' ? keyEnding(stored?.apiKey ?? cred.apiKey) : undefined;
       return baseStatus('claude-code', '', 'workstation', now, state, {
         method,
+        ...(ending ? { keyEnding: ending } : {}),
         ...(savedAt ? { savedAt } : {}),
         ...(expiresAt ? { expiresAt } : {}),
         ...(state === 'expired'
@@ -148,7 +215,8 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     });
     if (r.exitCode === 127)
       return baseStatus('claude-code', '', 'machine', now, 'unavailable', {
-        detail: 'Claude Code is not installed on this workstation.',
+        detail: 'Claude Code is not installed on this computer.',
+        ...(this.env.installRuntime ? { installable: true } : {}),
       });
     let loggedIn = false;
     let account: string | undefined;
@@ -164,11 +232,14 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
         method: 'default_login',
         ...(account ? { account } : {}),
       });
+    const found = (await this.env.foundSignIns?.())?.['claude-code'];
     return baseStatus('claude-code', '', 'machine', now, expired ? 'expired' : 'not_connected', {
       method: 'default_login',
+      ...(this.env.runnerUserMode ? { signInMethod: this.mainSignInMethod() } : {}),
+      ...(found ? { found } : {}),
       ...(account ? { account } : {}),
       detail: expired
-        ? 'The Claude login expired. Sign in with a token from here, or run `claude` then `/login` on the workstation.'
+        ? 'The Claude login expired. Sign in with a token from here, or run `claude` then `/login` on the computer.'
         : 'Not signed in. Sign in with your subscription from here, or add an API key.',
     });
   }
@@ -179,7 +250,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     const account = this.account(key);
     if (!account)
       return baseStatus('claude-code', key, 'machine', now, 'not_connected', {
-        detail: `The account ${key} is not set up on this workstation yet. Sign in to set it up.`,
+        detail: `The account ${key} is not set up on this computer yet. Sign in to set it up.`,
       });
     const login = account.auth.state;
     if (account.source === 'token') {
@@ -239,6 +310,11 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (!value) return { error: 'Nothing was entered.', code: 'failed' };
     if (method !== 'api_key' && method !== 'oauth_token')
       return { error: 'This method cannot be connected from here.', code: 'unsupported' };
+    if (method === 'oauth_token' && value.startsWith(SETUP_TOKEN_PREFIX) && !isWholeSetupToken(value))
+      return {
+        error: 'This token is cut short. Copy the whole line `claude setup-token` printed.',
+        code: 'failed',
+      };
     // Check the candidate under a throwaway environment first: nothing is saved when Claude says the credential is bad.
     const env: NodeJS.ProcessEnv = { ...process.env };
     delete env.ANTHROPIC_API_KEY;
@@ -274,12 +350,37 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
   private saveAccountToken(key: string, cred: Parameters<ClaudeCredentialStore['save']>[0]): void {
     this.tokenStore(key).save(cred);
     const have = this.account(key);
+    // the folder of a config-dir account stays hidden after it switches to a token
+    rememberConfigFolders(this.env.paths);
     if (!have) registerAccount(this.env.paths.config, { key, source: 'token' });
     else if (have.source !== 'token') setAccountSource(this.env.paths.config, key, 'token');
     this.env.claudeAccounts?.refresh();
   }
 
+  /** The interactive method the app starts for the runner's own main sign-in (`ai-connect.ts`). */
+  private mainSignInMethod(): 'claude_login' | 'setup_token' {
+    return signInRoute('claude-code', this.env.runnerUserMode?.() ?? 'current', this.platform()).method as
+      | 'claude_login'
+      | 'setup_token';
+  }
+
+  private platform(): NodeJS.Platform {
+    return this.env.platform ?? process.platform;
+  }
+
+  /** Installs Claude Code for the runner user (`runtime-install.ts`), then reports the new state. */
+  async install(): Promise<Outcome> {
+    if (!this.env.installRuntime)
+      return { error: 'This Guildwise app cannot install Claude Code from the app.', code: 'unsupported' };
+    const r = await this.env.installRuntime('claude-code');
+    if (!r.ok) return { error: r.reason, code: 'failed', status: await this.status('') };
+    await this.env.claude.afterChange();
+    return this.status('');
+  }
+
   async begin(instance: string, method: string): Promise<LoginSpec | IntegrationFailure> {
+    if (method === 'claude_login' && (instance === '' || instance === MAIN_ACCOUNT))
+      return this.beginMainLogin();
     if (method === 'claude_login') return this.beginAccountLogin(instance);
     if (method !== 'setup_token')
       return { error: 'This sign-in cannot be started from here yet.', code: 'unsupported' };
@@ -291,18 +392,71 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       cwd: this.env.sessionCwd,
       parse: parseSetupToken,
       terminalHint: 'claude setup-token',
-      finish: async ({ secrets }) => {
-        const token = secrets.find((s) => s.startsWith('sk-ant-oat01-'));
-        if (!token)
-          return {
-            error:
-              'The sign-in ended without a token. Use the terminal: run `claude setup-token`, then paste the token under "A token made elsewhere".',
-          };
+      finish: async ({ secrets, exitCode, signal, transcript }) => {
+        // the longest whole token, never the first match: a chunk may have ended in the middle of it
+        const token = secrets.filter(isWholeSetupToken).sort((a, b) => b.length - a.length)[0];
+        if (!token) {
+          const next = claudeNextStep(this.platform());
+          const seen = findSetupToken(transcript.text, true);
+          if (seen && 'partial' in seen) return { error: failureMessage(CUT_SHORT, next) };
+          const why = exitReason({ what: 'claude setup-token', exitCode, signal, text: transcript.raw });
+          return { error: failureMessage(`The sign-in failed: ${why}.`, next) };
+        }
         const cred = { authMode: 'oauth', oauthToken: token, via: 'web', method: 'setup_token' } as const;
         if (instance === '') this.env.claudeStore.save(cred);
         else this.saveAccountToken(instance, cred);
         await this.env.claude.afterChange(instance === '' ? undefined : instance);
         return this.status(instance);
+      },
+    };
+  }
+
+  /**
+   * The runner's own main login in `dedicated` mode: `claude auth login --claudeai` with the runner user's own home and no
+   * `CLAUDE_CONFIG_DIR`, so the login lands in the runner user's `~/.claude` (exactly what the terminal installer does). In
+   * `current` mode the main `~/.claude` is the user's own and is never logged in from here: the app uses `setup_token`.
+   */
+  private beginMainLogin(): LoginSpec | IntegrationFailure {
+    // no runner-user mode known (an older setup): as before, the main account has no subscription login from here
+    if (!this.env.runnerUserMode) return { error: 'Sign in needs an account key.', code: 'unsupported' };
+    if (this.mainSignInMethod() !== 'claude_login')
+      return {
+        error:
+          'On this computer the Guildwise app signs in with a token: use "Sign in with your Claude subscription (1-year token)".',
+        code: 'unsupported',
+      };
+    mkdirSync(this.env.sessionCwd, { recursive: true });
+    const bin = this.env.claude.bin();
+    const env = { ...NO_TOKEN_ENV, HOME: this.env.home };
+    this.env.log?.info('claude main account: sign-in started');
+    return {
+      cmd: bin,
+      args: ['auth', 'login', '--claudeai'],
+      pty: true,
+      env,
+      cwd: this.env.sessionCwd,
+      parse: parseClaudeAuthLogin,
+      terminalHint: 'claude auth login --claudeai',
+      finish: async ({ exitCode, signal, transcript }) => {
+        const r = await this.env.exec.run(bin, ['auth', 'status', '--json'], { timeoutMs: 15_000, env });
+        let loggedIn = false;
+        try {
+          loggedIn = (JSON.parse(r.stdout) as { loggedIn?: boolean }).loggedIn === true;
+        } catch {
+          // not JSON: not signed in
+        }
+        if (!loggedIn)
+          return {
+            error: failureMessage(
+              exitCode !== 0 || signal
+                ? `Sign-in did not finish: ${exitReason({ what: 'claude auth login', exitCode, signal, text: transcript.raw })}.`
+                : 'Sign-in did not finish.',
+              'Start it again.',
+            ),
+          };
+        this.env.log?.info('claude main account: sign-in finished');
+        await this.env.claude.afterChange();
+        return this.status('');
       },
     };
   }
@@ -316,7 +470,8 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (instance === '' || instance === MAIN_ACCOUNT)
       return { error: 'Sign in needs an account key.', code: 'unsupported' };
     const registry = this.env.claudeAccounts;
-    if (!registry) return { error: 'This runner cannot manage additional accounts.', code: 'unsupported' };
+    if (!registry)
+      return { error: 'This Guildwise app cannot manage additional accounts.', code: 'unsupported' };
     const log = this.env.log;
     let account = registry.get(instance);
     if (!account) {
@@ -337,6 +492,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       if (r.state === 'failed' || r.state === 'needs_owner')
         return { error: r.detail ?? 'The account could not be set up.', code: 'failed' };
       account = registry.get(instance);
+      rememberConfigFolders(this.env.paths);
     }
     if (!account) return { error: 'The account could not be set up.', code: 'failed' };
     if (account.source !== 'config_dir' || !account.configDir)
@@ -360,7 +516,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
       cwd: this.env.sessionCwd,
       parse: parseClaudeAuthLogin,
       terminalHint: hint,
-      finish: async () => {
+      finish: async ({ exitCode, signal, transcript }) => {
         const r = await this.env.exec.run(bin, ['auth', 'status', '--json'], {
           timeoutMs: 15_000,
           env: { CLAUDE_CONFIG_DIR: dir, ...NO_TOKEN_ENV },
@@ -376,7 +532,14 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
         }
         if (!loggedIn) {
           log?.warn(`claude account ${key}: sign-in did not finish`, { configDir: dir });
-          return { error: `Sign-in did not finish. Run ${hint} on the workstation.` };
+          return {
+            error: failureMessage(
+              exitCode !== 0 || signal
+                ? `Sign-in did not finish: ${exitReason({ what: 'claude auth login', exitCode, signal, text: transcript.raw })}.`
+                : 'Sign-in did not finish.',
+              `Run ${hint} on the computer.`,
+            ),
+          };
         }
         log?.info(`claude account ${key}: sign-in finished`, { configDir: dir });
         const acct = registry.get(key);
@@ -392,10 +555,29 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     if (instance !== '') {
       const have = this.account(instance);
       if (!have) return this.status(instance);
-      if (have.source === 'token') this.tokenStore(instance).remove();
-      // a config-dir account is only unregistered: its folder and alias stay
-      unregisterAccount(this.env.paths.config, instance);
-      this.env.claudeAccounts?.refresh();
+      let copies = 0;
+      const run = async () => {
+        if (have.source === 'token') this.tokenStore(instance).remove();
+        // a config-dir account is only unregistered: its folder and alias stay (and the folder stays hidden)
+        rememberConfigFolders(this.env.paths);
+        unregisterAccount(this.env.paths.config, instance);
+        this.env.claudeAccounts?.refresh();
+        // the agents' copies of this account go in the same step, under its lock (no prepare or harvest between)
+        copies = removeAccountCopiesLocked('claude', this.env.paths.agents, instance);
+      };
+      // the lock prepare and harvest take for this account (a token account has none); never creates a gone folder
+      const lock = have.lockFile();
+      try {
+        await (lock ? withLock(lock, run, { createDir: false }) : run());
+      } catch {
+        // an fs error names the path: never passed on
+        return {
+          error: 'The account could not be removed on this computer.',
+          code: 'failed',
+          status: await this.status(instance),
+        };
+      }
+      this.env.log?.info(`claude account ${instance}: removed, ${copies} agent copies removed`);
       await this.env.claude.afterChange(instance);
       return this.status(instance);
     }
@@ -404,8 +586,7 @@ export class ClaudeCodeIntegration implements IntegrationAdapter {
     const s = await this.status();
     if (!removed && s.state === 'connected' && s.method !== 'default_login')
       return {
-        error:
-          'This credential is in the runner config.json, not in the secrets folder. Remove it there (or run `guildwise-runner auth` again).',
+        error: `This credential is in the Guildwise app's config.json, not in the secrets folder. Remove it there (or run \`${cliHint('auth')}\` again).`,
         code: 'unsupported',
         status: s,
       };

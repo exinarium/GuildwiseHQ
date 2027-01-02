@@ -45,6 +45,17 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
   const step = def.steps.find((s) => s.id === w.stepId);
   const open = w.status === 'open' || w.status === 'escalated';
   const fail = (e: unknown) => toast.error(errorMessage(e));
+  const deadlineText = w.deadlineAt
+    ? open
+      ? `Deadline ${when(w.deadlineAt)} (${relativeTime(w.deadlineAt)})`
+      : `Deadline was ${when(w.deadlineAt)}`
+    : open
+      ? 'No deadline: ended by a person.'
+      : '';
+  // A wait the starting submission filled at once has no reminders to report.
+  const remindersText =
+    w.remindersMax && !w.filledAtStart ? `Reminders ${w.remindersSent} of ${w.remindersMax}` : '';
+  const deadlineParts = [deadlineText, remindersText].filter(Boolean);
   const run = (
     action: 'continue' | 'cancel' | 'resend-link' | 'extend' | 'goto',
     body?: Record<string, unknown>,
@@ -56,27 +67,22 @@ function WaitCard({ w, def, canAct }: { w: InstanceWait; def: JourneyDefinition;
         <Badge tone={WAIT_TONE[w.status] ?? 'neutral'}>{WAIT_WORDS[w.status] ?? w.status}</Badge>
         <Badge tone="neutral">{w.kind === 'gate' ? 'Approval' : w.kind}</Badge>
         {open && w.offline && ['held', 'sending', 'sent'].includes(w.offline.status) && (
-          <Badge tone="warning">Documents pending, runner offline</Badge>
+          <Badge tone="warning">Documents pending, computer offline</Badge>
         )}
       </div>
       {open && w.offline && ['held', 'sending', 'sent'].includes(w.offline.status) && (
         <p className="mt-1 text-sm text-muted" data-testid="wait-offline">
-          Runner offline since {when(w.offline.since)}
+          Computer offline since {when(w.offline.since)}
           {w.offline.linkSentAt
             ? `. Secure link emailed ${when(w.offline.linkSentAt)}${w.offline.linkExpiresAt ? `, expires ${when(w.offline.linkExpiresAt)}` : ''}.`
-            : '. The link is emailed when the runner is back.'}
+            : '. The link is emailed when the computer is back online.'}
         </p>
       )}
-      <p className="mt-1 text-sm text-muted" data-testid="wait-deadline">
-        {w.deadlineAt
-          ? open
-            ? `Deadline ${when(w.deadlineAt)} (${relativeTime(w.deadlineAt)})`
-            : `Deadline was ${when(w.deadlineAt)}`
-          : open
-            ? 'No deadline: ended by a person.'
-            : ''}
-        {w.remindersMax ? ` · Reminders ${w.remindersSent} of ${w.remindersMax}` : ''}
-      </p>
+      {deadlineParts.length > 0 && (
+        <p className="mt-1 text-sm text-muted" data-testid="wait-deadline">
+          {deadlineParts.join(' · ')}
+        </p>
+      )}
       {w.linkUrl && open && (
         <p className="mt-1 text-sm [overflow-wrap:anywhere]" data-testid="wait-link">
           Client link:{' '}

@@ -2,6 +2,8 @@ import {
   type ApprovalPasskeyPayload,
   CEILING_SECTION,
   ceilingPageUrl,
+  HELD_DENIED_REASON,
+  HELD_EXPIRED_REASON,
   type HeldItem,
   type LocalStep,
   type LocalStepKind,
@@ -33,7 +35,7 @@ import {
   newHeldId,
 } from './held.ts';
 import { groupFor, groupKeyOf, groupsOf } from './held-groups.ts';
-import { localCommand } from './local-command.ts';
+import { cliHint, localCommand } from './local-command.ts';
 import {
   CHANGED_AFTER_SHOWN,
   checkPasskeyAssertion,
@@ -71,9 +73,10 @@ export interface ApprovalsDeps {
   pollMs?: number;
   /**
    * easy-runner-setup: the CLI part of this runner's copy-paste commands (`localCli()`); absent: commands are not sent
-   * (an older layout). The approvals page port, when it runs, is named in the log line.
+   * (an older layout). The approvals page port, when it runs, is named in the log line. A function is read each time:
+   * the runner gives the short command only once the server accepts it (`SHORT_CLI_FEATURE`).
    */
-  cli?: string;
+  cli?: string | (() => string | null | undefined);
   windowPort?: () => number | undefined;
   /**
    * GWP-34: an approved item that must not run right now (a re-check session of its request is still ending). It stays
@@ -417,14 +420,20 @@ export class Approvals {
     return out;
   }
 
+  /** The CLI part of this runner's copy-paste commands, or null. */
+  private get cli(): string | null {
+    const c = this.deps.cli;
+    return (typeof c === 'function' ? c() : c) || null;
+  }
+
   /** The copy-paste command that approves a held item (null without a CLI part or outside the grammar). */
   commandFor(id: string): string | null {
-    return this.deps.cli ? localCommand(this.deps.cli, 'approve', [id]) : null;
+    return localCommand(this.cli, 'approve', [id]);
   }
 
   /** `held <kind> <id>: <summary>. To approve, run on this computer: <command> (or open Approvals ...)`. */
   holdLine(r: Pick<HeldRecord, 'kind' | 'id' | 'summary'>): string {
-    const cmd = this.commandFor(r.id) ?? `guildwise-runner approve ${r.id}`;
+    const cmd = this.commandFor(r.id) ?? cliHint(`approve ${r.id}`);
     const port = this.deps.windowPort?.();
     return `held ${r.kind} ${r.id}: ${r.summary}. To approve, run on this computer: ${cmd}${port ? ` (or open Approvals on this computer: http://127.0.0.1:${port}/)` : ''}${this.cancelHint(r.kind, r.id)}`;
   }
@@ -432,8 +441,8 @@ export class Approvals {
   /** How to drop a held DevOps request that is not needed any more: the web Cancel button first, then the terminal. */
   private cancelHint(kind: string, id: string): string {
     if (kind !== 'devops.task' && kind !== 'devops.request') return '';
-    const deny = this.deps.cli ? localCommand(this.deps.cli, 'deny', [id]) : null;
-    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Workstations page), or run on this computer: ${deny ?? `guildwise-runner deny ${id}`}`;
+    const deny = localCommand(this.cli, 'deny', [id]);
+    return ` Not needed any more? Press Cancel on the request in Guildwise (Desk, card or Computers page), or run on this computer: ${deny ?? cliHint(`deny ${id}`)}`;
   }
 
   /**
@@ -454,11 +463,15 @@ export class Approvals {
     const page = PAGE_ONLY_STEP_KINDS.has(step.kind);
     let command: string | undefined;
     if (!page) {
-      if (!this.deps.cli || !step.verb) return null;
-      command = localCommand(this.deps.cli, step.verb, step.args ?? []) ?? undefined;
+      if (!this.cli || !step.verb) return null;
+      command = localCommand(this.cli, step.verb, step.args ?? []) ?? undefined;
       if (!command) return null;
     }
-    const hint = page ? ceilingStepHint(this.deps.windowPort?.()) : undefined;
+    const hint = !page
+      ? undefined
+      : step.kind === 'devops.ceiling'
+        ? ceilingStepHint(this.deps.windowPort?.())
+        : 'Nothing to run: check the folder on this computer.';
     const prev = this.steps.get(step.key);
     this.steps.set(step.key, {
       key: step.key,
@@ -572,7 +585,8 @@ export class Approvals {
         })
       : ({
           ok: false,
-          reason: 'this runner does not know its workstation id: approve it on the workstation',
+          reason:
+            "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
         } as const);
     if (!check.ok) return this.passkeyRefused(`${r.kind} ${r.id}`, check.reason);
     this.deps.passkeys.noteSignCount(check.credentialId, check.signCount);
@@ -615,7 +629,7 @@ export class Approvals {
     if (!workstationId)
       return this.passkeyRefused(
         `group ${gid}`,
-        'this runner does not know its workstation id: approve it on the workstation',
+        "the Guildwise app on this computer does not know the computer's id: approve it on the computer",
       );
     const first = members[0]?.passkey;
     const common =
@@ -706,7 +720,7 @@ export class Approvals {
       this.deps.workstationId,
     );
     this.deps.log.info(
-      `passkey "${o.name}" offered by the server: it is NOT trusted until \`guildwise-runner passkey trust\` on this machine`,
+      `passkey "${o.name}" offered by the server: it is NOT trusted until \`${cliHint('passkey trust')}\` on this machine`,
     );
   }
 
@@ -726,11 +740,11 @@ export class Approvals {
       if (this.running.has(r.id)) continue;
       if (r.state === 'denied') {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'denied on the workstation', { denied: true });
+        this.deps.refuse(r, HELD_DENIED_REASON, { denied: true });
         this.deps.log.info(`held ${r.kind} ${r.id} denied on the workstation`);
       } else if (r.state === 'held' && Date.parse(r.expiresAt) <= now) {
         this.deps.held.remove(r.id);
-        this.deps.refuse(r, 'not approved on the workstation within 24 hours');
+        this.deps.refuse(r, HELD_EXPIRED_REASON);
         this.deps.log.info(`held ${r.kind} ${r.id} expired`);
       } else if (r.state === 'approved') {
         if (this.deps.defer?.(r)) continue;
@@ -835,7 +849,13 @@ export class Approvals {
         group: {
           members: g.members.map((m) => {
             const requestId = requestKeyOf(m)?.slice('devops:'.length);
-            return { id: m.id, kind: m.kind, summary: m.summary, ...(requestId ? { requestId } : {}) };
+            return {
+              id: m.id,
+              kind: m.kind,
+              summary: m.summary,
+              ...(m.commandId ? { commandId: m.commandId } : {}),
+              ...(requestId ? { requestId } : {}),
+            };
           }),
           actions: g.actions.map((a) => a.label),
           ranWithout: g.ranWithout,
@@ -906,7 +926,7 @@ export class Approvals {
     try {
       this.deps.send('approvals.held', {
         items: items.slice(0, 200),
-        ...(this.deps.cli || steps.length ? { steps } : {}),
+        ...(this.cli || steps.length ? { steps } : {}),
       });
     } catch (err) {
       this.deps.log.warn(`could not report held items: ${String(err)}`);

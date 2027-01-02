@@ -3,6 +3,7 @@ import { AvatarStyleSchema } from '../avatars/index.ts';
 import { PackPersonaRefSchema } from '../capabilities/pack-team.ts';
 import { PackProvenanceSchema } from '../capabilities/provenance.ts';
 import { AgentChangesSchema } from '../events/agent.ts';
+import { WorkstationUnlinkedBySchema } from '../events/workstation.ts';
 import { RuntimeInfoSchema, SandboxStateSchema } from '../protocol/runner.ts';
 import { AgentPermissionsSchema, Seniority } from '../roles/schema.ts';
 import { IsoTime } from './common.ts';
@@ -62,6 +63,11 @@ export const AgentDtoSchema = z.object({
   packAgent: PackPersonaRefSchema.nullable().optional(),
   /** Active agent whose workstation was unpaired or removed: it needs a new workstation. */
   workstationRemoved: z.boolean().optional(),
+  /** Its workstation runs every agent on this backend and model; `runtime`/`model` above stay the agent's own. */
+  workstationOverride: z
+    .object({ backend: z.string(), model: z.string(), label: z.string() })
+    .nullable()
+    .optional(),
   provenance: PackProvenanceSchema.extend({
     label: z.string(),
     warning: z.enum(['revoked', 'removed', 'missing']).nullable().default(null),
@@ -175,11 +181,11 @@ export type MoveBlockReason = z.infer<typeof MoveBlockReasonSchema>;
 /** The short label shown for why a bulk move leaves an agent where it is (the single move's message follows it). */
 export const MOVE_BLOCK_LABEL: Record<MoveBlockReason, string> = {
   running_shift: 'In a running shift',
-  one_devops: 'One DevOps engineer per workstation',
-  workstation_limit: 'Workstation limit reached',
-  sandbox_gate: 'Sandbox',
+  one_devops: 'One DevOps engineer per computer',
+  workstation_limit: 'The computer is full',
+  sandbox_gate: 'No private space',
   runtime_missing: 'Runtime missing on the target',
-  ceo: 'The CEO moves on the CEO page',
+  ceo: "Ada moves on Ada's page",
   other: 'Cannot move',
 };
 const MovedAgentSchema = z.object({ agentId: z.uuid(), name: z.string() });
@@ -216,6 +222,8 @@ export const AgentHomeSchema = z.object({
   /** Non-retired agents of the organization on it, the built-in DevOps engineer and CEO excluded. */
   agentCount: z.number().int(),
   runningCount: z.number().int(),
+  /** Unlinked workstations: who unlinked it (the last `WorkstationUnlinked.by`); null for active ones or when unknown. */
+  unlinkedBy: WorkstationUnlinkedBySchema.nullable().optional(),
 });
 export type AgentHome = z.infer<typeof AgentHomeSchema>;
 export const AgentHomesResponseSchema = z.object({ workstations: z.array(AgentHomeSchema) });

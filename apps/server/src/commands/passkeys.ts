@@ -10,6 +10,7 @@ import {
   type PasskeyApprovalResponse,
   type PasskeyRegistrationOptionsResponse,
   type PasskeyRelayDto,
+  runnerCommandText,
   streamId,
   type WorkstationApprovalsResponse,
   type WorkstationPasskeyDto,
@@ -17,6 +18,7 @@ import {
 } from '@aom/shared';
 import { generateRegistrationOptions, verifyRegistrationResponse } from '@simplewebauthn/server';
 import { cose, decodeClientDataJSON, decodeCredentialPublicKey } from '@simplewebauthn/server/helpers';
+import { assertNotOperator } from '../auth/operator.ts';
 import { signValue, verifySigned } from '../auth/secrets.ts';
 import type { AuthSession } from '../auth/sessions.ts';
 import type { Ctx } from '../context.ts';
@@ -25,6 +27,7 @@ import { withAppendTx } from '../db/tx.ts';
 import { badRequest, conflict, notFound } from '../errors.ts';
 import { completeCommand, enqueueRunnerCommand, failCommandFinal } from '../runner-gateway/commands-queue.ts';
 import { heldItemsOf } from '../runner-gateway/held-items.ts';
+import { revokeWatchKeysOf } from '../watch/keys.ts';
 import { userActor, userScope } from './common.ts';
 
 /*
@@ -87,7 +90,7 @@ async function ownWorkstation(db: Queryable, userId: string, id: string): Promis
     `SELECT name, user_id FROM workstations WHERE id=$1 AND status='active'`,
     [id],
   );
-  if (!w || w.user_id !== userId) throw notFound('workstation not found');
+  if (!w || w.user_id !== userId) throw notFound('computer not found');
   return w;
 }
 
@@ -127,6 +130,7 @@ export async function registrationOptions(
   user: AuthSession['user'],
   workstationId: string,
 ): Promise<PasskeyRegistrationOptionsResponse> {
+  assertNotOperator(user);
   const ws = await ownWorkstation(ctx.pool, user.id, workstationId);
   const { rpId } = passkeyRp(ctx);
   const existing = await rows<{ credential_id: string }>(
@@ -135,7 +139,7 @@ export async function registrationOptions(
     [workstationId],
   );
   if (existing.length >= MAX_PASSKEYS_PER_WORKSTATION)
-    throw conflict('passkey_limit', `A workstation keeps at most ${MAX_PASSKEYS_PER_WORKSTATION} passkeys.`);
+    throw conflict('passkey_limit', `A computer keeps at most ${MAX_PASSKEYS_PER_WORKSTATION} passkeys.`);
   const options = await generateRegistrationOptions({
     rpName: 'Guildwise',
     rpID: rpId,
@@ -196,7 +200,7 @@ export function coseToSpki(coseKey: Uint8Array): { alg: (typeof PASSKEY_ALGS)[nu
   else
     throw badRequest(
       'passkey_algorithm',
-      'This passkey uses an algorithm the runner cannot check (ES256, EdDSA or RS256 only).',
+      'This passkey uses an algorithm the Guildwise app cannot check (ES256, EdDSA or RS256 only).',
     );
   const spki = createPublicKey({ key: jwk, format: 'jwk' }).export({ type: 'spki', format: 'der' });
   return { alg, spki: spki.toString('base64') };
@@ -212,6 +216,7 @@ export async function addPasskey(
   workstationId: string,
   body: AddPasskeyRequest,
 ): Promise<WorkstationPasskeyDto> {
+  assertNotOperator(user);
   await ownWorkstation(ctx.pool, user.id, workstationId);
   const expectedChallenge = await challengeOf(ctx, body.registrationToken, user.id, workstationId);
   const { rpId, origin } = passkeyRp(ctx);
@@ -249,10 +254,7 @@ export async function addPasskey(
       [workstationId],
     );
     if ((n?.n ?? 0) >= MAX_PASSKEYS_PER_WORKSTATION)
-      throw conflict(
-        'passkey_limit',
-        `A workstation keeps at most ${MAX_PASSKEYS_PER_WORKSTATION} passkeys.`,
-      );
+      throw conflict('passkey_limit', `A computer keeps at most ${MAX_PASSKEYS_PER_WORKSTATION} passkeys.`);
     await ctx.store.append(
       [
         {
@@ -328,6 +330,14 @@ export async function removePasskey(
       passkeyId,
       credentialId: p.credential_id,
     });
+    // A watch key issued with this approval passkey ends with it.
+    await revokeWatchKeysOf(
+      tx,
+      user.id,
+      { passkeyId, passkeyKind: 'approval' },
+      'passkey_removed',
+      ctx.clock.now(),
+    );
   });
   void Promise.resolve(ctx.services.gateway.deliverPending(workstationId)).catch(() => undefined);
 }
@@ -409,23 +419,23 @@ export async function relayPasskeyApproval(
   if (!held.online)
     throw conflict(
       'workstation_offline',
-      'This workstation is offline. Approve when its runner is connected.',
+      'This computer is offline. Approve when the Guildwise app on it is connected.',
     );
   const item = held.items.find((i) => i.id === itemId);
-  if (!item) throw notFound('This item is no longer held by the workstation.', 'held_item_not_found');
+  if (!item) throw notFound('This item is no longer held by the computer.', 'held_item_not_found');
   if (!isPasskeyKind(item.kind) || !item.passkey)
     throw conflict(
       'passkey_not_allowed',
-      `This needs a yes on the workstation itself: guildwise-runner approve ${item.id}`,
+      `This needs a yes on the computer itself: ${runnerCommandText(ctx.services.runners.get(workstationId)?.local, `approve ${item.id}`).text}`,
     );
   const now = ctx.clock.now();
   if (Date.parse(item.passkey.expiresAt) <= now.getTime())
     throw conflict(
       'passkey_challenge_expired',
-      'The approval request expired. Wait for the workstation to renew it.',
+      'The approval request expired. Wait for the computer to renew it.',
     );
   if (!item.passkey.credentialIds.includes(body.credentialId))
-    throw conflict('passkey_not_trusted', 'The workstation does not trust this passkey.');
+    throw conflict('passkey_not_trusted', 'The computer does not trust this passkey.');
   let client: { type: string; challenge: string };
   try {
     client = decodeClientDataJSON(body.clientDataJSON);
@@ -435,7 +445,7 @@ export async function relayPasskeyApproval(
   if (!approvalBindingOk(workstationId, item))
     throw conflict(
       'passkey_binding',
-      'This approval request is not bound to this workstation and request. Approve it on the workstation.',
+      'This approval request is not bound to this computer and request. Approve it on the computer.',
     );
   if (body.requestHash && body.requestHash !== item.requestHash)
     throw conflict('held_item_changed', 'This request changed after you opened it. Look again.');
@@ -466,6 +476,6 @@ export async function applyPasskeyCommandResult(
   if (!type || !PASSKEY_COMMANDS.has(type)) return false;
   const now = ctx.clock.now();
   if (ok) await completeCommand(ctx.pool, commandId, true, undefined, now);
-  else await failCommandFinal(ctx.pool, commandId, error ?? 'refused by the workstation', now);
+  else await failCommandFinal(ctx.pool, commandId, error ?? 'refused by the computer', now);
   return true;
 }

@@ -1,4 +1,4 @@
-import { BA_ROLE_KEY, getStage, isSuiteCard, resolveOutcome } from '@aom/shared';
+import { BA_ROLE_KEY, getStage, isSuiteCard, resolveOutcome, type WorkflowDefinition } from '@aom/shared';
 import { loadWorkflowById, resolveWorkflow, type WorkflowVersionRow } from '../catalogue/loader.ts';
 import { one, type Queryable, type Row } from '../db/sql.ts';
 import { workflowView } from './cards.ts';
@@ -57,9 +57,17 @@ export async function qaAgentAvailable(db: Queryable, card: Row): Promise<boolea
   return !!r;
 }
 
+/** Is this stage of the workflow a 'Review on GitHub' server stage? */
+export function isPrReviewStage(def: WorkflowDefinition, stageId: string): boolean {
+  const st = getStage(def, stageId);
+  return st?.kind === 'server' && st.server?.action === 'pr_review';
+}
+
 export interface FinalizeNext {
-  /** Where the card goes when the completion action has run. */
-  toStage: 'done' | 'qa_steps' | 'manual_qa';
+  /** Where the card goes when the completion action has run (a QA stage, or a 'Review on GitHub' stage id). */
+  toStage: string;
+  /** `toStage` is a 'Review on GitHub' server stage: no person is assigned, the server runs it. */
+  prReview?: boolean;
   /** A card pinned to an older built-in `code` version moves to the version that has the QA stages. */
   workflowVersionId?: string;
   /** The workflow definition the decision was made on. */
@@ -72,6 +80,12 @@ export interface FinalizeNext {
  * an older built-in `code` version (v1/v2: same stages up to Finalize) is upgraded to the newest built-in version when
  * that one has the QA stages, so in-flight cards follow the project setting too.
  */
+/** The derived QA flags of the workflow view, as Finalize decides them. */
+export async function qaFlags(db: Queryable, card: Row): Promise<{ manualQa: boolean; qaAgent: boolean }> {
+  const applies = await manualQaApplies(db, card);
+  return { manualQa: applies, qaAgent: applies && (await qaAgentAvailable(db, card)) };
+}
+
 export async function finalizeNext(db: Queryable, card: Row): Promise<FinalizeNext> {
   let wf = await loadWorkflowById(db, card.workflow_version_id);
   if (!wf) return { toStage: 'done', workflow: null };
@@ -90,18 +104,15 @@ export async function finalizeNext(db: Queryable, card: Row): Promise<FinalizeNe
   }
   if (!getStage(wf.definition, 'finalize')?.outcomes.some((o) => o.id === 'finalized'))
     return { toStage: 'done', workflow: wf };
-  const applies = await manualQaApplies(db, card);
-  const view = {
-    ...workflowView(card),
-    manualQa: applies,
-    qaAgent: applies && (await qaAgentAvailable(db, card)),
-  };
+  const view = { ...workflowView(card), ...(await qaFlags(db, card)) };
   let to: string;
   try {
     to = resolveOutcome(wf.definition, view, 'finalize', 'finalized').toStage;
   } catch {
     to = 'done';
   }
+  // a 'Review on GitHub' server stage right after Finalize: the server reviews the finished change, then routes on
+  if (isPrReviewStage(wf.definition, to)) return { toStage: to, workflow: wf, prReview: true };
   const toStage = to === QA_STEPS_STAGE || to === QA_STAGE ? to : 'done';
   return {
     toStage,
@@ -151,7 +162,7 @@ export async function qaAssignee(
     return { userId: card.owner_user_id, source: 'owner' };
   const owner = await one(
     db,
-    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' LIMIT 1`,
+    `SELECT user_id FROM project_members WHERE project_id=$1 AND role='owner' AND status='active' AND user_id NOT IN (SELECT id FROM users WHERE kind='operator') LIMIT 1`,
     [card.project_id],
   );
   return owner ? { userId: owner.user_id, source: 'project_owner' } : null;

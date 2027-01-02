@@ -42,6 +42,17 @@ const record = (over: Partial<DecisionRecord> = {}): DecisionRecord => ({
   ...over,
 });
 const writes = (runner: FakeRunner) => runner.of('command').filter((c) => c.command === 'vault.write');
+let orgVaultId: string | undefined;
+/** The organization vault the decision files go to: registered by the first test that needs it (each test also runs alone). */
+const orgVault = async (): Promise<string> => {
+  orgVaultId ??= (
+    await ok<any>(
+      owner('POST', '/api/vaults', { kind: 'org', remoteUrl: 'git@example.test:srv/work.git' }),
+      201,
+    )
+  ).id as string;
+  return orgVaultId;
+};
 
 describe('decision files (QuestionAnswered -> vault.write)', () => {
   it('with no vault registered nothing is written', async () => {
@@ -53,10 +64,7 @@ describe('decision files (QuestionAnswered -> vault.write)', () => {
   });
 
   it('writes projects/<name>/decisions/<date>-<slug>.md into the organization vault through a durable command', async () => {
-    const vault = await ok<any>(
-      owner('POST', '/api/vaults', { kind: 'org', remoteUrl: 'git@example.test:srv/work.git' }),
-      201,
-    );
+    const vaultId = await orgVault();
     const res = await writeDecisionFile(ctx(), record());
     expect(res).toMatchObject({
       queued: true,
@@ -66,7 +74,7 @@ describe('decision files (QuestionAnswered -> vault.write)', () => {
     const cmd = await r.waitFor('command', (f) => f.command === 'vault.write');
     const payload = VaultWriteCommandSchema.parse(cmd.payload);
     expect(payload).toMatchObject({
-      vaultId: vault.id,
+      vaultId,
       mode: 'create',
       push: true,
       path: 'projects/toy/decisions/2026-10-03-should-the-login-form-use-email-or-username-019e3f.md',
@@ -89,6 +97,7 @@ describe('decision files (QuestionAnswered -> vault.write)', () => {
   });
 
   it('a failed command is retried on the next connect and goes to failed after ten attempts', async () => {
+    await orgVault();
     const before = writes(r).length;
     await writeDecisionFile(
       ctx(),
@@ -98,41 +107,79 @@ describe('decision files (QuestionAnswered -> vault.write)', () => {
       'command',
       (f) => f.command === 'vault.write' && /retry-me/.test(String(f.payload.path)),
     );
+    const row = async () =>
+      (await q('SELECT status, attempts, last_error FROM runner_commands WHERE id=$1', [cmd.commandId]))[0]!;
+    const sentTimes = () => r.of('command').filter((f) => f.commandId === cmd.commandId).length;
+    const first = (await row()).attempts as number; // handed out once
+    expect(first).toBe(1);
+
     r.send('command.result', { commandId: cmd.commandId, ok: false, error: 'push rejected' });
-    await until(
-      async () =>
-        (await q('SELECT status, last_error FROM runner_commands WHERE id=$1', [cmd.commandId]))[0]
-          ?.status === 'pending',
+    // A failed answer puts the command back to 'pending' for the next delivery. Any delivery to this workstation (an
+    // event handler of an earlier request, a desk action) claims it at once, so 'pending' may never be seen: wait for
+    // what lasts.
+    const failed = await until(
+      async () => {
+        const c = await row();
+        return (
+          c.last_error === 'push rejected' &&
+          (c.status === 'pending' || (c.status === 'sent' && c.attempts > first)) &&
+          c
+        );
+      },
+      5000,
+      'the failed answer to be recorded',
     );
-    expect(
-      (await q('SELECT last_error FROM runner_commands WHERE id=$1', [cmd.commandId]))[0]!.last_error,
-    ).toBe('push rejected');
+    expect(failed.last_error).toBe('push rejected');
+
+    // the next delivery hands the same command out again (a no-op when another delivery already did)
+    const from = r.received.indexOf(cmd) + 1;
+    await ctx().services.gateway.deliverPending(w.workstationId);
+    const again = await r.waitFor('command', (f) => f.commandId === cmd.commandId, 5000, from);
+    expect(again.payload).toEqual(cmd.payload);
+    expect(await row()).toMatchObject({ status: 'sent', attempts: first + 1, last_error: 'push rejected' });
+    expect(sentTimes()).toBe(2);
+
+    // at the limit of ten attempts one more failure is final
     await q(`UPDATE runner_commands SET attempts=10 WHERE id=$1`, [cmd.commandId]);
     r.send('command.result', { commandId: cmd.commandId, ok: false, error: 'still rejected' });
-    await until(
-      async () =>
-        (await q('SELECT status FROM runner_commands WHERE id=$1', [cmd.commandId]))[0]?.status === 'failed',
-    );
+    await until(async () => (await row()).status === 'failed', 5000, 'the command to fail for good');
+    expect(await row()).toMatchObject({ status: 'failed', attempts: 10, last_error: 'still rejected' });
+    // and it is never handed out again
+    await ctx().services.gateway.deliverPending(w.workstationId);
+    await r.barrier(); // a command frame sent by that delivery would arrive before the barrier's answer
+    expect(sentTimes()).toBe(2);
+    expect(await row()).toMatchObject({ status: 'failed', attempts: 10 });
     expect(writes(r).length).toBeGreaterThan(before);
   });
 
-  it('is queued while the workstation is offline and delivered on the next connect', async () => {
+  it('is queued while the computer is offline and delivered on the next connect', async () => {
+    await orgVault();
     r.close();
+    // the server has dropped the connection: a delivery now cannot hand the command out
+    await until(
+      async () =>
+        (await q('SELECT connected FROM workstations WHERE id=$1', [w.workstationId]))[0]!.connected ===
+        false,
+    );
     const res = await writeDecisionFile(
       ctx(),
       record({ deskItemId: '019e3f6a-7b1c-7a2d-8c3e-0123456789c3', question: 'While offline' }),
     );
     expect(res.queued).toBe(true);
-    expect(
-      (
-        await q(
-          `SELECT status FROM runner_commands WHERE type='vault.write' AND payload->>'path' LIKE '%while-offline%'`,
-        )
-      )[0]!.status,
-    ).toBe('pending');
+    if (!res.queued) throw new Error(res.reason);
+    const { commandId, path } = res;
+    expect(path).toContain('while-offline');
+    expect((await q('SELECT status FROM runner_commands WHERE id=$1', [commandId]))[0]!.status).toBe(
+      'pending',
+    );
     r = await w.connectRunner();
-    const cmd = await r.waitFor('command', (f) => f.command === 'vault.write');
-    expect(String(cmd.payload.path)).toContain('while-offline');
+    // its own command, by path: a command left over from another test may be delivered first
+    const cmd = await r.waitFor(
+      'command',
+      (f) => f.command === 'vault.write' && /while-offline/.test(String(f.payload.path)),
+    );
+    expect(cmd.commandId).toBe(commandId);
+    expect(String(cmd.payload.path)).toBe(path);
   });
 
   it('a project vault takes precedence and goes to a member workstation when the owner has none online', async () => {

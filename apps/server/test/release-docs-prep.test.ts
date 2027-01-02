@@ -27,6 +27,7 @@ import {
 import { reconcileReleaseProposal } from '../src/release/reconcile.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import { addMember } from './helpers/members.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
 import { freshState, hireDevopsEngineer } from './helpers/shifts.ts';
 import { createWorld, markOnline, ok, type World } from './helpers/world.ts';
 
@@ -157,9 +158,10 @@ async function approveShip() {
   const item = (
     await q2(`SELECT * FROM desk_items WHERE subkind='ship_release' AND data->>'repoId'=$1`, [w.repoId])
   )[0];
+  const release = { version: '1.4.0', components: [], factsHeadSha: HEAD };
   return w.t.req('POST', `/api/desk/${item.id}/resolve`, {
     cookie: w.owner.cookie,
-    body: { resolution: 'approved', release: { version: '1.4.0', components: [], factsHeadSha: HEAD } },
+    body: { resolution: 'approved', release, ...(await passkeyFor(w, item.id, { release })) },
   });
 }
 
@@ -301,7 +303,7 @@ describe('the user guide path setting', () => {
     await answer(passedAnalyse);
     const run = await latest();
     expect(run.status).toBe('failed');
-    expect(run.failed.error).toContain('needs a newer runner');
+    expect(run.failed.error).toContain('needs a newer Guildwise app');
     expect(run.failed.error).toContain('docs/guide/MANUAL.md');
   });
 });
@@ -572,7 +574,7 @@ describe('the Update user guide step', () => {
     const write = run.repos[0].steps.find((s: any) => s.step === 'guide' && s.phase === 'write');
     expect(write.state).toBe('failed');
     expect(write.error).toMatch(
-      /^Update user guide: no agent on .+ can write the user guide update\. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that workstation \(not paused\)\. Bring it back \(or turn the step off\), then Retry prep\.$/,
+      /^Update user guide: no agent on .+ can write the user guide update\. Release prep is written by the DevOps engineer, so it needs the active DevOps agent of that computer \(not paused\)\. Bring it back \(or turn the step off\), then Retry prep\.$/,
     );
     expect((await tasks())[0].code).toBe('no_writer');
     expect((await cmds()).map(stepTag)).toEqual(['analyse', 'guide:check']);
@@ -699,7 +701,7 @@ describe('the Update user guide step', () => {
     expect(run.status).toBe('failed');
     const row = run.repos[0].steps.find((s: any) => s.step === 'guide');
     expect(row.error).toBe(
-      'Update user guide needs a newer runner on the workstation that has toy. Update the runner and retry prep.',
+      'Update user guide needs a newer Guildwise app on the computer that has toy. Update the Guildwise app and retry prep.',
     );
     expect((await cmds()).map(stepTag)).toEqual(['analyse']);
   });

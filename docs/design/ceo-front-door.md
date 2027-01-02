@@ -228,6 +228,11 @@ into an event-triggered turn.
     `aom-runner devops policy`, it is a cap the machine owner holds against any server.
   - Without the opt-in, it runs the turn in the restricted profile and reports `chat.done.degraded = 'full_power_off'`.
     The chat shows "Full power is off on <workstation>".
+  - Before the opt-in is looked at (so no local turn is consumed), the CEO's runtime must hold the full-power profile
+    (`ceoFullPowerProblem`: Claude Code on a Claude model). On any other runtime or on a backend model (GWP-444: the CEO's
+    restricted profile runs everywhere), an owner turn runs restricted and reports `chat.done.degraded = 'full_power_runtime'`,
+    and an `order` turn is refused with the text naming "the full-power profile (Claude Code's deny floor, guard hook and
+    permission relay)".
   - `shift.start` (wakes) **never** gets the full-power builder, whatever the payload says.
 - **Hello capability.** `hello.capabilities.ceoFullPower: boolean` lets the server show the state and refuse `order` turns
   early on a machine without the opt-in.
@@ -261,6 +266,16 @@ env = the owner's environment + AOM_IPC_URL, AOM_IPC_SOCKET, AOM_SHIFT_TOKEN (sc
   P4's repository. Route code work through the board (`aom ceo intake`). If the owner asked for a direct change, run
   `aom ceo job start --kind direct-edit --why "<owner's words>"` and retry." After `job start` the hook passes for the
   rest of the turn. This is a nudge plus a log, not a security boundary.
+
+**Woken shifts: the read box and the owner-only floor (GWP-600).** A wake never gets the full-power profile. On a workstation
+that announces `ceo-read-box:1` it reads in the runner's read box (docs/RUNNER.md "CEO read box"): project code, designs on
+card branches, the organization's shift logs, `aom ceo show ci` and the Merge state block of `aom ceo show card`. Behind it, a
+fixed owner-only floor (`ownerOnlyOf` in `packages/shared/src/ceo/owner-only.ts`) is enforced once in the server's `runAction`
+for every wake call, before the limits and the policy, whether it would act or recommend: production releases, secrets,
+spending, deletion, members, and the CEO's own rights, policy and involvement level. It is not part of `CeoPolicy`, so no level,
+switch or delegation lifts it for a wake. Each refusal is a `CeoActionTaken` with mode `refused` and cause `owner_only`; an
+action name that does not exist is recorded with class `unknown` and cause `unknown_action`. Owner turns, order turns and
+accepted recommendations keep their behaviour.
 
 ### 3.4 `order` turns (owner standing orders with full power)
 
@@ -399,6 +414,17 @@ runs while the owner is not watching must not wait on him; the order's text shou
 5. The server appends the reply, `ShiftEnded` (kind `chat`, with the new optional `mode:'owner'`), and the backstop job
    log (4.2).
 
+**Cut-off turns.** An owner turn (CEO or direct chat) that ends without an answer (the runner reports an error other than
+the owner's Stop, the runner no longer holds it after a reconnect, or a direct chat's workstation is lost) is started again
+once, with the same message, when the server knows it did nothing outside the chat: no state-changing request (marked
+durably by `CeoTurnActed` before the request runs) and, for a turn that may change the machine with local tools, no such
+tool seen on an unbroken, fully reported connection (`chat-activity-tools:1`). Not knowing counts as an action. On a full-power workstation a turn counts as restricted only
+when the runner reported `chat.profile restricted` before the turn's first tool and with no connection gap
+(`ceo_turns.reported_profile`); a `full`, missing or late report counts as full power. The CEO
+retry is a new turn (`retry_of`) in the failed turn's place in the queue. Otherwise, or when the retry fails too, a system
+message with `data.notAnswered` marks the owner's message: the chat shows "This message was not answered" with
+"Send again", which sends the same text as a new message (`data.resendOf`).
+
 ### 5.2 Working directory and `--resume`
 
 Claude Code keys sessions by project directory, so `--resume` must run from the same `cwd`. Each CEO thread has a fixed
@@ -406,6 +432,10 @@ Claude Code keys sessions by project directory, so `--resume` must run from the 
 ~/src/foo" is handled inside the session (absolute paths, `cd` in Bash), or through an `--add-dir` the CEO asks for
 with `aom ceo dir add <path>`, which persists on the thread (`ChatThreadDirsSet`). Changing the default `cwd` starts a
 new session with a handover (5.4).
+
+In the full-power profile the runner runs each owner turn in a box whose working folder and Claude config dir are kept per
+conversation (`<data dir>/ceo-conversations/<agent>/<thread>/`), so `--resume` finds the earlier turns; secrets stay per turn,
+and the kept dir is removed on a new chat, a restricted turn, or after 24 hours idle (docs/RUNNER.md "CEO full power").
 
 ### 5.3 The brief and memory continuity
 
@@ -580,6 +610,12 @@ infer." Over time the corrections and rules describe his way of running the org;
   - `createDevOpsRequest` (the REST route) stays for the hygiene and setup buttons, which are forms, not chats.
 - **Recipe work** is a DevOps request kind `recipe` (section 10) that ends with `aom recipe save` instead of
   `devops-done`.
+- **Runtimes.** The request runs on the DevOps engineer's own runtime and model, under the rules in docs/RUNNER.md,
+  "DevOps on every runtime and backend". Work that DevOps's runtime or backend refuses is refused by the runner before
+  anything is held (`shift.rejected`, `runtime_role_refused: <the guarantees and why>`). The server does not pass that text
+  back: the request goes back in the queue and its thread says the shift did not complete, so the CEO sees a request that
+  is still running, not the refusal (update 2026-12-23, GWP-520). The CEO that calls `aom ceo devops` may itself run on any
+  runtime (restricted outside Claude Code on a Claude model).
 
 ---
 

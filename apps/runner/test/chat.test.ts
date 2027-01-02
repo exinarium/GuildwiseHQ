@@ -11,9 +11,10 @@ import {
 } from '../src/adapters/claude-policy.ts';
 import { ClaudeStreamParser } from '../src/adapters/claude-stream-parser.ts';
 import { MockAdapter } from '../src/adapters/mock.ts';
-import type { ChatStartInput, RuntimeEvent } from '../src/adapters/types.ts';
+import type { ChatStartInput, RuntimeEvent, RuntimeSession } from '../src/adapters/types.ts';
 import { ClaudeRuntimeConfigSchema, MockRuntimeConfigSchema } from '../src/config.ts';
 import { runnerPaths } from '../src/paths.ts';
+import { holdAgentTmp, sandboxFor } from '../src/sandbox/sandbox.ts';
 import { type Harness, startHarness } from './harness.ts';
 import { cleanupTmp, tmp, waitUntil } from './helpers.ts';
 import { ceoChatStart, FakeChatAdapter } from './owner-helpers.ts';
@@ -140,6 +141,54 @@ describe('chat on the runner (mock adapter)', () => {
     h.server.send('chat.start', msg);
     const err = await h.server.waitFor('chat.error', (e) => e.chatId === msg.chatId, 20_000);
     expect(err.error).toMatch(/not available for chat/);
+    expect(err.error).toBe('Codex is not available for chat on this computer');
+  });
+
+  it('an expired Claude sign-in tells the person where to sign in again, in plain words', async () => {
+    h = await startHarness();
+    const adapter = new FakeChatAdapter();
+    adapter.startChat = async (input) => {
+      adapter.chats.push(input);
+      async function* gen(): AsyncGenerator<RuntimeEvent> {
+        yield { kind: 'session', runtimeSessionId: 's' };
+        yield { kind: 'exit', code: 1, authFailed: true };
+      }
+      return {
+        events: () => gen(),
+        stop: async () => {},
+        usage: () => undefined,
+      } as unknown as RuntimeSession;
+    };
+    h.runner.chat.deps.adapters.set('mock', adapter);
+    const msg = chatStart('hello');
+    h.server.send('chat.start', msg);
+    const err = await h.server.waitFor('chat.error', (e) => e.chatId === msg.chatId);
+    expect(err.error).toMatch(/^The Claude sign-in on this computer has expired\./);
+    expect(err.error).toContain('Settings > AI accounts');
+    expect(err.error).toContain('on that computer');
+    expect(err.error).not.toMatch(/workstation|machine/);
+  });
+
+  it('a turn that exits with an error and no text names the runtime as people know it', async () => {
+    h = await startHarness();
+    const adapter = new FakeChatAdapter();
+    adapter.startChat = async (input) => {
+      adapter.chats.push(input);
+      async function* gen(): AsyncGenerator<RuntimeEvent> {
+        yield { kind: 'session', runtimeSessionId: 's' };
+        yield { kind: 'exit', code: 3 };
+      }
+      return {
+        events: () => gen(),
+        stop: async () => {},
+        usage: () => undefined,
+      } as unknown as RuntimeSession;
+    };
+    h.runner.chat.deps.adapters.set('mock', adapter);
+    const msg = chatStart('hello');
+    h.server.send('chat.start', msg);
+    const err = await h.server.waitFor('chat.error', (e) => e.chatId === msg.chatId);
+    expect(err.error).toBe('Mock exited with code 3');
   });
 
   it('refuses a chat and a CEO owner turn while the main account is out, even though another account is usable', async () => {
@@ -162,6 +211,7 @@ describe('chat on the runner (mock adapter)', () => {
     h.server.send('chat.start', owner);
     const e2 = await h.server.waitFor('chat.error', (e) => e.chatId === owner.chatId);
     expect(e2.error).toMatch(/not available/);
+    expect(e2.error).toBe("Mock is not available for the CEO's full-power turns on this computer");
     expect(adapter.chats).toHaveLength(0);
     expect(adapter.ownerTurns).toHaveLength(0);
   });
@@ -205,7 +255,7 @@ describe('chat on the runner (mock adapter)', () => {
       await h.server.waitFor('chat.delta', (d) => d.chatId === msg.chatId);
       h.server.drop();
       const err = await h.server.waitFor('chat.error', (e) => e.chatId === msg.chatId, 20_000);
-      expect(err.error).toMatch(/workstation offline/);
+      expect(err.error).toMatch(/^computer offline/);
       expect(h.server.of('chat.done')).toHaveLength(0);
     } finally {
       delete process.env.AOM_MOCK_CHAT_TOKEN_MS;
@@ -318,6 +368,42 @@ describe('chat on the runner (mock adapter)', () => {
     expect(seen.input.cwd).toBe(wt);
     expect(seen.input.readOnly).toBe(true);
     expect(existsSync(wt)).toBe(true);
+  });
+});
+
+describe("a chat start and the agent's scratch .git", () => {
+  const stub = (scratch: string) => {
+    mkdirSync(join(scratch, '.git', 'info'), { recursive: true });
+    writeFileSync(join(scratch, '.git', 'commondir'), '.\n');
+    writeFileSync(join(scratch, '.git', 'info', 'exclude'), '# claude-code scrub-mode stubs\n');
+  };
+  const runChat = async (hh: Harness) => {
+    const msg = chatStart('hi');
+    hh.server.send('chat.start', msg);
+    await hh.server.waitFor('chat.done', (d) => d.chatId === msg.chatId);
+  };
+
+  it('leaves the .git alone while a live shift, chat or delegate of the agent holds its folder', async () => {
+    h = await startHarness();
+    const sb = sandboxFor(h.runner.paths, AGENT_ID);
+    mkdirSync(sb.scratch, { recursive: true });
+    stub(sb.scratch);
+    const release = holdAgentTmp(sb);
+    try {
+      await runChat(h);
+      expect(existsSync(join(sb.scratch, '.git', 'commondir'))).toBe(true);
+    } finally {
+      release();
+    }
+  });
+
+  it('with nothing live, a broken scratch .git is moved aside as before', async () => {
+    h = await startHarness();
+    const sb = sandboxFor(h.runner.paths, AGENT_ID);
+    mkdirSync(sb.scratch, { recursive: true });
+    stub(sb.scratch);
+    await runChat(h);
+    expect(existsSync(join(sb.scratch, '.git'))).toBe(false);
   });
 });
 
@@ -563,7 +649,7 @@ describe('an @mention that works', () => {
   it('refuses when the card folder is not on this workstation, instead of working somewhere else', async () => {
     const { msg } = await run({ mentionWork: true }, ['read', 'edit'], false);
     const err = await h?.server.waitFor('chat.error', (e) => e.chatId === msg.chatId);
-    expect(err?.error).toMatch(/working folder is not on this workstation/);
+    expect(err?.error).toMatch(/working folder is not on this computer/);
   });
 });
 

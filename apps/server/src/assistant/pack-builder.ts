@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FORMERLY_LINE } from './topics.ts';
 
 /**
  * The knowledge of the public landing-page assistant (docs/design/ai-assistant.md, section 2.1), split by topic (R3c): a small
@@ -28,6 +29,8 @@ export interface Article {
   slug: string;
   title: string;
   summary: string;
+  /** Earlier names of the article (front matter `formerly: [a, b]`), so a question in the old words still finds it. */
+  formerly: string[];
   order: number;
   sections: Array<{ heading: string; text: string }>;
 }
@@ -77,6 +80,11 @@ export function parseArticle(slug: string, raw: string): Article {
     slug,
     title: field('title') || slug,
     summary: field('summary'),
+    formerly: field('formerly')
+      .replace(/^\[|\]$/g, '')
+      .split(',')
+      .map((w) => w.trim())
+      .filter(Boolean),
     order: Number(field('order')) || 999,
     sections,
   };
@@ -103,25 +111,35 @@ function productFacts(root: string, live: boolean): string {
   return applyOpenSource(factsRaw.slice(Math.max(0, factsRaw.indexOf('\n## ') + 1)), live);
 }
 
+/** A help topic in the pack: an in-app help article, or a topic only the assistant has (docs/assistant/topics). */
+export interface PackTopic extends Article {
+  /** True for an in-app help article; false for a topic with no article in the Help centre. */
+  inApp: boolean;
+}
+
 /** The help articles, in reading order. */
-export function readArticles(root: string = REPO_ROOT): Article[] {
+export function readArticles(root: string = REPO_ROOT): PackTopic[] {
   // The in-app help articles, then topics only the assistant has (docs/assistant/topics/*.md: hosted pricing and the like,
   // which a self-hosted server's Help centre must not show).
-  const dirs = [
-    join(root, 'apps', 'web', 'src', 'help', 'articles'),
-    join(root, 'docs', 'assistant', 'topics'),
-  ];
+  const help = join(root, 'apps', 'web', 'src', 'help', 'articles');
+  const dirs = [help, join(root, 'docs', 'assistant', 'topics')];
   return dirs
     .flatMap((dir) =>
       readdirSync(dir)
         .filter((f) => f.endsWith('.md'))
         .sort()
-        .map((f) => parseArticle(f.replace(/\.md$/, ''), readFileSync(join(dir, f), 'utf8'))),
+        .map((f) => ({
+          ...parseArticle(f.replace(/\.md$/, ''), readFileSync(join(dir, f), 'utf8')),
+          inApp: dir === help,
+        })),
     )
     .sort((a, b) => a.order - b.order || a.slug.localeCompare(b.slug));
 }
 
 const SUMMARY_IN_INDEX = 140;
+
+/** After the title of a topic in the index that has no in-app help article. */
+export const ASSISTANT_ONLY_MARK = '(assistant only)';
 
 /**
  * The always-on text: the facts and the topic index (slug, title, a clipped summary). Deterministic: sorted inputs, LF line ends,
@@ -129,17 +147,24 @@ const SUMMARY_IN_INDEX = 140;
  */
 export function buildIndexPack(root: string = REPO_ROOT, live: boolean = OPEN_SOURCE_LIVE): string {
   const topics = readArticles(root)
-    .map((a) => `- ${a.title}${a.summary ? `: ${clip(a.summary, SUMMARY_IN_INDEX)}` : ''}`)
+    .map(
+      (a) =>
+        `- ${a.title}${a.inApp ? '' : ` ${ASSISTANT_ONLY_MARK}`}${a.summary ? `: ${clip(a.summary, SUMMARY_IN_INDEX)}` : ''}`,
+    )
     .join('\n');
-  return `<product_facts>\n${productFacts(root, live)}\n</product_facts>\n\n<help_topics>\nThe in-app help articles. The ones that match the visitor's question are attached to their message as <relevant_help>; do not quote them as a manual.\n\n${topics}\n</help_topics>\n`;
+  return `<product_facts>\n${productFacts(root, live)}\n</product_facts>\n\n<help_topics>\nThe help topics. A line without a mark is an in-app help article; a line marked ${ASSISTANT_ONLY_MARK} is a topic only you have, with no in-app help article, so never send a visitor to it as a help page. The ones that match the visitor's question are attached to their message as <relevant_help>; do not quote them as a manual.\n\n${topics}\n</help_topics>\n`;
 }
 
-/** One chunk per article: what is attached to the visitor's message when the article matches the question. */
+/**
+ * One chunk per article: what is attached to the visitor's message when the article matches the question. The last line lists
+ * the article's earlier names; `parseChunk` uses it for matching only and leaves it out of the attached text.
+ */
 export function buildTopicChunk(a: Article): string {
   return [
     `### ${a.title}`,
     a.summary,
     ...a.sections.map((s) => `- ${s.heading}${s.text ? `: ${s.text}` : ''}`),
+    a.formerly.length ? `${FORMERLY_LINE}${a.formerly.join(', ')}` : '',
   ]
     .filter((l) => l !== '')
     .join('\n')

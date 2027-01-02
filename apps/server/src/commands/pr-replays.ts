@@ -169,7 +169,7 @@ export async function applyMergedPrList(
     const fail = (reason: ReplayFailureReason, extra: Record<string, unknown> = {}) =>
       emit(replayId, 'PrReplayFailed', { reason, ...extra });
     if (!ok || !parsed.success) {
-      await fail('error', { detail: (error ?? 'the workstation did not answer properly').slice(0, 400) });
+      await fail('error', { detail: (error ?? 'the computer did not answer properly').slice(0, 400) });
       return;
     }
     const r = parsed.data;
@@ -435,6 +435,15 @@ export async function applyReplayRunResult(
       retryable: r.retryable,
       durationMs: r.durationMs,
     });
+  } else if (r.outcome === 'unchanged') {
+    // a replay is never a follow-up: an unchanged answer cannot happen, and is a failure if it does
+    await emit(replayId, 'PrReplayRunFailed', {
+      ...base,
+      code: 'error',
+      error: 'the workstation reviewed nothing',
+      retryable: false,
+      durationMs: r.durationMs,
+    });
   } else {
     // the same cap as live: what would have been posted is what the cap lets through
     const { cap, ordered } = applyFindingsCap(r.findings, r.changedLines);
@@ -454,6 +463,7 @@ export async function applyReplayRunResult(
         line: f.line,
         anchored: f.anchored,
         severity: f.severity,
+        kind: f.kind ?? 'defect',
         title: f.title,
         body: f.body,
         disposition: f.disposition,

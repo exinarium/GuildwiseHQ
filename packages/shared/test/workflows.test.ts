@@ -10,6 +10,7 @@ import {
   codeWorkflowV6,
   codeWorkflowV7,
   codeWorkflowV8,
+  codeWorkflowV9,
   DomainEventSchema,
   feedWorkflowV1,
   getBuiltinWorkflow,
@@ -66,22 +67,24 @@ describe('built-in workflows', () => {
       'code@6',
       'code@7',
       'code@8',
+      'code@9',
       'feed@1',
       'research@1',
     ]);
-    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV8);
+    expect(getBuiltinWorkflow('code')).toBe(codeWorkflowV9);
     expect(getBuiltinWorkflow('code', 7)).toBe(codeWorkflowV7);
     expect(getBuiltinWorkflow('code-bugfix')).toBeUndefined();
     expect(RETIRED_BUILTIN_WORKFLOW_KEYS).toContain('code-bugfix');
     expect(getBuiltinWorkflow('code', 6)).toBe(codeWorkflowV6);
     expect(getBuiltinWorkflow('code', 5)).toBe(codeWorkflowV5);
     // the legacy key resolves as code (workflows/legacy.ts)
-    expect(getBuiltinWorkflow('code-v6')).toBe(codeWorkflowV8);
+    expect(getBuiltinWorkflow('code-v6')).toBe(codeWorkflowV9);
     expect(getBuiltinWorkflow('code', 4)).toBe(codeWorkflowV4);
     expect(getBuiltinWorkflow('code', 3)).toBe(codeWorkflowV3);
     expect(getBuiltinWorkflow('code', 2)).toBe(codeWorkflowV2);
     expect(getBuiltinWorkflow('code', 1)).toBe(codeWorkflowV1);
-    expect(getBuiltinWorkflow('code', 9)).toBeUndefined();
+    expect(getBuiltinWorkflow('code', 9)).toBe(codeWorkflowV9);
+    expect(getBuiltinWorkflow('code', 10)).toBeUndefined();
     expect(getBuiltinWorkflow('nope')).toBeUndefined();
   });
 
@@ -276,9 +279,9 @@ describe('validateWorkflow: one failing fixture per rule', () => {
     expect(issues).toEqual([expect.objectContaining({ code: 'missing_done_criteria', severity: 'warning' })]);
     expect(hasErrors(issues)).toBe(false);
   });
-  it('warns above 16 stages', () => {
+  it('warns above 17 stages', () => {
     const d = clone();
-    for (let i = 0; i < 10; i++)
+    for (let i = 0; i < 11; i++)
       d.stages.splice(1, 0, {
         ...stage(d, 'docs'),
         id: `extra${i}`,

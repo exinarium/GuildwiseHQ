@@ -48,6 +48,12 @@ describe('classifyDevopsRejection', () => {
       agentId: SHIFT.agent_id,
       command: CMD,
     });
+    // The same refusal in the words of a newer Guildwise app, still without the structured field.
+    const newer = GRANT_DETAIL.replace('on this workstation', 'on this computer');
+    expect(classifyDevopsRejection({ reason: 'internal', detail: newer }, SHIFT)).toMatchObject({
+      cause: 'grant',
+      command: CMD,
+    });
     const box = classifyDevopsRejection(
       {
         reason: 'internal',
@@ -136,7 +142,6 @@ describe('parking DevOps work', () => {
       }),
       201,
     );
-  const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
   const statuses = async () =>
     (await q(`SELECT summary, status FROM devops_requests ORDER BY created_at, id`)).map(
       (x: any) => `${x.summary}:${x.status}`,
@@ -146,10 +151,12 @@ describe('parking DevOps work', () => {
   /** One dispatcher pass; returns the DevOps shifts the runner was offered. */
   async function pass() {
     r.heartbeat();
-    await sleep(30);
+    // The heartbeat is handled (last_seen_at is at the moved clock) before the pass reads the queue.
+    await r.barrier();
     const from = r.received.length;
     await dispatcher().run();
-    await sleep(60);
+    // Every shift.start the pass sent has arrived: frames on one socket keep their order.
+    await r.barrier();
     return r.received
       .slice(from)
       .filter((f: any) => f.type === 'shift.start' && f.kind === 'devops') as any[];
@@ -304,7 +311,7 @@ describe('parking DevOps work', () => {
         { runtime, missing: 'bubblewrap is missing' },
       ],
     });
-    await sleep(100);
+    await r.barrier();
     expect(await q('SELECT 1 FROM devops_parks WHERE resumed_at IS NULL')).toHaveLength(1);
 
     r.send('devops.state', { grants: [], boxes: [{ runtime, missing: null }] });
@@ -312,6 +319,71 @@ describe('parking DevOps work', () => {
       async () => (await q(`SELECT 1 FROM devops_parks WHERE resumed_how='runner_state' AND cause='box'`))[0],
       3000,
       'box resumed',
+    );
+    expect(await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`)).toHaveLength(
+      0,
+    );
+  });
+
+  it('GWP-934: a Mac park with the bubblewrap reason resumes by itself once the runtime DevOps uses reports its box working; another runtime with no box neither parks nor holds it', async () => {
+    await q(`UPDATE shifts SET status='ended' WHERE kind='devops' AND status <> 'ended'`);
+    w.t.app.ctx.services.dispatcher.cooldown.clear();
+    w.t.clock.advance(31_000);
+    const [s1] = await pass();
+    expect(s1).toBeTruthy();
+    const row = (await q('SELECT org_id, agent_id FROM shifts WHERE id=$1', [s1.shiftId]))[0] as any;
+    const runtime = ((await q('SELECT runtime FROM agents WHERE id=$1', [row.agent_id]))[0] as any).runtime;
+    const parks = async () => (await q('SELECT 1 FROM devops_parks WHERE resumed_at IS NULL')).length;
+    const before = await parks();
+
+    // an installed runtime DevOps does not use, with no box on this computer: reported, but nothing is parked
+    r.send('devops.state', {
+      grants: [],
+      boxes: [
+        { runtime, missing: null },
+        {
+          runtime: 'codex',
+          missing: 'The DevOps engineer cannot run on Codex on a Mac yet. Use Claude Code.',
+        },
+      ],
+    });
+    await r.barrier();
+    expect(await parks()).toBe(before);
+
+    // the old runner on a Mac: refused with the bubblewrap reason and parked
+    r.rejected(s1.shiftId, 'devops_blocked', {
+      detail:
+        'DevOps cannot work on this computer yet: bubblewrap is not installed (apt install bubblewrap).',
+      devopsBlocked: {
+        cause: 'box',
+        orgId: row.org_id,
+        agentId: row.agent_id,
+        missing: 'bubblewrap is not installed (apt install bubblewrap)',
+        command: 'guildwise-runner setup',
+      },
+    });
+    await until(
+      async () => (await q(`SELECT 1 FROM devops_parks WHERE resumed_at IS NULL AND cause='box'`))[0],
+      3000,
+      'box park',
+    );
+
+    // the updated runner reconnects and reports: its runtime's box works, the unused one still has none
+    r.send('devops.state', {
+      grants: [],
+      boxes: [
+        { runtime, missing: null },
+        {
+          runtime: 'codex',
+          missing: 'The DevOps engineer cannot run on Codex on a Mac yet. Use Claude Code.',
+        },
+      ],
+    });
+    await until(
+      async () =>
+        (await q(`SELECT 1 FROM devops_parks WHERE resumed_at IS NULL AND cause='box'`)).length === 0,
+      3000,
+      'resumed with no manual step',
     );
     expect(await q(`SELECT 1 FROM desk_items WHERE subkind='devops_parked' AND status='open'`)).toHaveLength(
       0,

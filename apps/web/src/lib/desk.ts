@@ -108,7 +108,7 @@ const SUBKIND_LABEL: Record<string, string> = {
   large_merge: 'Merge approval',
   requirement_gap: 'Requirement gap',
   repo_create: 'Create repository',
-  repo_create_failed: 'Repository not created',
+  repo_create_failed: 'Repository setup failed',
   release_failed: 'Release stopped',
   release_committed: 'Release prepared',
   budget_warning: 'Budget warning',
@@ -157,4 +157,51 @@ export function deskKindLabel(
   if (item.subkind && SUBKIND_LABEL[item.subkind]) return reword(SUBKIND_LABEL[item.subkind] as string);
   if (item.subkind) return titleCase(item.subkind);
   return reword(KIND_LABEL[item.kind] ?? titleCase(item.kind));
+}
+
+/** An answer choice of a question: the option id to send (null for a choice the item did not store) and the text. */
+export interface AnswerChoice {
+  id: string;
+  label: string;
+  description?: string;
+  /**
+   * The option id to send with the answer: a stored option, or a server answer choice that names one; null for a choice
+   * answered by its text only (use your own judgement).
+   */
+  optionId: string | null;
+  answer: string;
+}
+
+/**
+ * The answer choices of a question or escalation: its stored options, or, on an item that stored none (it waited
+ * before every question had choices), the server's answer choices, so no answer needs free text.
+ */
+export function answerChoicesOf(item: Pick<DeskItemDto, 'options' | 'decision'>): AnswerChoice[] {
+  if (item.options.length > 0)
+    return item.options.map((o) => ({
+      id: o.id,
+      label: o.label,
+      ...(o.description ? { description: o.description } : {}),
+      optionId: o.id,
+      answer: o.label,
+    }));
+  return (item.decision?.choices ?? []).flatMap((c) =>
+    c.effect.via === 'answer'
+      ? [
+          {
+            id: c.id,
+            label: c.label,
+            ...(c.description ? { description: c.description } : {}),
+            // the server accepts a choice whose answer names its option id (a card escalation's to_ba, cancel_card...)
+            optionId: c.effect.optionId ?? null,
+            answer: c.effect.text ?? c.label,
+          },
+        ]
+      : [],
+  );
+}
+
+/** The recommended choice id of an item: the server's decision first, then the asker's option. */
+export function recommendedChoiceIdOf(item: Pick<DeskItemDto, 'recommendation' | 'decision'>): string | null {
+  return item.decision?.recommended?.choiceId ?? item.recommendation ?? null;
 }

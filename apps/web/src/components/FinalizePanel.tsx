@@ -21,11 +21,14 @@ export function FinalizePanel({
   finalize,
   completionAction,
   canAct,
+  localCode = false,
 }: {
   cardId: string;
   finalize: Testing['finalize'];
   completionAction: StoredCompletionAction | null;
   canAct: boolean;
+  /** Code kept on a computer: no pull request choice. */
+  localCode?: boolean;
 }) {
   const run = useFinalizeCard(cardId);
   const expert = useExpertMode();
@@ -34,7 +37,8 @@ export function FinalizePanel({
   // `push_branch` is retired: a card that still shows it is finalized like the default.
   const live = (a: StoredCompletionAction | null | undefined): CompletionAction | null =>
     a === 'push_branch' ? null : (a ?? null);
-  const action: CompletionAction = picked ?? live(finalize.action) ?? live(completionAction) ?? 'pr';
+  const action: CompletionAction =
+    picked ?? live(finalize.action) ?? live(completionAction) ?? (localCode ? 'merge' : 'pr');
   const needsApproval = finalize.requiresApproval && action === 'merge';
   const deskItemId = run.data?.deskItemId ?? finalize.deskItemId;
   const state = run.data?.state ?? finalize.state;
@@ -57,7 +61,7 @@ export function FinalizePanel({
                 data-testid="finalize-action"
                 hint={COMPLETION_ACTION_LABELS[action].description}
               >
-                {ACTIONS.map((a) => (
+                {ACTIONS.filter((a) => !(localCode && a.value === 'pr')).map((a) => (
                   <option key={a.value} value={a.value}>
                     {a.label}
                   </option>

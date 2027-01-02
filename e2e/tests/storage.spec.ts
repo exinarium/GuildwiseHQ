@@ -86,14 +86,14 @@ test('add a local folder connection and connect it: the row shows Connected', as
   const add = page.getByTestId('storage-add-dialog');
   await add.getByLabel('Type').selectOption('local');
   await add.getByLabel('Display name').fill(LABEL);
-  await expect(add.getByLabel('Workstation')).toHaveValue(workstationId);
+  await expect(add.getByLabel('Computer')).toHaveValue(workstationId);
   await page.getByTestId('storage-add-next').click();
 
   // step 2: the folder path is sealed for the workstation
   const dialog = page.getByTestId('storage-connect-dialog');
   await expect(dialog).toBeVisible();
   await expect(page.getByTestId('storage-insecure-context')).toHaveCount(0);
-  await dialog.getByLabel('Folder on the workstation').fill(FOLDER);
+  await dialog.getByLabel('Folder on the computer').fill(FOLDER);
   await expect(page.getByTestId('storage-seal-connect')).toBeEnabled();
   await page.getByTestId('storage-seal-connect').click();
   // the dialog closes once the workstation answered "done"
@@ -188,7 +188,7 @@ async function addConnection(kind: string, label: string): Promise<string> {
   const add = page.getByTestId('storage-add-dialog');
   await add.getByLabel('Type').selectOption(kind);
   await add.getByLabel('Display name').fill(label);
-  await expect(add.getByLabel('Workstation')).toHaveValue(workstationId);
+  await expect(add.getByLabel('Computer')).toHaveValue(workstationId);
   await page.getByTestId('storage-add-next').click();
   await expect(page.getByTestId('storage-connect-dialog')).toBeVisible();
   const row = await waitFor(

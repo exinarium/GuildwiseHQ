@@ -5,6 +5,7 @@ import {
   missingNewVideoFiles,
   type ReleasePrepShift,
 } from '@aom/shared';
+import { withWorktreeHeld } from '../adapters/sandbox-placeholders.ts';
 import { git } from './git.ts';
 import { type BoundPostAs, commitEnv, identityErrorWire, requireCommitIdentity } from './identity.ts';
 import { recordTip } from './pushable-tips.ts';
@@ -46,10 +47,13 @@ export async function addPrepTaskWorktree(
 }
 
 export async function removePrepTaskWorktree(wt: PrepTaskWorktree): Promise<void> {
-  await withRepoLock(wt.repoPath, async () => {
-    await git(wt.repoPath, ['worktree', 'remove', '--force', wt.path]);
-    await git(wt.repoPath, ['worktree', 'prune']);
-  }).catch(() => undefined);
+  // held while it goes: the DevOps card fence takes this removal for the runner's own work
+  await withWorktreeHeld(wt.path, 'remove-prep', () =>
+    withRepoLock(wt.repoPath, async () => {
+      await git(wt.repoPath, ['worktree', 'remove', '--force', wt.path]);
+      await git(wt.repoPath, ['worktree', 'prune']);
+    }),
+  ).catch(() => undefined);
 }
 
 /** The files the shift changed: committed by the agent since the start, and left in the worktree. */

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
@@ -39,6 +39,22 @@ const SPEC = {
 };
 
 const json = async (r: { json(): Promise<any> }) => r.json();
+
+/** The stand-in of a shift on the guest's runner is demonstrably hanging (its attempt has been counted). */
+async function waitGuestHanging(shiftId: string): Promise<void> {
+  await waitFor(
+    `mock shift ${shiftId} hanging on the guest workstation`,
+    async () => {
+      try {
+        return readFileSync(join(GUEST_HOME, 'logs', 'shifts', `${shiftId}.jsonl`), 'utf8');
+      } catch {
+        return '';
+      }
+    },
+    (log) => log.includes('mock hanging'),
+    30_000,
+  );
+}
 
 async function pairUser(
   api: APIRequestContext,
@@ -140,7 +156,7 @@ test("AC6c: the member hires a project-scoped agent onto their own workstation f
   const form = guestPage.getByRole('form', { name: 'Hire agent' });
   await form.getByLabel('Role', { exact: true }).selectOption({ label: 'Builder' });
   await allowOnlyProject(form, 'SHR');
-  await form.getByLabel('Workstation').selectOption({ index: 0 });
+  await form.getByLabel('Computer').selectOption({ index: 0 });
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Name', { exact: true }).fill('Gia');
   await form.getByRole('button', { name: 'Hire', exact: true }).click();
@@ -198,6 +214,9 @@ test("AC6d: that agent claims any card of the project, including the owner's, an
     (r) => r[0]?.rework_round === 1 && r[0]?.status === 'running',
     120_000,
   );
+  const shiftId = (await q<{ id: string }>('SELECT claim_shift_id AS id FROM cards WHERE id=$1', [cardId]))[0]
+    ?.id;
+  await waitGuestHanging(shiftId ?? '');
   const row = (
     await q<{ ws: string; agent: string }>(
       `SELECT s.workstation_id AS ws, c.claimed_by_agent_id AS agent FROM cards c JOIN shifts s ON s.id = c.claim_shift_id WHERE c.id=$1`,
@@ -356,7 +375,7 @@ test("AC7b: re-homing onto the owner's workstation keeps name, history and the t
   await ownerPage.screenshot({ path: join(paths.vaults, 'sharing-needs-rehome.png') });
   await ownerPage.getByRole('button', { name: 'Re-home Gia' }).click();
   const form = ownerPage.getByRole('form', { name: 'Re-home agent' });
-  await form.getByLabel('Workstation').selectOption({ index: 0 });
+  await form.getByLabel('Computer').selectOption({ index: 0 });
   await form.getByLabel('Runtime').selectOption('mock');
   await form.getByLabel('Model').fill('mock');
   await form.getByRole('button', { name: 'Re-home', exact: true }).click();

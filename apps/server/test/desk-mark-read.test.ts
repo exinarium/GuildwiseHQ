@@ -6,6 +6,7 @@ import { badgeCountFor } from '../src/push/sender.ts';
 import { dismissOnlyCloses } from '../src/queries/desk.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { twoStoredOptions } from './helpers/questions.ts';
 import { seed } from './helpers/seed.ts';
 import { createWorld, ok, type World } from './helpers/world.ts';
 
@@ -36,6 +37,7 @@ async function raise(over: Record<string, unknown> = {}): Promise<string> {
         payload: {
           deskItemId,
           question: 'Which cache should we use?',
+          ...twoStoredOptions(),
           blocking: false,
           pinned: false,
           affectedCardIds: [],

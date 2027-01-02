@@ -97,7 +97,7 @@ export function PlacesPanel({
               </p>
               {target?.signing?.required && (
                 <p className="text-sm text-muted" data-testid={`place-signing-line-${p.key}`}>
-                  Runner: signed releases only, key {target.signing.keyId.slice(0, 8)}…
+                  Guildwise app: signed releases only, key {target.signing.keyId.slice(0, 8)}…
                 </p>
               )}
               {p.duplicateOf && (
@@ -173,7 +173,7 @@ export function PlacesPanel({
                       onClick={() => setSigningFor(p)}
                       data-testid={`place-signing-${p.key}`}
                     >
-                      Runner signing
+                      Guildwise app signing
                     </Button>
                   )}
                   <span className="ml-auto" />
@@ -194,6 +194,9 @@ export function PlacesPanel({
                     keys={target?.keys ?? []}
                     signInWorkstationId={
                       s.workstations.find((w) => w.id === p.workstationId && w.mine)?.id ?? null
+                    }
+                    signInWorkstationName={
+                      s.workstations.find((w) => w.id === p.workstationId && w.mine)?.name
                     }
                   />
                 </Disclosure>
@@ -216,7 +219,7 @@ export function PlacesPanel({
             Add a server
           </Button>
           <a
-            href="/workstations"
+            href="/settings/computers"
             className="inline-flex h-9 items-center justify-center gap-1 rounded-control border border-control bg-surface px-3 text-sm font-medium text-fg hover:bg-sunken [@media(pointer:coarse)]:h-11"
             data-testid="places-add-computer"
           >

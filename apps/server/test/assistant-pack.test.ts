@@ -3,19 +3,24 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ASSISTANT_ONLY_MARK,
   applyOpenSource,
   buildIndexPack,
+  buildTopicChunk,
   buildTopicFiles,
   INDEX_FILE,
   packDrift,
   parseArticle,
+  readArticles,
   TOPICS_DIR,
 } from '../src/assistant/pack-builder.ts';
 import { COST_ANSWER, publicSystemText, SYSTEM_RULES } from '../src/assistant/prompt.ts';
 import {
   approxTokens,
+  FORMERLY_LINE,
   fitChunk,
   loadTopics,
+  parseChunk,
   relevantHelpBlock,
   selectTopics,
   stem,
@@ -41,6 +46,27 @@ describe('the assistant knowledge, split by topic', () => {
     expect(all).toMatch(/customization and setup support/i);
     expect(all).not.toMatch(/unlimited plan/i);
     expect(all).not.toContain('from $5');
+  });
+
+  it('sends visitors only to help articles that exist: the facts name in-app articles, assistant-only topics are marked', () => {
+    const index = buildIndexPack();
+    const facts = index.slice(0, index.indexOf('<help_topics>'));
+    const topics = readArticles();
+    const inApp = new Set(topics.filter((t) => t.inApp).map((t) => t.title));
+    const quotedIn = (text: string) =>
+      [...text.matchAll(/"([^"]+)" help (?:article|topic)/g)].map((m) => m[1]);
+    const quoted = quotedIn(facts);
+    expect(quoted.length).toBeGreaterThan(0);
+    for (const title of [...quoted, ...quotedIn(Object.values(buildTopicFiles()).join('\n'))])
+      expect(inApp).toContain(title);
+    const assistantOnly = topics.filter((t) => !t.inApp);
+    expect(assistantOnly.map((t) => t.title)).toContain('Security and safety settings');
+    for (const t of assistantOnly) {
+      expect(facts).not.toContain(`"${t.title}"`);
+      expect(index).toContain(`- ${t.title} ${ASSISTANT_ONLY_MARK}`);
+    }
+    for (const t of topics.filter((x) => x.inApp))
+      expect(index).not.toContain(`- ${t.title} ${ASSISTANT_ONLY_MARK}`);
   });
 
   it('keeps the repository address out of the facts until the source is public', () => {
@@ -86,7 +112,7 @@ describe('the assistant knowledge, split by topic', () => {
 
   it('keeps every chunk small enough to attach: no topic is more than a quarter of the per-request budget alone', () => {
     const sizes = loadTopics().map((t) => approxTokens(t.text));
-    expect(loadTopics()).toHaveLength(41); // 1.10.0 added account-security
+    expect(loadTopics()).toHaveLength(46); // 1.10.0 added account-security; tools, integrations, phones-and-watches, the assistant-only security topic and private-space followed
     expect(Math.max(...sizes)).toBeLessThan(TOPIC_LIMITS.budgetTokens / 2);
     expect(sizes.reduce((a, b) => a + b, 0)).toBeGreaterThan(8000); // the whole help centre is still here, just not sent every time
   });
@@ -128,6 +154,34 @@ describe('choosing the topics of a question', () => {
     ['How do budgets and costs work?', 'budgets-and-costs'],
   ])('puts the right article first for: %s', (q, slug) => {
     expect(ask(q)[0]).toBe(slug);
+  });
+
+  it.each([
+    ['Where do I find the runner command?', 'workstations-and-installer'],
+    ['Does the sandbox keep agents away from my files?', 'private-space'],
+  ])('finds an article by its earlier name among the first two: %s', (q, slug) => {
+    expect(ask(q).slice(0, 2)).toContain(slug);
+  });
+
+  it('matches earlier names without attaching them: the line stays out of the topic text', () => {
+    const c = parseChunk('x', `### Title\nSummary.\n- Part: text.\n${FORMERLY_LINE}workstation, runner\n`);
+    expect(c.formerly).toEqual(['workstation', 'runner']);
+    expect(c.summary).toBe('Summary.');
+    expect(c.text).not.toContain(FORMERLY_LINE);
+    expect(c.text).not.toMatch(/workstation|runner/);
+    const t = loadTopics().find((x) => x.slug === 'workstations-and-installer');
+    expect(t?.formerly).toEqual(expect.arrayContaining(['workstation', 'runner', 'installer']));
+    expect(t?.text).not.toContain(FORMERLY_LINE);
+  });
+
+  it('reads the earlier names from the article front matter into the topic file', () => {
+    const a = parseArticle(
+      'x',
+      '---\ntitle: T\nsummary: S\nformerly: [workstation, runner]\norder: 3\n---\n## One\n\nHi.\n',
+    );
+    expect(a.formerly).toEqual(['workstation', 'runner']);
+    expect(buildTopicChunk(a).trimEnd().split('\n').at(-1)).toBe(`${FORMERLY_LINE}workstation, runner`);
+    expect(buildTopicChunk({ ...a, formerly: [] })).not.toContain(FORMERLY_LINE);
   });
 
   it('finds the installer article among the first two for an installer question', () => {

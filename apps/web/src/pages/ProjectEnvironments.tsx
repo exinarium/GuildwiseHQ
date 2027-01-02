@@ -4,7 +4,7 @@ import { Cloud, Plus, ScanSearch } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useDelivery, useInspectRecipe, useSetDeliveryMode } from '../api/queries/delivery.ts';
-import { useSetupState, useStartDeployScan } from '../api/queries/deploy-setup.ts';
+import { useSaveAgain, useSetupState, useStartDeployScan } from '../api/queries/deploy-setup.ts';
 import {
   useEnvStatus,
   usePlacesApi,
@@ -12,7 +12,9 @@ import {
   useUnmodelledFiles,
 } from '../api/queries/environments.ts';
 import { useProjects } from '../api/queries/projects.ts';
+import { useRecipeFiles } from '../api/queries/recipe-review.ts';
 import { useRunPlanOverview, useStartScan } from '../api/queries/run-plan.ts';
+import { ComputerWaitNotice } from '../components/ComputerWaitNotice.tsx';
 import { CiChecksBlock } from '../components/delivery/CiChecksBlock.tsx';
 import { AdvancedSetup } from '../components/delivery/setup/AdvancedSetup.tsx';
 import { AddServerDialog } from '../components/environments/AddPlaceDialogs.tsx';
@@ -29,6 +31,7 @@ import {
   roleOf,
 } from '../components/environments/model.ts';
 import { PlacesPanel } from '../components/environments/PlacesPanel.tsx';
+import { RecipeEnvCard } from '../components/environments/RecipeEnvCard.tsx';
 import { CleanUpDialog } from '../components/environments/RemoveDialogs.tsx';
 import { RulesSection } from '../components/environments/RulesSection.tsx';
 import { ScanReviewDialog } from '../components/environments/ScanReviewDialog.tsx';
@@ -94,6 +97,7 @@ function EnvironmentsBody({
   const run = useRunPlanOverview(projectId);
   const scanDeploy = useStartDeployScan(projectId);
   const scanRun = useStartScan(projectId);
+  const saveAgain = useSaveAgain(projectId);
   const inspect = useInspectRecipe(projectId);
   const toast = useToast();
   const setMode = useSetDeliveryMode(projectId);
@@ -131,14 +135,19 @@ function EnvironmentsBody({
     next.delete('commit');
     setParams(next, { replace: true });
   }, [params, setParams]);
-  // the address may end in an anchor (#places, #start-steps)
+  // the address may end in an anchor (#places, #start-steps, #run-technical: a folded section is opened)
   useEffect(() => {
     if (!s) return;
     const id = window.location.hash.slice(1);
-    if (id) document.getElementById(id)?.scrollIntoView({ block: 'start' });
+    const el = id ? document.getElementById(id) : null;
+    if (el instanceof HTMLDetailsElement) el.open = true;
+    el?.scrollIntoView({ block: 'start' });
   }, [s]);
 
   const items = useMemo(() => (s ? allEnvironments(s) : []), [s]);
+  // a recipe written by hand (no setup.json): one card per environment of recipe.yaml, read once for all cards
+  const handRecipe = s?.current.custom ? (delivery.data?.recipe ?? null) : null;
+  const recipeFiles = useRecipeFiles(projectId, handRecipe?.present ? handRecipe.observedHash : null);
   if (q.isPending)
     return (
       <div className="mx-auto max-w-4xl">
@@ -162,12 +171,17 @@ function EnvironmentsBody({
   const statusOf = (name: string) => status.data?.find((x) => x.env === name);
   const noneCan = s.workstations.length > 0 && s.workstations.every((w) => !w.canProbe);
   const dirty = !!s.draft?.setup && JSON.stringify(s.draft.setup) !== JSON.stringify(s.current.setup);
+  // a save the computer holds, cannot take or refused: the notice says what to do (instead of a bare spinner)
+  const publishWaitShown =
+    !!s.publish?.wait &&
+    ['held', 'not_connected', 'no_answer', 'refused', 'expired'].includes(s.publish.wait.state);
   const questions = s.proposal?.proposal.questions ?? [];
   const blocking = blockingQuestions(questions);
   const empty = items.length === 0 && !s.current.custom;
   const unmodelledFiles = unmodelled.data ?? [];
   const oldCount = (s.draft && dirty ? 1 : 0) + unmodelledFiles.length;
   const recipe = delivery.data?.recipe;
+  const handEnvs = handRecipe?.present ? (handRecipe.recipe?.environments ?? []) : [];
   const liveEnvs = items.filter(
     (i) =>
       roleOf(
@@ -392,7 +406,19 @@ function EnvironmentsBody({
           in the project yet.
         </Callout>
       )}
-      {s.publish?.status === 'failed' && (
+      {s.publish?.wait && publishWaitShown && (
+        <ComputerWaitNotice
+          wait={s.publish.wait}
+          testId="setup-publish-wait"
+          onSaveAgain={
+            s.canEdit && s.draft && s.publish.wait.state !== 'held'
+              ? () => void saveAgain.run(s.draft?.setup).catch(() => undefined)
+              : undefined
+          }
+          saveAgainBusy={saveAgain.isPending}
+        />
+      )}
+      {s.publish?.status === 'failed' && !publishWaitShown && (
         <Callout
           tone="danger"
           title="The last save did not work"
@@ -402,7 +428,7 @@ function EnvironmentsBody({
           {s.publish.error}
         </Callout>
       )}
-      {s.publish?.status === 'pending' && (
+      {s.publish?.status === 'pending' && !publishWaitShown && (
         <Callout
           tone="info"
           title="Saving to the project's files"
@@ -487,28 +513,52 @@ function EnvironmentsBody({
         </h2>
         <ul className="flex flex-col gap-3" data-testid="setup-envs">
           <TestCopiesCard projectId={projectId} canEdit={s.canEdit} />
-          {items.map(({ env, draft }) => (
-            <EnvironmentCard
-              key={env.name}
+          {handEnvs.map((e) => (
+            <RecipeEnvCard
+              key={`recipe-${e.name}`}
               projectId={projectId}
-              s={s}
-              env={env}
-              draft={draft}
-              places={places}
-              status={statusOf(env.name)}
-              hasPlan={hasPlan}
-              labelOf={labelOf}
-              changesSinceApproval={recipe?.changes ?? []}
-              onAdvanced={() => setAdvanced(true)}
-              onAnswer={() => setReviewing(true)}
-              openRelease={openRelease?.env === env.name ? { commit: openRelease.commit } : undefined}
+              env={e}
+              allEnvs={handEnvs.map((x) => x.name)}
+              status={statusOf(e.name)}
+              observedHash={s.current.observedHash}
+              approvedHash={s.current.approvedHash}
+              lint={s.current.lint}
+              dryRunMissing={s.current.dryRunMissing ?? []}
+              changes={recipe?.changes ?? []}
+              releasesOn={releasesOn}
+              live={
+                !!delivery.data?.environments
+                  .find((x) => x.name === e.name)
+                  ?.targets.some((t) => t.production)
+              }
+              files={recipeFiles}
+              viewer={{ canApprove: s.canApprove, canEdit: s.canEdit, canRelease: !!s.canRelease }}
             />
           ))}
+          {items
+            .filter(({ env }) => !handEnvs.some((h) => h.name === env.name))
+            .map(({ env, draft }) => (
+              <EnvironmentCard
+                key={env.name}
+                projectId={projectId}
+                s={s}
+                env={env}
+                draft={draft}
+                places={places}
+                status={statusOf(env.name)}
+                hasPlan={hasPlan}
+                labelOf={labelOf}
+                changesSinceApproval={recipe?.changes ?? []}
+                onAdvanced={() => setAdvanced(true)}
+                onAnswer={() => setReviewing(true)}
+                openRelease={openRelease?.env === env.name ? { commit: openRelease.commit } : undefined}
+              />
+            ))}
         </ul>
         {s.current.custom && (
           <Callout tone="info" title="These steps are a script" data-testid="setup-custom">
-            The deploy files were written by hand or by DevOps, so they are shown as scripts. Let DevOps turn
-            them into guided steps, or open the technical details.
+            These environments run scripts written by hand. Review each one below, try it with a dry run and
+            approve the version. DevOps can also turn them into guided steps.
           </Callout>
         )}
         {s.canEdit && (

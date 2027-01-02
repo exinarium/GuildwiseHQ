@@ -81,7 +81,7 @@ export async function loadDemoScenario(ctx: Ctx, app: FastifyInstance, orgId: st
   if (!ws)
     throw conflict(
       'simulation_workstation_missing',
-      `the simulated workstation is not available${sim.status(orgId).detail ? `: ${sim.status(orgId).detail}` : ''}`,
+      `the simulated computer is not available${sim.status(orgId).detail ? `: ${sim.status(orgId).detail}` : ''}`,
     );
 
   const { token } = await createSession(ctx, org.owner_user_id, { userAgent: 'demo-scenario' }, 'demo');

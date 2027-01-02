@@ -11,27 +11,24 @@ import { ceoStatus, jsonRes, meFor, stubApi, U } from './ceo-fixtures.tsx';
 afterEach(() => vi.unstubAllGlobals());
 
 describe('navigation', () => {
-  const ids = (canManage: boolean) =>
-    buildNav({ projectKey: null, canManage }).sections.flatMap((s) => s.items.map((i) => i.id));
+  const ids = (canManage: boolean) => buildNav({ projectKey: null, canManage }).moved.map((i) => i.id);
   it('lists the CEO page under Organization for Owners and Admins only', () => {
     expect(ids(true)).toContain('ceo');
     expect(ids(false)).not.toContain('ceo');
-    const org = buildNav({ projectKey: null, canManage: true }).sections.find(
-      (s) => s.label === 'Organization',
+    const org = buildNav({ projectKey: null, canManage: true }).moved.filter(
+      (m) => m.group === 'organization',
     );
-    expect(org?.items.find((i) => i.id === 'ceo')?.to).toBe('/org/ceo');
+    expect(org.find((i) => i.id === 'ceo')?.to).toBe('/org/ceo');
   });
   it('keeps Roles & workflows from lighting up on the CEO page', () => {
-    const org = buildNav({ projectKey: null, canManage: true }).sections.find(
-      (s) => s.label === 'Organization',
-    );
-    const roles = org?.items.find((i) => i.id === 'org');
+    const roles = buildNav({ projectKey: null, canManage: true }).moved.find((i) => i.id === 'org');
     expect(roles?.match?.('/org')).toBe(true);
     expect(roles?.match?.('/org/ceo')).toBe(false);
   });
   it('highlights only the current entry on a project page: Board stays dark on Backlog, Environments and Research', () => {
-    const work =
-      buildNav({ projectKey: 'SHOP', hasResearch: true, hasEnvironments: true }).sections[0]?.items ?? [];
+    const work = buildNav({ projectKey: 'SHOP', hasResearch: true, hasEnvironments: true }).moved.filter(
+      (m) => m.project,
+    );
     const lit = (path: string) => work.filter((e) => e.match?.(path)).map((e) => e.id);
     expect(lit('/p/SHOP/board')).toEqual(['board']);
     expect(lit('/cards/SHOP-3')).toEqual(['board']);
@@ -44,13 +41,13 @@ describe('navigation', () => {
     expect(lit('/p/SHOP/feed')).toEqual(['board']);
   });
   it("highlights only Integrations on a workstation's Integrations page, and Workstations elsewhere under it", () => {
-    const { sections, footer } = buildNav({ projectKey: 'SHOP', canManage: true });
-    const all = [...sections.flatMap((s) => s.items), ...footer];
+    // the pages on Settings > More pages (Settings itself lights up on all of them)
+    const all = buildNav({ projectKey: 'SHOP', canManage: true }).moved;
     const lit = (path: string) => all.filter((e) => isActive(e, path)).map((e) => e.id);
-    expect(lit('/workstations/w1/integrations')).toEqual(['integrations']);
+    expect(lit('/settings/computers/w1/integrations')).toEqual(['integrations']);
     expect(lit('/integrations')).toEqual(['integrations']);
-    expect(lit('/workstations')).toEqual(['workstations']);
-    expect(lit('/workstations/w1')).toEqual(['workstations']);
+    expect(lit('/settings/computers')).toEqual(['workstations']);
+    expect(lit('/settings/computers/w1')).toEqual(['workstations']);
   });
 });
 
@@ -213,7 +210,7 @@ describe('the agents page and the CEO', () => {
     const calls = mountAgents();
     const una = await screen.findByTestId('agent-Una');
     const badge = await within(una).findByTestId('agent-paused');
-    expect(badge).toHaveTextContent('Paused by the CEO');
+    expect(badge).toHaveTextContent('Paused by Cora');
     expect(badge).toHaveAttribute('title', 'looping on TOY-4');
     await userEvent.click(within(una).getByRole('button', { name: 'Resume Una' }));
     await waitFor(() =>
@@ -230,7 +227,7 @@ describe('the agents page and the CEO', () => {
     mountAgents();
     const cora = await screen.findByTestId('agent-Cora');
     expect(within(cora).queryByRole('button', { name: 'Fire Cora' })).toBeNull();
-    expect(within(cora).getByRole('link', { name: 'Manage on the CEO page' })).toHaveAttribute(
+    expect(within(cora).getByRole('link', { name: "Manage on Cora's page" })).toHaveAttribute(
       'href',
       '/org/ceo',
     );

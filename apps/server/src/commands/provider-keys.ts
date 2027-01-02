@@ -6,6 +6,7 @@ import {
   CLAUDE_MAIN_SWAP_CAPABILITY,
   DIRECT_MODEL_CAPABILITY,
   DIRECT_RUNTIME,
+  type LocalEndpointSetting,
   normalizePrivateEndpoints,
   PRIVATE_ENDPOINTS_CAPABILITY,
   PROVIDER_ACCOUNTS_CAPABILITY,
@@ -23,6 +24,8 @@ import { visibleProjectIds } from '../authz/scope.ts';
 import type { Ctx } from '../context.ts';
 import { exec, one, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
+import { agentScope } from '../dispatcher/accounts.ts';
+import { reportedEndpoints } from '../dispatcher/endpoint-load.ts';
 import { conflict, notFound, unprocessable } from '../errors.ts';
 import { enqueueRunnerCommand } from '../runner-gateway/commands-queue.ts';
 import { providersOf, runtimeReports } from '../sessions/offer.ts';
@@ -55,7 +58,7 @@ async function ownWorkstation(
     id,
     user.id,
   ]);
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   void ctx;
 }
 
@@ -71,7 +74,10 @@ export async function setProviderKey(
     if (body.account) await requireAccountsRunner(tx, workstationId);
     const k = await one(tx, 'SELECT key_id FROM workstation_keys WHERE workstation_id=$1', [workstationId]);
     if (!k || k.key_id !== body.keyId)
-      throw conflict('sudo_key_changed', "the runner's key changed: reload the page and enter the key again");
+      throw conflict(
+        'sudo_key_changed',
+        "the Guildwise app's key changed: reload the page and enter the key again",
+      );
     // Bedrock, Vertex and a gateway (Claude Code backends) need a runner that knows them; a direct provider needs the direct-model adapter.
     // Every key is sealed bound to its purpose (`h2`): a runner that cannot open that form is told to update.
     const backend = (BACKEND_IDS as readonly string[]).includes(provider);
@@ -88,8 +94,8 @@ export async function setProviderKey(
       throw unprocessable(
         'runner_too_old',
         backend
-          ? 'update the runner on this workstation to use Amazon Bedrock, Google Vertex AI or a gateway with Claude Code'
-          : 'update the runner on this workstation to use direct API models',
+          ? 'update the Guildwise app on this computer to use Amazon Bedrock, Google Vertex AI or a gateway with Claude Code'
+          : 'update the Guildwise app on this computer to use direct API models',
       );
     // One key per provider (and account) is pending at a time.
     await exec(
@@ -140,7 +146,10 @@ export async function setPrivateEndpoints(
       [workstationId, PRIVATE_ENDPOINTS_CAPABILITY],
     );
     if (!caps?.ok)
-      throw unprocessable('runner_too_old', 'update the runner on this workstation to use private endpoints');
+      throw unprocessable(
+        'runner_too_old',
+        'update the Guildwise app on this computer to use private endpoints',
+      );
     // the newest list replaces one that has not been delivered yet
     await exec(
       tx,
@@ -152,6 +161,47 @@ export async function setPrivateEndpoints(
   });
   deliver(ctx, [workstationId]);
   return n.entries;
+}
+
+/**
+ * The owner's setting for one local model endpoint of the workstation: how many shifts run on it at once (the dispatcher holds the
+ * rest in the queue) and the context window entered by hand when the endpoint reports none. Event sourced and read by the
+ * dispatcher, so it applies at once, even while the workstation is offline. The endpoint must be one its runner reported.
+ */
+export async function setLocalEndpointSettings(
+  ctx: Ctx,
+  user: AuthSession['user'],
+  workstationId: string,
+  body: LocalEndpointSetting,
+): Promise<void> {
+  await withAppendTx(ctx.pool, async (tx) => {
+    await ownWorkstation(ctx, tx, user, workstationId);
+    const ws = await one(tx, 'SELECT runtimes FROM workstations WHERE id=$1', [workstationId]);
+    if (!reportedEndpoints(ws?.runtimes).some((e) => e.endpoint === body.endpoint))
+      throw unprocessable('unknown_endpoint', 'this computer does not report that local model endpoint');
+    await ctx.store.append(
+      [
+        {
+          streamId: streamId.workstation(workstationId),
+          event: {
+            type: 'WorkstationEndpointSettingsSet',
+            payload: {
+              workstationId,
+              endpoint: body.endpoint,
+              maxShifts: body.maxShifts,
+              contextTokens: body.contextTokens,
+              changedBy: user.id,
+            },
+          },
+          actor: userActor(user.id),
+          scope: userScope(user.id),
+        },
+      ],
+      { tx },
+    );
+  });
+  // a raised limit starts the waiting cards at once
+  ctx.services.dispatcher.trigger();
 }
 
 export async function clearProviderKey(
@@ -201,7 +251,7 @@ export async function applyProviderKeyResult(
       ? { error: parsed.error }
       : ok
         ? {}
-        : { error: 'the workstation could not store the key' }),
+        : { error: 'the computer could not store the key' }),
     ...(parsed?.warning ? { warning: parsed.warning } : {}),
     at: ctx.clock.now(),
   });
@@ -217,7 +267,7 @@ export async function workstationProviders(
     `SELECT id, connected FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const caps = await one(
     ctx.pool,
     'SELECT $2 = ANY(capabilities) AS ok FROM workstation_capabilities WHERE workstation_id=$1',
@@ -260,7 +310,7 @@ async function requireAccountsRunner(db: Parameters<typeof one>[0], workstationI
   if (!c?.ok)
     throw unprocessable(
       'runner_too_old',
-      'update the runner on this workstation to use named accounts (0.1.58 or newer)',
+      'update the Guildwise app on this computer to use named accounts (0.1.58 or newer)',
     );
 }
 
@@ -289,7 +339,7 @@ export async function promoteAccount(
       if (!c?.ok)
         throw unprocessable(
           'runner_too_old',
-          'update the runner on this workstation (0.1.60 or newer) to swap the main Claude account',
+          'update the Guildwise app on this computer (0.1.60 or newer) to swap the main Claude account',
         );
     }
     // One at a time per workstation: a second click (or a second tab) while one is on its way would swap the accounts back.
@@ -309,7 +359,7 @@ export async function promoteAccount(
     if (waiting)
       throw conflict(
         'promote_pending',
-        'a swap is already on its way to this workstation: wait for its answer before asking again',
+        'a swap is already on its way to this computer: wait for its answer before asking again',
       );
     // the runner applies each nonce once (a command delivered twice does not swap twice)
     await enqueueRunnerCommand(tx, workstationId, 'provider.account.promote', {
@@ -336,8 +386,31 @@ export function applyPromoteResult(
     ok: good,
     ...(good
       ? {}
-      : { error: typeof r.error === 'string' ? r.error.slice(0, 300) : 'the workstation could not do it' }),
+      : { error: typeof r.error === 'string' ? r.error.slice(0, 300) : 'the computer could not do it' }),
     at: ctx.clock.now(),
+  });
+}
+
+export interface MainAccountAgentRow {
+  id: string;
+  name: string;
+  runtime: string;
+  model: string | null;
+  runtimes: unknown;
+}
+
+/** The login scopes whose main account the page can sign out (the confirmation names the agents that use it). */
+const MAIN_SIGN_OUT_SCOPES = new Set(['codex', 'gemini']);
+
+/** Agents whose shifts spend a Codex or Gemini login: each uses the main account at least for chats. */
+export function mainAccountAgentsOf(
+  agents: MainAccountAgentRow[],
+): Array<{ scope: string; agentId: string; name: string }> {
+  return agents.flatMap((a) => {
+    const scope = agentScope({ runtime: a.runtime, model: a.model ?? '', runtimes: a.runtimes });
+    return scope && MAIN_SIGN_OUT_SCOPES.has(scope)
+      ? [{ scope, agentId: a.id, name: a.name.slice(0, 120) }]
+      : [];
   });
 }
 
@@ -359,7 +432,7 @@ export async function workstationAiRuntimes(
     `SELECT id, runtimes, runner_version FROM workstations WHERE id=$1 AND user_id=$2 AND status='active'`,
     [workstationId, user.id],
   );
-  if (!ws) throw notFound('workstation not found');
+  if (!ws) throw notFound('computer not found');
   const caps = await one(
     ctx.pool,
     'SELECT capabilities FROM workstation_capabilities WHERE workstation_id=$1',
@@ -379,9 +452,19 @@ export async function workstationAiRuntimes(
       ORDER BY p.key, ppa.scope LIMIT 200`,
     [await visibleProjectIds(ctx.pool, user.id)],
   );
+  const agents = await rows(
+    ctx.pool,
+    `SELECT a.id, a.name, a.runtime, a.model, ws.runtimes
+       FROM agents a JOIN workstations ws ON ws.id = a.workstation_id
+      WHERE a.workstation_id = $1 AND a.status = 'active'
+        AND EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = a.org_id AND om.user_id = $2 AND om.status = 'active')
+      ORDER BY a.name LIMIT 200`,
+    [workstationId, user.id],
+  );
   return {
     workstationId,
     online: ctx.services.runners.isOnline(workstationId),
+    mainAccountAgents: mainAccountAgentsOf(agents as MainAccountAgentRow[]),
     shareAccounts: shared?.share_accounts === true,
     pinnedProjects: pinned.map((r) => ({
       scope: r.scope as string,

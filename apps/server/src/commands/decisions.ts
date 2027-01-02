@@ -7,6 +7,7 @@ import {
 import type { Ctx } from '../context.ts';
 import { one, type Queryable, rows } from '../db/sql.ts';
 import type { StoredEvent } from '../eventstore/types.ts';
+import { apiKeyLabel } from '../runner-gateway/brief.ts';
 import { enqueueVaultWrite, vaultForProject } from './vaults.ts';
 
 export interface DecisionRecord {
@@ -22,6 +23,8 @@ export interface DecisionRecord {
   ledgerEntryId?: string;
   answeredAt: Date;
   answeredBy?: string;
+  /** Written through a public API key (its label): the file marks the answer as outside content. */
+  outsideLabel?: string;
 }
 
 /**
@@ -265,9 +268,11 @@ export function registerDecisionHook(ctx: Ctx): () => void {
         ctx.pool,
         `SELECT d.project_id, d.card_id, d.title, d.body, d.options, d.asked_by_role, c.ref AS card_ref,
                 a.name AS agent_name, u.display_name AS answered_by_name,
-                l.scope AS ledger_scope, l.vault_path AS ledger_path
+                l.scope AS ledger_scope, l.vault_path AS ledger_path, l.outside AS ledger_outside,
+                k.name AS outside_key_name
            FROM desk_items d LEFT JOIN cards c ON c.id = d.card_id LEFT JOIN agents a ON a.id = d.asked_by_agent_id
            LEFT JOIN users u ON u.id = $2 LEFT JOIN ledger_entries l ON l.id = $3
+           LEFT JOIN org_api_keys k ON k.id = NULLIF(l.outside->>'keyId', '')::uuid
           WHERE d.id = $1`,
         [p.deskItemId, p.answeredBy.userId ?? null, p.ledgerEntryId],
       );
@@ -290,6 +295,7 @@ export function registerDecisionHook(ctx: Ctx): () => void {
         answeredAt: e.createdAt,
         answeredBy: item.answered_by_name ?? undefined,
         ...(item.ledger_path ? { path: item.ledger_path } : {}),
+        ...(item.ledger_outside ? { outsideLabel: apiKeyLabel(item.outside_key_name) } : {}),
       });
     } catch (err) {
       ctx.log.warn({ err }, 'vault write hook failed');

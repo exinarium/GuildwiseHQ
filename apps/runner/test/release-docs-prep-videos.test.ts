@@ -203,7 +203,7 @@ describe('release.docs_prep videos: plan', () => {
     expect(r.files).toEqual([]);
   });
 
-  it("fails with 'voice unavailable' when the workstation selects another voice", async () => {
+  it("fails with 'voice unavailable' when the computer selects another voice", async () => {
     process.env.AOM_PREP_VIDEO_PROBE = JSON.stringify({
       available: true,
       label: 'Piper en_GB-cori-high',
@@ -212,7 +212,7 @@ describe('release.docs_prep videos: plan', () => {
     const s = setup({ 'apps/web/src/pages/Backlog.tsx': 'v2\n' });
     const r = await run(s);
     expect(r.state).toBe('failed');
-    expect(r.error).toContain('voice unavailable: the workstation');
+    expect(r.error).toContain("voice unavailable: the computer's environment selects");
   });
 
   it('fails when ffmpeg is missing', async () => {

@@ -1,9 +1,11 @@
+import { DEFAULT_CEO_NAME, withCeoName } from '@aom/shared';
 import * as RadixDialog from '@radix-ui/react-dialog';
 import { Command } from 'cmdk';
 import {
   CornerDownLeft,
   FileText,
   FolderKanban,
+  FolderPlus,
   GraduationCap,
   HelpCircle,
   Inbox,
@@ -15,6 +17,7 @@ import {
   Moon,
   PlusCircle,
   Search,
+  Sparkles,
   Sun,
   Wrench,
 } from 'lucide-react';
@@ -22,18 +25,30 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useAgents } from '../../api/queries/agents.ts';
 import { useMe } from '../../api/queries/auth.ts';
+import { useCeoChat } from '../../api/queries/ceo.ts';
 import { useDesk } from '../../api/queries/desk.ts';
 import { useCardSearch } from '../../api/queries/search.ts';
 import { canUseIntake } from '../../lib/intake.ts';
+import { openCeoChat } from '../../lib/openCeoChat.ts';
 import { useTheme } from '../../lib/useTheme.ts';
+import { useCeoName } from '../ceo/useCeoName.ts';
 import { AgentAvatar } from '../Face.tsx';
-import type { NavSection } from '../shell/nav-config.ts';
+import { NEW_PROJECT_PATH } from '../home/words.ts';
+import { MOVED_GROUP_LABEL, type MovedEntry, type NavSection } from '../shell/nav-config.ts';
 import { useTour } from '../tour/TourContext.tsx';
 import { cx } from '../ui/cx.ts';
 
 export interface PaletteContext {
   sections: NavSection[];
   footer: NavSection['items'];
+  /** The pages that are not in the main menu (Settings > More pages). */
+  moved?: MovedEntry[];
+  /** The Owner's chat with the CEO (Ada), when the Owner has one. */
+  ada?: { to: string };
+  /** The Owner's CEO when it can chat now: typed text can be sent to it ("Ask <name>: <text>"). */
+  askCeo?: { name: string };
+  /** Owner or Admin: offer New project. */
+  canCreateProject?: boolean;
   projects: Array<{ id: string; key: string; name: string }>;
   projectKey: string | null;
   onChat: () => void;
@@ -77,6 +92,9 @@ function Item({
   );
 }
 
+/** The value of the "Ask <CEO>: <text>" item: a fixed sentinel, so it stays selected while the person types. */
+const ASK_CEO_VALUE = 'ask-ceo';
+
 const GroupHeading = ({ children }: { children: ReactNode }) => (
   <span className="px-3 pt-2 pb-1 text-xs font-semibold tracking-wide text-subtle uppercase">{children}</span>
 );
@@ -85,6 +103,7 @@ const GroupHeading = ({ children }: { children: ReactNode }) => (
 function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void }) {
   const nav = useNavigate();
   const me = useMe();
+  const ceoName = useCeoName();
   const tour = useTour();
   const [query, setQuery] = useState('');
   const [theme, setTheme] = useTheme();
@@ -108,12 +127,27 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
   };
   const dark = document.documentElement.dataset.theme === 'dark';
 
+  const askCeo = useCeoChat();
+  const showAsk = !!ctx.askCeo && query.trim() !== '';
+  const ask = () => {
+    if (askCeo.isPending) return;
+    // The palette stays open until the chat is known, so this callback still runs.
+    askCeo.mutate(undefined, {
+      onSuccess: (c) => {
+        close();
+        openCeoChat(nav, c.threadId, { prefill: query });
+      },
+    });
+  };
+
   return (
     <Command
       label="Command palette"
       loop
       className="flex max-h-[min(30rem,70dvh)] flex-col"
       filter={(value, search, keywords) => {
+        // The Ask item always passes and sorts above every other result (those score 1 or 0).
+        if (value === ASK_CEO_VALUE) return search.trim() ? 2 : 0;
         const hay = `${value} ${(keywords ?? []).join(' ')}`.toLowerCase();
         const words = search.toLowerCase().split(/\s+/).filter(Boolean);
         return words.every((w) => hay.includes(w)) ? 1 : 0;
@@ -133,6 +167,18 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
         />
       </div>
       <Command.List className="min-h-0 flex-1 overflow-y-auto p-2">
+        {showAsk && ctx.askCeo && (
+          <Command.Group>
+            <Item
+              value={ASK_CEO_VALUE}
+              icon={Sparkles}
+              hint={askCeo.isPending ? 'Opening…' : undefined}
+              onSelect={ask}
+            >
+              {`Ask ${ctx.askCeo.name}: ${query}`}
+            </Item>
+          </Command.Group>
+        )}
         <Command.Empty className="px-3 py-8 text-center text-sm text-subtle">
           {debounced.trim().length >= 2 && cards.isFetching ? 'Searching…' : 'Nothing matches.'}
         </Command.Empty>
@@ -147,6 +193,16 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
           >
             New card
           </Item>
+          {ctx.canCreateProject && (
+            <Item
+              value="action new project"
+              keywords={['create', 'add', 'project', 'start']}
+              icon={FolderPlus}
+              onSelect={go(NEW_PROJECT_PATH)}
+            >
+              New project
+            </Item>
+          )}
           {canUseIntake(me.data?.activeOrg) && (
             <Item
               value="action start intake"
@@ -242,10 +298,38 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
         </Command.Group>
 
         <Command.Group heading={<GroupHeading>Pages</GroupHeading>}>
-          {[...ctx.sections.flatMap((s) => s.items), ...ctx.footer]
+          {[...ctx.sections.flatMap((s) => s.items), ...ctx.footer].map((e) => (
+            <Item
+              key={e.id}
+              value={`page ${e.id} ${e.label}`}
+              keywords={e.aliases ?? []}
+              icon={e.icon}
+              onSelect={go(e.to)}
+            >
+              {e.label}
+            </Item>
+          ))}
+          {ctx.ada && (
+            <Item
+              value="page ada"
+              keywords={['CEO', 'chief of staff', 'chat']}
+              icon={Sparkles}
+              onSelect={go(ctx.ada.to)}
+            >
+              {withCeoName('Ada', ceoName)}
+            </Item>
+          )}
+          {(ctx.moved ?? [])
             .filter((e) => e.id !== 'help')
             .map((e) => (
-              <Item key={e.id} value={`page ${e.label}`} icon={e.icon} onSelect={go(e.to)}>
+              <Item
+                key={e.id}
+                value={`page ${e.id} ${e.label}`}
+                keywords={[...(e.aliases ?? []), MOVED_GROUP_LABEL[e.group]]}
+                icon={e.icon}
+                hint={e.project ? ctx.projectKey : 'Settings'}
+                onSelect={go(e.to)}
+              >
                 {e.label}
               </Item>
             ))}
@@ -285,7 +369,7 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
         )}
 
         {(agents.data?.length ?? 0) > 0 && (
-          <Command.Group heading={<GroupHeading>Agents</GroupHeading>}>
+          <Command.Group heading={<GroupHeading>Team</GroupHeading>}>
             {agents.data
               ?.filter((a) => a.status !== 'retired')
               .map((a) => (
@@ -310,7 +394,7 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
                 value={`desk ${d.title} ${d.kind}`}
                 icon={Inbox}
                 hint={d.blocking ? `${d.kind} · blocking` : d.kind}
-                onSelect={go(`/desk#${d.id}`)}
+                onSelect={go(`/desk/${d.id}`)}
               >
                 {d.title}
               </Item>
@@ -318,6 +402,11 @@ function PaletteBody({ ctx, close }: { ctx: PaletteContext; close: () => void })
           </Command.Group>
         )}
       </Command.List>
+      {askCeo.isError && (
+        <p role="alert" className="border-t border-line px-4 py-2 text-xs text-danger">
+          Could not open the chat with {ctx.askCeo?.name ?? DEFAULT_CEO_NAME}. Try again.
+        </p>
+      )}
       <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2 text-xs text-subtle">
         <span className="inline-flex items-center gap-1.5">
           <HelpCircle aria-hidden="true" className="size-3.5" />

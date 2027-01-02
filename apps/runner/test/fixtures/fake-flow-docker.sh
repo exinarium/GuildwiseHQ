@@ -13,7 +13,9 @@
 # several rebuilt services: fail-build-<service> (a compose build of that service fails), fail-load-<text> (loading an image whose
 # name contains <text> fails), fail-push-<text> and fail-pull-<text> (pushing or pulling an image whose name contains <text>
 # fails, on the side whose state folder has the file), exited-<service> and unhealthy-<service> (the container of that service shows "exited, code 1" or
-# an unhealthy Docker health status while it runs an image whose name contains the text inside that file).
+# an unhealthy Docker health status while it runs an image whose name contains the text inside that file). `inspect --format`
+# answers State.Status (image|status|exit code|health), State.Running (true, or false when exited-<service> matches as above),
+# the compose Labels, and otherwise the image.
 S="${FAKE_STATE:-/var/fakedocker}"
 # a fake ssh runs the "server" side with FAKE_SIDE=remote: that side has its own state folder
 [ "${FAKE_SIDE:-}" = remote ] && S="${FAKE_STATE_REMOTE:-$S}"
@@ -136,6 +138,11 @@ case "$cmd" in
             [ -f "$S/exited-$svc" ] && case "$img" in *"$(cat "$S/exited-$svc")"*) st=exited; code=1 ;; esac
             [ -f "$S/unhealthy-$svc" ] && case "$img" in *"$(cat "$S/unhealthy-$svc")"*) hl=unhealthy ;; esac
             echo "$img|$st|$code|$hl" ;;
+          # true while the container runs; false when exited-<service> names (part of) its image
+          *State.Running*)
+            svc=$(basename "$f"); img=$(sed -n 2p "$f"); run=true
+            [ -f "$S/exited-$svc" ] && case "$img" in *"$(cat "$S/exited-$svc")"*) run=false ;; esac
+            echo "$run" ;;
           # config_files|working_dir|project|environment_file (the labels `docker compose` writes)
           *Labels*)
             if [ -f "$S/labels" ]; then cat "$S/labels"

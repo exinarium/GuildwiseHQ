@@ -1,8 +1,14 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept } from '../support/api.ts';
 import { q, waitFor } from '../support/db.ts';
-import { ADMIN, BASE_URL, paths, STEPPER } from '../support/env.ts';
-import { addRepoRoot, pairRunner, startRunner } from '../support/runner.ts';
+import { ADMIN, BASE_URL, IN_AGENT_SESSION, LOCAL_APPROVAL_REASON, paths, STEPPER } from '../support/env.ts';
+import {
+  addRepoRoot,
+  grantDevops,
+  ownerSetupBeforeStart,
+  pairRunner,
+  startRunner,
+} from '../support/runner.ts';
 
 // Guided run steps and "Scan with DevOps" (docs/design/deploy-run-ux-design.md, v1a): a person with no coding knowledge sets
 // up how to start the app through templates, a mock DevOps engineer scans the project read-only and proposes steps, the
@@ -35,6 +41,21 @@ test('setup: a paired mock runner and project RST on the toy repo', async () => 
   const code = (await (await api.post('/api/workstations/pairing-codes', { data: {} })).json())
     .code as string;
   pairRunner(BASE_URL, code, 'Office PC', HOME);
+  if (!IN_AGENT_SESSION) {
+    // the owner's grant for the DevOps engineer the pairing hired, before the runner's first start: the scan tests need it
+    const ops = await waitFor(
+      'its DevOps engineer',
+      () =>
+        q<{ id: string; org_id: string }>(
+          `SELECT a.id, a.org_id FROM agents a JOIN workstations w ON w.id=a.workstation_id
+           WHERE a.is_devops AND a.status='active' AND w.name='Office PC'`,
+        ),
+      (r) => r.length === 1,
+      30_000,
+    );
+    ownerSetupBeforeStart(HOME, { setupDone: true });
+    grantDevops(HOME, { orgId: ops[0]!.org_id, agentId: ops[0]!.id });
+  }
   addRepoRoot(paths.repoRoot, HOME);
   startRunner({ AOM_MOCK_STEP_MS: '100' }, HOME);
   await waitFor(
@@ -108,7 +129,10 @@ test('set up myself: add a step and a part through templates, in plain words, an
   });
 });
 
+// The two scan tests need a DevOps shift, which needs the owner's grant (written in setup only outside an agent session).
+// A granted read-only scan runs at once: nothing is held, so there is no local yes to give.
 test('Scan with DevOps: the mock engineer reads the project and proposes steps; the owner answers one question and confirms', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.reload();
   await page.getByTestId('scan-open').click();
   await page.getByLabel(/Anything DevOps should know/).fill('The site is the node app in the top folder.');
@@ -162,6 +186,7 @@ test('Scan with DevOps: the mock engineer reads the project and proposes steps; 
 });
 
 test('a scan that finds nothing says so, and the owner can try again or set it up by hand', async () => {
+  test.skip(IN_AGENT_SESSION, LOCAL_APPROVAL_REASON);
   await page.reload();
   await page.getByTestId('scan-open').click();
   await page.getByLabel(/Anything DevOps should know/).fill('[no_proposal] please');

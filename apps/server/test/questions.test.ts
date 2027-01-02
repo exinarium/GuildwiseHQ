@@ -2,8 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { renderInstructions, renderShiftPrompt, streamId } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { recommendIndex } from '../src/commands/questions.ts';
+import { QUESTION_CHOICES_REQUIRED } from '../src/desk/choices-guard.ts';
 import { uniqueEmail } from './helpers/app.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
+import { passkeyFor } from './helpers/passkey-proof.ts';
+import { twoOptions } from './helpers/questions.ts';
 import { seed } from './helpers/seed.ts';
 import { freshState, shiftHelpers } from './helpers/shifts.ts';
 import { createWorld, ok, until, type World } from './helpers/world.ts';
@@ -206,8 +209,7 @@ describe('raising a question', () => {
     await h.startShift(r, start);
     const res = await ask(r, start.shiftId, {
       text: 'Which database should the export job use?',
-      options: [],
-      recommend: undefined,
+      ...twoOptions(),
     });
     expect(res.accepted).toBe(true);
     expect(res.matches ?? []).toEqual([]);
@@ -227,18 +229,24 @@ describe('--recommend numbering (BLOCKERS.md smaller friction)', () => {
     expect('error' in none && none.error).toContain('needs an --option');
   });
 
-  it('one option with --recommend 1 is accepted as option 0, and the agent is told how it was read', async () => {
+  it('one option, or two without --recommend, is refused with what to add; nothing reaches the Desk', async () => {
     await freshState();
     const r = await w.connectRunner();
     await w.hire('Rex', 'builder', 'junior');
     await w.card({ title: 'One option' });
     const start = await h.dispatchTo(r, 'Rex');
     await h.startShift(r, start);
-    const res = await ask(r, start.shiftId, { options: ['spaces'], recommend: 1, blocking: false });
-    expect(res.accepted).toBe(true);
-    expect(res.message).toContain('--recommend 1 was read as option 0 ("spaces"): options count from 0.');
-    const item = (await desk()).items[0];
-    expect(item).toMatchObject({ options: [{ id: 'o1', label: 'spaces' }], recommendation: 'o1' });
+    const one = await ask(r, start.shiftId, { options: ['spaces'], recommend: 1, blocking: false });
+    expect(one.accepted).toBe(false);
+    expect(one.error).toBe(QUESTION_CHOICES_REQUIRED);
+    const unrecommended = await ask(r, start.shiftId, {
+      options: ['spaces', 'tabs'],
+      recommend: undefined,
+      blocking: false,
+    });
+    expect(unrecommended.accepted).toBe(false);
+    expect(unrecommended.error).toBe(QUESTION_CHOICES_REQUIRED);
+    expect((await desk()).items).toEqual([]);
     r.close();
   });
 
@@ -460,10 +468,10 @@ describe('answering', () => {
     await ask(r, start.shiftId, {
       blocking: false,
       text: 'First thing to settle?',
-      options: [],
+      ...twoOptions(),
       recommend: undefined,
     });
-    await ask(r, start.shiftId, { text: 'Second thing to settle?', options: [], recommend: undefined });
+    await ask(r, start.shiftId, { text: 'Second thing to settle?', ...twoOptions() });
     expect(await q('SELECT 1 FROM card_blockers')).toHaveLength(1); // only the blocking one blocks
     // A second blocking item attached to the same card by the system.
     const extra = randomUUID();
@@ -552,7 +560,7 @@ describe('resolving, dismissing and cancelling', () => {
     const resolved = await ok<any>(
       w.t.req('POST', `/api/desk/${approval}/resolve`, {
         cookie: w.owner.cookie,
-        body: { resolution: 'approved', note: 'ship it' },
+        body: { resolution: 'approved', note: 'ship it', ...(await passkeyFor(w, approval)) },
       }),
     );
     expect(resolved).toMatchObject({ status: 'answered', answerOption: 'approved', answer: 'ship it' });

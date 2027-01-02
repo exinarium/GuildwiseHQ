@@ -80,8 +80,10 @@ describe('a late heartbeat is logged', () => {
     const lines: string[] = [];
     let release!: () => void;
     const hold = new Promise<void>((r) => (release = r));
+    let atVoice = false;
     const render: RemoteRenderFn = async (_s, o) => {
       o.onStep?.('voice');
+      atVoice = true; // from here on the worker's step is 'voice'
       await hold;
       return empty;
     };
@@ -94,6 +96,15 @@ describe('a late heartbeat is logged', () => {
       now: () => clock,
     });
     const done = w.tick();
+    // Before the render the worker does real file work (rm, mkdir) that no fake-timer advance waits for: wait until
+    // the render has reported its step. vi.waitFor checks on real timers and moves the fake clock by 10 ms per check,
+    // far below the 60 s beat.
+    await vi.waitFor(
+      () => {
+        if (!atVoice) throw new Error('the render did not report step voice within 5 s');
+      },
+      { timeout: 5_000, interval: 10 },
+    );
     await vi.advanceTimersByTimeAsync(0);
     clock += 60_000;
     await vi.advanceTimersByTimeAsync(60_000); // on time

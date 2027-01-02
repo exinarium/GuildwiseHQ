@@ -107,6 +107,11 @@ export const EnvironmentReportSchema = z.object({
 export type EnvironmentReport = z.infer<typeof EnvironmentReportSchema>;
 
 /** `env.ensure`: detect the stacks of these repositories, verify their tools and install what is missing. */
+/** The organization's rule for installing tools; the computer's own level can only make it stricter. */
+export const ToolPolicySchema = z.enum(['trusted', 'ask', 'never']);
+export type ToolPolicy = z.infer<typeof ToolPolicySchema>;
+export const DEFAULT_TOOL_POLICY: ToolPolicy = 'trusted';
+
 export const EnvEnsurePayloadSchema = z.object({
   requestId: z.uuid(),
   projectId: z.uuid(),
@@ -126,6 +131,9 @@ export const EnvEnsurePayloadSchema = z.object({
   access: DevOpsAccessSchema,
   /** The organisation has an active tester agent (its E2E browser is wanted, advisory). Absent: unknown, not asked. */
   testerRole: z.boolean().optional(),
+  /** The organization's tool policy. Absent (an older server): today's behaviour. */
+  toolPolicy: ToolPolicySchema.optional(),
+  orgId: z.uuid().optional(),
 });
 export type EnvEnsurePayload = z.infer<typeof EnvEnsurePayloadSchema>;
 

@@ -31,7 +31,7 @@ const owner = (method: string, url: string, body?: unknown) =>
 const batches = () => q(`SELECT * FROM ceo_batches ORDER BY created_at`);
 const wakes = (status: string) => q(`SELECT * FROM ceo_wakes WHERE status=$1`, [status]);
 const notices = () =>
-  q(`SELECT * FROM desk_items WHERE subkind='ceo_notice' AND title LIKE 'Your CEO cannot start%'`);
+  q(`SELECT * FROM desk_items WHERE subkind='ceo_notice' AND subject_key='ceo_notice:urgent:start_failed'`);
 
 async function clean() {
   await q(`TRUNCATE ceo_wakes, ceo_batches, ceo_flags`);
@@ -108,7 +108,9 @@ describe('a rejected CEO shift', () => {
     await r.barrier();
     const first = await notices();
     expect(first).toHaveLength(1);
-    expect(first[0]!.title).toBe('Your CEO cannot start: busy: 4 shifts already running (limit 4)');
+    // the configured CEO name (appoint() names it Ada Prime), never a generic "Your CEO"
+    expect(first[0]!.title).toBe('Ada Prime cannot start: busy: 4 shifts already running (limit 4)');
+    expect(first[0]!.body).toContain('The last 3 shifts of Ada Prime failed');
     const status = await ok<any>(owner('GET', '/api/ceo/status'));
     expect(status.lastError).toMatchObject({
       outcome: 'rejected',
@@ -148,7 +150,7 @@ describe('a rejected CEO shift', () => {
     expect(b).toMatchObject({
       status: 'failed',
       outcome: 'rejected',
-      error: 'the runner did not accept the shift within 30 seconds',
+      error: 'the Guildwise app did not accept the shift within 30 seconds',
     });
     expect(await wakes('pending')).toHaveLength(1);
   });

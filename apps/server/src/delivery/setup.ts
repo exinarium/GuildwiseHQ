@@ -41,6 +41,7 @@ import type { AuthSession } from '../auth/sessions.ts';
 import { loadVisibleProject } from '../authz/scope.ts';
 import { projectScope, runnerActor, SYSTEM_ACTOR, userActor } from '../commands/common.ts';
 import { listProposalDtos, openQuestionsOf, openScan, scanProblemFor } from '../commands/setup-proposals.ts';
+import { holdsForCommands, waitComputer } from '../commands/workstation-holds.ts';
 import type { Ctx } from '../context.ts';
 import { exec, iso, one, type Queryable, rows } from '../db/sql.ts';
 import { withAppendTx } from '../db/tx.ts';
@@ -55,6 +56,7 @@ import { workingSetup } from './environments.ts';
 import { modeHistory, releasesPaused } from './mode.ts';
 import { moveBlockedReason } from './move.ts';
 import { listProbeDtos, setupBlockedReason } from './probes.ts';
+import { type PublishView, publishView, type StoredPublish } from './publish-wait.ts';
 import {
   guidedEnvsWithoutDryRun,
   loadRecipeRow,
@@ -104,6 +106,38 @@ async function targetsOf(db: Queryable, projectId: string): Promise<Array<Record
 }
 
 // -------------------------------------------------------------------------------------------------------- state
+
+/**
+ * The publish as the page shows it: a held save stays pending (and says so), a refusal or an expiry is a failure with a
+ * plain reason, a write nobody picked up in time is never delivered any more. Computer details only for its owner.
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function publishOf(ctx: Ctx, viewerId: string, lp: StoredPublish): Promise<PublishView> {
+  const runners = ctx.services.runners;
+  const lookup = lp.status !== 'written' && typeof lp.commandId === 'string' && UUID_RE.test(lp.commandId);
+  const cmd = lookup
+    ? await one<{ workstation_id: string; sent_at: Date | null; created_at: Date }>(
+        ctx.pool,
+        `SELECT workstation_id, sent_at, created_at FROM runner_commands WHERE id=$1`,
+        [lp.commandId],
+      )
+    : null;
+  const hold = lookup
+    ? ((await holdsForCommands(ctx.pool, runners, viewerId, [lp.commandId])).get(lp.commandId) ?? null)
+    : null;
+  const wsId = cmd?.workstation_id ?? null;
+  const pending = lp.status === 'pending' && !hold;
+  return publishView({
+    lp,
+    command: cmd ? { sentAt: cmd.sent_at, createdAt: cmd.created_at } : null,
+    hold,
+    online: !!wsId && runners.isOnline(wsId),
+    computer: pending ? await waitComputer(ctx.pool, runners, viewerId, wsId) : null,
+    now: ctx.clock.now().getTime(),
+    ttlMs: RECIPE_WRITE_TTL_MS,
+  });
+}
 
 export async function getSetupState(
   ctx: Ctx,
@@ -183,9 +217,11 @@ export async function getSetupState(
   // A draft is "unfinished" only while it differs from what was published: a save appends DraftSaved and then Published, so a
   // draft that was not touched after its newest publish (pending or written) is just the saved setup. A failed publish, or an
   // edit after it, keeps the draft. (Derived here, so replay needs nothing new.)
+  const publish = lp ? await publishOf(ctx, user.id, lp) : null;
   const draftIsPublished =
     !!lp &&
-    (lp.status === 'written' || lp.status === 'pending') &&
+    !!publish &&
+    (publish.status === 'written' || publish.status === 'pending') &&
     !!draft?.updated_at &&
     +new Date(lp.at) >= +new Date(draft.updated_at);
   const dryRunOk: string[] = [];
@@ -244,17 +280,17 @@ export async function getSetupState(
             (e) => e.name,
           ),
     },
-    publish: lp
-      ? {
-          setupHash: lp.setupHash,
-          commandId: lp.commandId,
-          // a write nobody picked up in time is never delivered any more
-          ...(lp.status === 'pending' && ctx.clock.now().getTime() - Date.parse(lp.at) > RECIPE_WRITE_TTL_MS
-            ? { status: 'failed' as const, error: 'The computer did not pick this up in time. Save again.' }
-            : { status: lp.status, error: lp.error ?? null }),
-          at: lp.at,
-        }
-      : null,
+    publish:
+      lp && publish
+        ? {
+            setupHash: lp.setupHash,
+            commandId: lp.commandId,
+            status: publish.status,
+            error: publish.error,
+            at: lp.at,
+            wait: publish.wait,
+          }
+        : null,
     targets: targetDtos,
     workstations,
     probes: await listProbeDtos(ctx.pool, projectId, {
@@ -565,12 +601,14 @@ export function buildSettingsLint(
 ): Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> {
   const out: Array<{ level: 'error' | 'warn'; code: 'unknown_service'; env: string; message: string }> = [];
   for (const e of setup.environments) {
-    if (e.mode !== 'guided' || e.runtime === 'direct' || !e.app.alsoRebuild) continue;
+    if (e.mode !== 'guided' || e.runtime === 'direct') continue;
+    const companions = e.steps.flatMap((x) => (x.kind === 'compose_up_local' ? (x.companions ?? []) : []));
+    if (!e.app.alsoRebuild && companions.length === 0) continue;
     const want = normComposePath(e.app.composeFile);
     const file = (reports[e.name]?.composeFiles ?? []).find(
       (f) => f.path === e.app.composeFile || normComposePath(f.path) === want,
     );
-    const names = [e.app.service, ...e.app.alsoRebuild.map((x) => x.service)];
+    const names = [e.app.service, ...(e.app.alsoRebuild ?? []).map((x) => x.service), ...companions];
     if (!file) {
       out.push({
         level: 'warn',
@@ -613,7 +651,7 @@ export function signedReleaseLint(
       level: 'error',
       code: 'signed_release_unavailable',
       env: e.name,
-      message: `${e.name}: copying the signed runner release belongs to a place that takes only signed runners; ${e.target} does not. Turn on Runner signing for it under Places, or remove the step.`,
+      message: `${e.name}: copying the signed release of the Guildwise app belongs to a place that takes only signed releases of the Guildwise app; ${e.target} does not. Under Places, press Guildwise app signing for it and choose Only deploy a signed Guildwise app, or remove the step.`,
     });
   }
   return out;

@@ -1,9 +1,10 @@
+import { DEFAULT_CEO_NAME } from '@aom/shared';
 import { History, MessageSquareOff, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import {
   isTurnInFlight,
-  TURN_IN_FLIGHT_TEXT,
+  turnInFlightText,
   useCeoChat,
   useCeoStatus,
   useStartCeoChat,
@@ -15,6 +16,7 @@ import { AgentAvatar } from '../components/Face.tsx';
 import { PinnedScreen } from '../components/PinnedScreen.tsx';
 import { BottomSheet } from '../components/ui/BottomSheet.tsx';
 import { Button, Callout, EmptyState, ErrorBox, PageSkeleton, useToast } from '../components/ui.tsx';
+import { lastGood } from '../lib/lastGood.ts';
 import { type CeoChatLocationState, ceoChatPath } from '../lib/openCeoChat.ts';
 import { useActiveOrgRole } from '../lib/orgRole.ts';
 import { usePageTitle } from '../lib/usePageTitle.ts';
@@ -32,13 +34,14 @@ export function CeoChat() {
   const standing = useCeoChat();
   const startNew = useStartCeoChat();
   const chats = useChats();
-  const prefill = (useLocation().state as CeoChatLocationState | null)?.ceoPrefill;
+  const location = useLocation();
+  const prefill = (location.state as CeoChatLocationState | null)?.ceoPrefill;
   const [standingId, setStandingId] = useState<string | null>(null);
   const [history, setHistory] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const asked = useRef(false);
   const hired = !!status.data?.hired && !!status.data.agent;
-  const ceoName = status.data?.agent?.name ?? 'your CEO';
+  const ceoName = status.data?.agent?.name ?? DEFAULT_CEO_NAME;
   usePageTitle(`Chat with ${ceoName}`);
 
   // Find (or create) the standing chat once; `/ceo-chat` then goes to it.
@@ -56,7 +59,10 @@ export function CeoChat() {
   }, [owner, hired, threadId, nav, openStanding, prefill]);
 
   if (status.isPending && owner) return <PageSkeleton label="Loading chat" panels={1} />;
-  if (owner && status.isError) return <ErrorBox error={status.error} onRetry={() => status.refetch()} />;
+  // A failed refresh keeps the chat on screen with the error above it; only with no good status (or a 401) does the
+  // error replace the page.
+  if (owner && status.isError && !lastGood(status))
+    return <ErrorBox error={status.error} onRetry={() => status.refetch()} />;
   if (!owner || !hired) {
     return (
       <EmptyState
@@ -65,8 +71,8 @@ export function CeoChat() {
         title="No CEO to chat with"
         description={
           owner
-            ? 'Your CEO is not set up yet. Try again in a moment.'
-            : 'Only the organization Owner chats with the CEO.'
+            ? `${ceoName} is not set up yet. Try again in a moment.`
+            : `Only the organization Owner chats with ${ceoName}.`
         }
       />
     );
@@ -78,7 +84,7 @@ export function CeoChat() {
   const isStanding = threadId === standingId;
   const agent = status.data?.agent;
   const goStanding = () => nav('/ceo-chat', { replace: true });
-  const fail = (e: unknown) => setNotice(isTurnInFlight(e) ? TURN_IN_FLIGHT_TEXT : null);
+  const fail = (e: unknown) => setNotice(isTurnInFlight(e) ? turnInFlightText(ceoName) : null);
 
   const newChat = () => {
     setNotice(null);
@@ -147,6 +153,8 @@ export function CeoChat() {
             </Callout>
           )}
           <ErrorBox error={isTurnInFlight(startNew.error) ? null : startNew.error} />
+          {/* Always rendered (it is empty without an error), so the chat below is not remounted. */}
+          <ErrorBox error={status.error} onRetry={() => status.refetch()} />
           {!isStanding && standingId && (
             <p className="mb-2 shrink-0 text-xs text-subtle" data-testid="ceo-chat-earlier-note">
               An earlier chat.{' '}
@@ -155,14 +163,18 @@ export function CeoChat() {
               </button>
             </p>
           )}
-          <ChatPanel key={threadId} threadId={threadId} {...(prefill ? { initialDraft: prefill } : {})} />
+          <ChatPanel
+            key={threadId}
+            threadId={threadId}
+            {...(prefill ? { initialDraft: prefill, initialDraftKey: location.key } : {})}
+          />
         </div>
       </div>
 
       <BottomSheet
         open={history}
         onOpenChange={setHistory}
-        title="Earlier chats with the CEO"
+        title={`Earlier chats with ${ceoName}`}
         testId="ceo-chat-history-sheet"
       >
         <CeoChatHistory chats={ceoChats} threadId={threadId} standingId={standingId} onOpen={open} />

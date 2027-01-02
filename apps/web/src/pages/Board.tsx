@@ -27,7 +27,7 @@ import { PlatformPauseBanner } from '../components/platform/PlatformPauseBanner.
 import { RegressionDialog } from '../components/RegressionDialog.tsx';
 import { RunBranchDialog } from '../components/runs/RunBranchDialog.tsx';
 import { RunList } from '../components/runs/RunPanel.tsx';
-import { projectTypeLabel } from '../components/shell/ProjectSwitcher.tsx';
+import { KeyChip, projectTypeLabel } from '../components/shell/ProjectSwitcher.tsx';
 import { UsageLimitBanner } from '../components/UsageLimitBanner.tsx';
 import {
   BottomSheet,
@@ -254,6 +254,7 @@ export function Board() {
     <div className="pb-20 md:pb-0">
       <PageHeader
         title={project.name}
+        eyebrow={<KeyChip className="mb-1">{project.key}</KeyChip>}
         documentTitle={`${project.name} board`}
         sub={
           <span className="tnum">

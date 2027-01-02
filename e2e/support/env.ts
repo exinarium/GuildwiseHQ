@@ -98,6 +98,12 @@ export const REVMGR = { email: 'revmgr@e2e.test', name: 'E2E RevMgr', password: 
 export const DEVOPS = { email: 'devops@e2e.test', name: 'E2E DevOps', password: 'devops-password-12345' };
 export const SHARER = { email: 'sharer@e2e.test', name: 'E2E Sharer', password: 'sharer-password-12345' };
 export const GUEST = { email: 'guest@e2e.test', name: 'E2E Guest', password: 'guest-password-12345' };
+/** A guest of the pull-request specs (pr-only, pr-review-daily-cap), apart from GUEST which sharing creates. */
+export const PRGUEST = {
+  email: 'prguest@e2e.test',
+  name: 'E2E PR Guest',
+  password: 'prguest-password-12345',
+};
 
 /** Interests migration spec: an owner whose database holds a feed project, as before org-level interests. */
 export const MIGRANT = { email: 'migrant@e2e.test', name: 'E2E Migrant', password: 'migrant-password-12345' };
@@ -183,6 +189,18 @@ export const SANDBOXER = {
 
 /** Workability spec: own user, own runner (mock), project WRK on the toy repo, a builder and ONE senior reviewer. */
 export const WORKER = { email: 'worker@e2e.test', name: 'E2E Worker', password: 'worker-password-12345' };
+/** Small-crew notice spec: own user, own runner (mock), project SMC on the toy repo, a builder and a reviewer, no architect. */
+export const SMALLCREW = {
+  email: 'smallcrew@e2e.test',
+  name: 'E2E SmallCrew',
+  password: 'smallcrew-password-12345',
+};
+/** Dependency-kind spec: own user, own runner (mock), project DEP on the toy repo, a builder, a reviewer and a tester. */
+export const DEPENDER = {
+  email: 'depender@e2e.test',
+  name: 'E2E Depender',
+  password: 'depender-password-12345',
+};
 
 /** Phases spec: own user, own runner (mock), project PHS on the toy repo, a BA, a builder, a reviewer and a tester. */
 /** Run-steps spec: an owner who sets up how to start the project and scans it with the mock DevOps engineer. */
@@ -339,3 +357,58 @@ export const IN_AGENT_SESSION = !!(process.env.AOM_SHIFT_TOKEN || process.env.AO
 export const LOCAL_APPROVAL_REASON =
   'needs a local approval on its own test runner, which the runner refuses from an agent session ' +
   '("the local approval settings are never written from an agent session"): run outside the sandbox by DevOps';
+
+/** Crews spec: own user, a paired mock runner whose reported runtimes get a Claude account (3 or unsized seats), project CRW. */
+export const CREWER = {
+  email: 'crewer@e2e.test',
+  name: 'E2E Crewer',
+  password: 'crewer-password-12345',
+};
+
+/** Team spec: own user, a paired mock runner and project TMS. */
+export const TEAMER = {
+  email: 'teamer@e2e.test',
+  name: 'E2E Teamer',
+  password: 'teamer-password-12345',
+};
+
+/** Office work only spec (GWP-244): an owner whose only computer is a Windows PC without the Linux feature. */
+export const OFFICER = {
+  email: 'officer@e2e.test',
+  name: 'E2E Officer',
+  password: 'officer-password-12345',
+};
+
+/** Project plan spec (2.0 B4): own user, a paired mock runner and an organization with its built-in CEO (Ada). */
+export const PLANNER = {
+  email: 'planner@e2e.test',
+  name: 'E2E Planner',
+  password: 'planner-password-12345',
+};
+/** Recipe-script spec: an owner whose vault delivery/ holds a recipe written by hand (no setup.json). */
+export const RECIPER = {
+  email: 'reciper@e2e.test',
+  name: 'E2E Reciper',
+  password: 'reciper-password-12345',
+};
+
+/** Document filing spec: own user, own runner (mock), project DOC on the toy repo, the organization vault, a team with an architect. */
+export const DOCFILER = {
+  email: 'docfiler@e2e.test',
+  name: 'E2E Doc Filer',
+  password: 'docfiler-password-12345',
+};
+
+/** Dependency-decision spec: own user, own runner (mock), project DDC on the toy repo, a builder, a reviewer and a tester. */
+export const DECIDER = {
+  email: 'decider@e2e.test',
+  name: 'E2E Decider',
+  password: 'decider-password-12345',
+};
+
+/** Build-ahead rebuild spec: own user, own runner (mock), project BAR on the toy repo, a builder, a reviewer and a tester. */
+export const REBUILDER = {
+  email: 'rebuilder@e2e.test',
+  name: 'E2E Rebuilder',
+  password: 'rebuilder-password-12345',
+};

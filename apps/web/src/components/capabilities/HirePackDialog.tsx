@@ -4,8 +4,10 @@ import { useMe } from '../../api/queries/auth.ts';
 import { useHireFromPack, usePackPersonas } from '../../api/queries/my-capabilities.ts';
 import { useProjects } from '../../api/queries/projects.ts';
 import { useWorkstations } from '../../api/queries/workstations.ts';
+import { agentWarning, isRuntimeUnsandboxed, sandboxReasonOf, writeLimitCheck } from '../../lib/sandbox.ts';
 import { type Access, ProjectAccessEditor } from '../agents/ProjectAccess.tsx';
 import { ModelSelect, unionExtras, unionProviders } from '../ModelSelect.tsx';
+import { SandboxWarning } from '../SandboxWarning.tsx';
 import {
   Badge,
   Button,
@@ -17,6 +19,7 @@ import {
   TextInput,
   useToast,
 } from '../ui.tsx';
+import { WriteLimitNotice } from '../WriteLimitNotice.tsx';
 
 const toolsText = (tools: readonly string[]): string => (tools.length ? tools.join(', ') : 'read');
 
@@ -54,8 +57,31 @@ export function HirePackDialog({
   const [workstationId, setWorkstationId] = useState('');
   const [model, setModel] = useState('');
   const station = mine.find((w) => w.id === (workstationId || mine[0]?.id));
+  // The runtime the agents run on: the one picked with the model, else Claude Code (the server's default for persona roles and
+  // business seats). The server's refusal of an unsandboxed hire comes back asynchronously as a plain error without a code, so
+  // there is no server-driven confirmation here: the shared check alone decides.
+  const effectiveRuntime = (model && model.split('/')[0]) || 'claude-code';
+  const unsandboxed = !!station && isRuntimeUnsandboxed(station.runtimes, effectiveRuntime);
+  const [ackedFor, setAckedFor] = useState('');
+  const ackKey = `${station?.id}:${effectiveRuntime}`;
+  const acked = ackedFor === ackKey;
   const personas = q.data?.personas ?? [];
   const chosen = personas.filter((p) => p.key in picked);
+  // path-limited edit: a persona with a write scope (an architect or writer seat) cannot go to a computer with no working write limit
+  const writeLimits = station
+    ? chosen.map((p) => ({
+        name: p.name,
+        ...writeLimitCheck(station.runtimes, effectiveRuntime, {
+          roleKey: p.roleKey,
+          permissions: p.permissions,
+        }),
+      }))
+    : [];
+  const writeLimitBlocked = writeLimits.find((w) => w.problem);
+  const writeLimit = {
+    problem: writeLimitBlocked ? `${writeLimitBlocked.name}: ${writeLimitBlocked.problem}` : null,
+    unknown: !writeLimitBlocked && writeLimits.some((w) => w.unknown),
+  };
   const toggle = (key: string, name: string) =>
     setPicked((cur) => {
       const { [key]: gone, ...rest } = cur;
@@ -73,6 +99,7 @@ export function HirePackDialog({
           ...(model && runtime && m.length ? { runtime, model: m.join('/') } : {}),
           capacity: 1,
           ...(privatePack ? { acknowledgePrivateText: true } : {}),
+          ...(unsandboxed && acked ? { acknowledgeUnsandboxed: true } : {}),
           ...(isManager ? {} : { allowedProjectIds: effectiveAccess.allowed ?? [] }),
         },
       },
@@ -92,7 +119,9 @@ export function HirePackDialog({
     chosen.every((p) => (picked[p.key] ?? '').trim()) &&
     !!station &&
     accessOk &&
-    (!privatePack || consent);
+    (!privatePack || consent) &&
+    (!unsandboxed || acked) &&
+    !writeLimit.problem;
   return (
     <Dialog
       open
@@ -128,7 +157,7 @@ export function HirePackDialog({
             <p>
               This is your private pack. Hiring from it sends each persona's text to Guildwise's server, which
               keeps it as the instructions of a role (only you can see or hire that role). The pack itself
-              stays on your workstation.
+              stays on your computer.
             </p>
             <label className="mt-2 flex items-center gap-2">
               <input
@@ -143,8 +172,8 @@ export function HirePackDialog({
         )}
         {q.data?.trusted && !q.data.readableNow && (
           <Callout tone="warning" data-testid="hire-offline">
-            No workstation that holds this pack is online. The persona text is read from it, so start your
-            runner first.
+            No computer that holds this pack is online. The persona text is read from it, so start your
+            Guildwise app first.
           </Callout>
         )}
         {q.data?.trusted && personas.length === 0 && (
@@ -202,9 +231,12 @@ export function HirePackDialog({
         {chosen.length > 0 && (
           <div className="flex flex-col gap-3 border-t border-line pt-3">
             <Select
-              label="Workstation"
+              label="Computer"
               value={station?.id ?? ''}
-              onChange={(e) => setWorkstationId(e.target.value)}
+              onChange={(e) => {
+                setWorkstationId(e.target.value);
+                setAckedFor('');
+              }}
               hint="One of yours. The agent runs there."
             >
               {mine.map((w) => (
@@ -217,12 +249,35 @@ export function HirePackDialog({
             <ModelSelect
               label="Model"
               value={model}
-              onChange={setModel}
+              onChange={(v) => {
+                setModel(v);
+                setAckedFor('');
+              }}
               runtimes={(station?.runtimes ?? []).filter((r) => r.available).map((r) => r.id)}
               providers={unionProviders(station ? [station] : [])}
               extras={unionExtras(station ? [station] : [])}
               defaultLabel="The role's default"
             />
+            <WriteLimitNotice {...writeLimit} testId="persona-hire-write-limit" />
+            {unsandboxed && station && (
+              <div className="flex flex-col gap-2" data-testid="persona-hire-unsandboxed">
+                <SandboxWarning testId="persona-hire-sandbox-warning" role="alert" lead="Warning:">
+                  {agentWarning(station.name, sandboxReasonOf(station.runtimes, effectiveRuntime))}
+                </SandboxWarning>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-1"
+                    checked={acked}
+                    onChange={(e) => setAckedFor(e.target.checked ? ackKey : '')}
+                  />
+                  <span>
+                    I understand {chosen.length > 1 ? 'these agents run' : 'this agent runs'} without an OS
+                    private space on {station.name}
+                  </span>
+                </label>
+              </div>
+            )}
             {!isManager && (
               <div data-testid="hire-access">
                 <ProjectAccessEditor

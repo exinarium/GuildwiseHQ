@@ -96,7 +96,7 @@ export function RegistryTab() {
           {items.length} of {all.length} capabilities.{' '}
           {q.data.indexedAt
             ? t.reword(`Vault last indexed ${formatDateTime(q.data.indexedAt)}.`)
-            : t.reword('No workstation has reported the vault yet.')}
+            : t.reword('No computer has reported the vault yet.')}
         </p>
       )}
       <ul className="flex flex-col gap-2" data-testid="registry-list">
@@ -133,7 +133,7 @@ function RegistryRow({ item: i }: { item: RegistryItem }) {
           <Badge
             tone="violet"
             data-testid="private-badge"
-            title="Only you see this: it lives on your workstation"
+            title="Only you see this: it lives on your computer"
           >
             private to you
           </Badge>

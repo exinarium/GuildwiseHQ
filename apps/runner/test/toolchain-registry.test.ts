@@ -18,6 +18,8 @@ import {
   agentPath,
   describeToolchains,
   detectToolchains,
+  GRADLE_HOME_NOTE,
+  MAVEN_REPO_NOTE,
   ToolchainRegistry,
   toolchainNote,
   toolchainRpc,
@@ -362,16 +364,16 @@ describe('agent toolchain registry', () => {
     expect(add({ DB_PASSWORD: 'abc' })).toThrow(/credential/);
     expect(add({ API_KEY: 'abc' })).toThrow(/credential/);
     expect(add({ FOO: 'sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789' })).toThrow(/secret/);
-    expect(add({ PATH: '/evil' })).toThrow(/managed by the runner/);
-    expect(add({ HOME: '/evil' })).toThrow(/managed by the runner/);
-    expect(add({ LD_PRELOAD: '/evil.so' })).toThrow(/managed by the runner/);
-    expect(add({ GLIBC_TUNABLES: 'glibc.malloc.check=3' })).toThrow(/managed by the runner/);
-    expect(add({ GCONV_PATH: '/x' })).toThrow(/managed by the runner/);
-    expect(add({ LOCPATH: '/x' })).toThrow(/managed by the runner/);
-    expect(add({ MALLOC_ARENA_MAX: '2' })).toThrow(/managed by the runner/);
+    expect(add({ PATH: '/evil' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ HOME: '/evil' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ LD_PRELOAD: '/evil.so' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ GLIBC_TUNABLES: 'glibc.malloc.check=3' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ GCONV_PATH: '/x' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ LOCPATH: '/x' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ MALLOC_ARENA_MAX: '2' })).toThrow(/managed by the Guildwise app/);
     for (const n of ['NLSPATH', 'HOSTALIASES', 'RES_OPTIONS', 'LOCALDOMAIN', 'TZDIR', 'GETCONF_DIR'])
-      expect(add({ [n]: 'x' })).toThrow(/managed by the runner/);
-    expect(add({ AOM_SHIFT_TOKEN: 'x' })).toThrow(/managed by the runner/);
+      expect(add({ [n]: 'x' })).toThrow(/managed by the Guildwise app/);
+    expect(add({ AOM_SHIFT_TOKEN: 'x' })).toThrow(/managed by the Guildwise app/);
     expect(add({ 'BAD NAME': 'x' })).toThrow(/valid variable/);
     expect(add({ FOO: 'a\nb' })).toThrow(/one line/);
     for (const k of ['JAVA_HOME', 'GOROOT', 'DOTNET_ROOT', 'ANDROID_HOME'])
@@ -490,6 +492,22 @@ describe('agent toolchain registry', () => {
     expect(line).toContain('aom devops');
     expect(line).toContain('aom toolchain add');
     expect(toolchainNote('')).toContain('none registered');
+  });
+
+  it('the agent instruction line says to export GRADLE_USER_HOME from AOM_GRADLE_HOME before a Gradle command', () => {
+    const line = toolchainNote('jdk 21');
+    expect(line).toContain(GRADLE_HOME_NOTE);
+    expect(GRADLE_HOME_NOTE).toContain('export GRADLE_USER_HOME="$AOM_GRADLE_HOME"');
+    expect(GRADLE_HOME_NOTE).toContain('Each Bash call is a new shell');
+  });
+
+  it('the agent instruction line says to pass the Maven repository from AOM_MAVEN_REPO on the Maven command line', () => {
+    const line = toolchainNote('jdk 21');
+    expect(line).toContain(MAVEN_REPO_NOTE);
+    expect(MAVEN_REPO_NOTE).toContain('mvn -Dmaven.repo.local="$AOM_MAVEN_REPO"');
+    // one line, after the Gradle note
+    expect(line).not.toContain('\n');
+    expect(line.indexOf(MAVEN_REPO_NOTE)).toBeGreaterThan(line.indexOf(GRADLE_HOME_NOTE));
   });
 
   it('sandbox env carries the toolchain variables but cannot be overridden by them', () => {

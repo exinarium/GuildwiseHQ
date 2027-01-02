@@ -16,7 +16,9 @@ import { one, type Row, rows } from '../db/sql.ts';
 import type { Tx } from '../db/tx.ts';
 import { devopsQueueSentence } from '../dispatcher/devops.ts';
 import type { AppendInput } from '../eventstore/types.ts';
-import { getPlatformTeam } from '../platform-team/settings.ts';
+import { platformDevopsGuard } from '../platform-team/devops-guard.ts';
+import { questionWaitOf } from '../queries/cards.ts';
+import { cardEscalationChoices } from './card-escalation.ts';
 import { agentActor, cardMessage, projectScope, SYSTEM_ACTOR } from './common.ts';
 import { createDevOpsRequestIn, devopsAgentOn } from './devops.ts';
 import { DUPLICATE_SIMILARITY, questionSimilarity } from './escalation.ts';
@@ -115,7 +117,7 @@ export async function repeatGuard(
           subkind: DESK_SUBKIND.repeatQuestion,
           title: `${card.ref} asks the same question again: "${text.slice(0, 120)}"`,
           body: `${agent.name} asked "${text}" a second time in the ${card.stage} stage, and nothing on the card changed since the first time (${same.id}). Answering it again would not help, so the card is parked with a back-off instead of going round again.\n\nSay what is missing (a decision, a dependency, an environment) on the card or in an answer, then resolve this item and the card returns to the queue.`,
-          options: [],
+          ...cardEscalationChoices(DESK_SUBKIND.repeatQuestion),
           blocking: true,
           pinned: true,
           cardId: card.id,
@@ -222,7 +224,7 @@ async function serialRepeat(
           subkind: DESK_SUBKIND.repeatLoop,
           title: `${card.ref} keeps asking the same question (${count} times): "${text.slice(0, 120)}"`,
           body: `${agent.name} asked "${text}" ${count} times in the ${card.stage} stage. Each time it was answered and nothing on the card changed, so the answers are not what the agent needs. The card is parked instead of going round again.\n\nPrevious answers:\n${quoted}\n\nSay what is missing (a decision, a dependency, an environment), move the card, or tell the agent how to proceed, then resolve this item: the card returns to the queue and the repeat count starts again.`,
-          options: [],
+          ...cardEscalationChoices(DESK_SUBKIND.repeatLoop),
           blocking: true,
           pinned: true,
           cardId: card.id,
@@ -266,9 +268,9 @@ export async function devopsTopicQuestion(
     [shift.workstation_id],
   );
   if (!ws) return undefined;
-  // 1.10.0 (R18-D): the platform project's cards carry text from every tenant: their questions never reach DevOps.
-  const team = await getPlatformTeam(tx);
-  if (team && card.project_id === team.projectId) return undefined;
+  // GWP-596: a question on the platform project that touches the platform guard takes the normal path (the owner's Desk).
+  if (await platformDevopsGuard(tx, { projectId: card.project_id }, `${report.text}\n${report.doing ?? ''}`))
+    return undefined;
   // Only the card organization's own engineer on this workstation, never another organization's.
   const devops = await devopsAgentOn(tx, ws.id, card.org_id, { strict: true });
   const detail = report.text.replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -514,7 +516,11 @@ export async function convertWaitingQuestion(
       message:
         'Recorded. The DevOps engineer has not finished yet; the card is not parked. Carry on without those tests, do not record them as passed, and say in your handoff note that they were not run.',
     };
-  const queue = await devopsQueueSentence(tx, req.id, { asWaited: true, now: ctx.clock.now() });
+  const queue = await devopsQueueSentence(tx, req.id, {
+    asWaited: true,
+    now: ctx.clock.now(),
+    runners: ctx.services.runners,
+  });
   await ctx.store.append(
     await releaseClaimEvents(
       tx,
@@ -552,6 +558,8 @@ export interface QuestionStatus {
   answerOption?: string;
   keepBlockedUntil?: string;
   routedTo?: string;
+  /** The question (or the DevOps request it became) waits for a free shift, since when. Absent otherwise. */
+  wait?: { reason: 'shift_limit'; since: string };
 }
 
 /**
@@ -581,7 +589,7 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
     const req = card
       ? await one(
           ctx.pool,
-          `SELECT status, result_summary FROM devops_requests WHERE card_id=$1 AND requested_by_id=$2 AND created_at >= $3
+          `SELECT status, result_summary, wait_reason, wait_since FROM devops_requests WHERE card_id=$1 AND requested_by_id=$2 AND created_at >= $3
             ORDER BY created_at DESC LIMIT 1`,
           [card.id, shift.agent_id, shift.started_at],
         )
@@ -596,7 +604,13 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
             : `The DevOps engineer could not finish: ${req.result_summary ?? 'it failed'}`,
         ...base,
       };
-    return { state: 'open', ...base };
+    return {
+      state: 'open',
+      ...(req.status === 'queued' && req.wait_reason === 'shift_limit' && req.wait_since
+        ? { wait: { reason: 'shift_limit' as const, since: new Date(req.wait_since).toISOString() } }
+        : {}),
+      ...base,
+    };
   }
   const it =
     first.status === 'superseded' && first.merged_into
@@ -612,10 +626,12 @@ export async function questionStatus(ctx: Ctx, shift: Row): Promise<QuestionStat
     };
   }
   if (card && card.claim_shift_id !== shift.id) return { state: 'parked', ...base };
+  const wait = questionWaitOf(it);
   return {
     state: it.routed_to === 'manager' ? 'unattended' : 'open',
     text: it.title,
     routedTo: it.routed_to,
+    ...(wait ? { wait } : {}),
     ...base,
   };
 }

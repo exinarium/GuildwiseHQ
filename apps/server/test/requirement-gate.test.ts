@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { AGENT_TEST_RUN_CAPABILITY } from '@aom/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -39,11 +40,21 @@ const item = (text: string, verdict: string, over: Item = {}): Item => ({
 });
 const finalize = (id: string, status = 200) =>
   ok<any>(w.t.req('POST', `/api/cards/${id}/finalize`, { cookie: w.owner.cookie, body: {} }), status);
-const resolve = (id: string, resolution: string, status = 200, note?: string) =>
-  ok<any>(
-    w.t.req('POST', `/api/desk/${id}/resolve`, { cookie: w.owner.cookie, body: { resolution, note } }),
+/** The `data.gapListKey` the Desk shows for an item (what the web sends back with Finish anyway). */
+const shownKey = async (id: string): Promise<string | undefined> => {
+  const desk = await ok<any>(w.t.req('GET', '/api/desk', { cookie: w.owner.cookie }));
+  return desk.items.find((i: any) => i.id === id)?.data?.gapListKey;
+};
+const resolve = async (id: string, resolution: string, status = 200, note?: string, key?: string | null) => {
+  const gapListKey = key === undefined && resolution === 'approved' ? await shownKey(id) : (key ?? undefined);
+  return ok<any>(
+    w.t.req('POST', `/api/desk/${id}/resolve`, {
+      cookie: w.owner.cookie,
+      body: { resolution, note, ...(gapListKey ? { gapListKey } : {}) },
+    }),
     status,
   );
+};
 const gapItems = (cardId: string) =>
   q(`SELECT * FROM desk_items WHERE card_id=$1 AND subkind='requirement_gap'`, [cardId]);
 const executes = () => q(`SELECT 1 FROM runner_commands WHERE type='finalize.execute'`);
@@ -87,6 +98,75 @@ describe('requirement gate: owner / API finalize', () => {
     expect((await eventsOfType('FinalizeRequested')).filter((e) => e.cardId === card.id)).toHaveLength(0);
     // dismissing is not a decision
     await resolve(items[0]!.id, 'dismissed', 400);
+  });
+
+  it('names no runnable test nobody ran: tests the service cannot run are marked, a test that ran shows its run', async () => {
+    const box = 'apps/runner/test/box.test.ts';
+    const card = await cardAtFinalize([
+      item(`${box} refuses a symlink`, 'not_met'),
+      item('Login works', 'not_met', { reason: 'e2e/login.spec.ts was not run' }),
+      item('Queue order kept', 'not_met', { tests: ['apps/runner/test/store.test.ts'] }),
+    ]);
+    const suite = (name: string, cwd: string) => ({
+      name,
+      repoId: w.repoId,
+      cwd,
+      cmd: ['vitest', 'run'],
+      handoffCmd: ['vitest', 'run', '{files}'],
+      kind: 'unit',
+      timeoutMin: 20,
+      destructive: false,
+      confirmed: true,
+    });
+    const [before] = await q('SELECT integration_tests FROM projects WHERE id=$1', [w.projectId]);
+    await q(
+      `UPDATE projects SET integration_tests = jsonb_set(COALESCE(integration_tests, '{}'::jsonb), '{suites}', $2::jsonb)
+        WHERE id=$1`,
+      [w.projectId, JSON.stringify([suite('runner', 'apps/runner')])],
+    );
+    await q(
+      `UPDATE workstation_capabilities SET capabilities = array_remove(capabilities, $2) || ARRAY[$2]
+        WHERE workstation_id=$1`,
+      [w.workstationId, AGENT_TEST_RUN_CAPABILITY],
+    );
+    await q('UPDATE cards SET repo_id=$2, home_workstation_id=$3 WHERE id=$1', [
+      card.id,
+      w.repoId,
+      w.workstationId,
+    ]);
+    const head = (await cardRow(card.id)).head_sha ?? 'c'.repeat(40);
+    const runId = randomUUID();
+    await q(
+      `INSERT INTO card_test_runs (id, card_id, project_id, repo_id, files, status, head_sha, requested_at)
+        VALUES ($1,$2,$3,$4,$5::jsonb,'failed',$6,now())`,
+      [runId, card.id, w.projectId, w.repoId, JSON.stringify(['apps/runner/test/store.test.ts']), head],
+    );
+    try {
+      // The owner's finalize is never blocked by it: the gap opens on the Desk as today.
+      const out = await finalize(card.id);
+      expect(out).toMatchObject({ state: 'awaiting_approval', gate: 'requirement_gap' });
+      const [gap] = await gapItems(card.id);
+      expect(gap!.title).not.toContain(box);
+      expect(gap!.body).not.toContain(box);
+      expect(gap!.title).toContain(
+        'a test file the test service can run (not run at this commit) refuses a symlink',
+      );
+      expect(gap!.body).toContain('e2e/login.spec.ts (the test service cannot run this:');
+      expect(gap!.body).toContain(
+        `apps/runner/test/store.test.ts (T-${runId.slice(-8)}: FAILED in the test service)`,
+      );
+      // What "Finish anyway" files stays the items as they were.
+      expect(gap!.data.missing[0].text).toBe(`${box} refuses a symlink`);
+    } finally {
+      await q(
+        `UPDATE workstation_capabilities SET capabilities = array_remove(capabilities, $2) WHERE workstation_id=$1`,
+        [w.workstationId, AGENT_TEST_RUN_CAPABILITY],
+      );
+      await q('UPDATE projects SET integration_tests=$2 WHERE id=$1', [
+        w.projectId,
+        before!.integration_tests,
+      ]);
+    }
   });
 
   it('a card moved back to Finalize while its Desk item is open is held again on that same item', async () => {
@@ -401,5 +481,84 @@ describe('requirement gate: BA finalize', () => {
         (e) => e.cardId === card.id && e.role === 'ba',
       ),
     ).toHaveLength(1);
+  });
+
+  describe('Finish anyway on a gap list that changed', () => {
+    /** A held card, then a rework that rewrites the open item's list to `next` (the key read before stays old). */
+    async function rewritten(next: Item[]) {
+      const card = await cardAtFinalize([item('Pin the digests', 'not_met'), item('Sign it', 'not_met')]);
+      const out = await finalize(card.id);
+      const seen = await shownKey(out.deskItemId);
+      expect(seen).toMatch(/^[0-9a-f]{24}$/);
+      await q(
+        `UPDATE cards SET status='queued', finalize_state=NULL, requirement_checklist=$2::jsonb WHERE id=$1`,
+        [card.id, JSON.stringify({ items: next })],
+      );
+      expect(await finalize(card.id)).toMatchObject({ deskItemId: out.deskItemId });
+      expect(await shownKey(out.deskItemId)).not.toBe(seen);
+      return { card, out, seen: seen as string };
+    }
+    async function nothingFinished(cardId: string, deskItemId: string) {
+      expect(await cardRow(cardId)).toMatchObject({
+        status: 'waiting',
+        finalize_state: 'awaiting_approval',
+        finalize_desk_item_id: deskItemId,
+      });
+      expect(await q(`SELECT 1 FROM backlog_items WHERE source_card_id=$1`, [cardId])).toHaveLength(0);
+      expect(await q(`SELECT 1 FROM card_gap_finishes WHERE card_id=$1`, [cardId])).toHaveLength(0);
+      expect(
+        await q(`SELECT 1 FROM events WHERE type='RequirementGapAccepted' AND payload->>'cardId'=$1`, [
+          cardId,
+        ]),
+      ).toHaveLength(0);
+      expect((await gapItems(cardId))[0]!.status).toBe('open');
+    }
+
+    it.each([
+      [
+        'a gap added',
+        [item('Pin the digests', 'not_met'), item('Sign it', 'not_met'), item('Docs', 'not_met')],
+      ],
+      ['a gap removed', [item('Pin the digests', 'not_met'), item('Sign it', 'met')]],
+      [
+        "a gap's text changed",
+        [item('Pin the digests', 'not_met'), item('Sign it', 'not_met', { reason: 'no key yet' })],
+      ],
+    ])('%s: refused with gap_list_changed, nothing finished', async (_, next) => {
+      const { card, out, seen } = await rewritten(next);
+      const res = await resolve(out.deskItemId, 'approved', 409, undefined, seen);
+      expect(res.error.code).toBe('gap_list_changed');
+      expect(res.error.message).toContain('the gap list changed');
+      await nothingFinished(card.id, out.deskItemId);
+      // the list shown now finishes
+      await resolve(out.deskItemId, 'approved');
+      expect((await cardRow(card.id)).finalize_state).not.toBe('awaiting_approval');
+    });
+
+    it('Finish anyway without a key is refused; Keep it open needs none', async () => {
+      const card = await cardAtFinalize([item('Pin the digests', 'not_met')]);
+      const out = await finalize(card.id);
+      const res = await resolve(out.deskItemId, 'approved', 409, undefined, null);
+      expect(res.error.code).toBe('gap_list_unconfirmed');
+      await nothingFinished(card.id, out.deskItemId);
+      await resolve(out.deskItemId, 'rejected', 200, 'wait for the values', null);
+      expect((await gapItems(card.id))[0]!.status).not.toBe('open');
+    });
+
+    it('POST /decide approved passes the key on: the old one is refused, the shown one finishes', async () => {
+      const { card, out, seen } = await rewritten([item('Pin the digests', 'not_met')]);
+      const decide = (gapListKey: string | undefined, status: number) =>
+        ok<any>(
+          w.t.req('POST', `/api/desk/${out.deskItemId}/decide`, {
+            cookie: w.owner.cookie,
+            body: { choiceId: 'approved', ...(gapListKey ? { gapListKey } : {}) },
+          }),
+          status,
+        );
+      expect((await decide(seen, 409)).error.code).toBe('gap_list_changed');
+      await nothingFinished(card.id, out.deskItemId);
+      await decide(await shownKey(out.deskItemId), 200);
+      expect(await q(`SELECT 1 FROM backlog_items WHERE source_card_id=$1`, [card.id])).toHaveLength(1);
+    });
   });
 });

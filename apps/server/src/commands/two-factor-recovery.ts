@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { TOO_MANY_ATTEMPTS, type TwoFactorRecoveryStatus } from '@aom/shared';
 import { checkLoginGuard, recordLoginFailure } from '../auth/login-guard.ts';
 import { disableTwoFactorIn, MAX_CHALLENGE_ATTEMPTS } from '../auth/two-factor.ts';
+import { revokeUserPasskeys } from '../auth/user-passkeys.ts';
 import { hasOtherAccess } from '../authz/other-access.ts';
 import type { Ctx } from '../context.ts';
 import { randomToken, sha256Hex } from '../crypto.ts';
@@ -345,6 +346,7 @@ export async function twoFactorRecoveryTick(ctx: Ctx): Promise<string[]> {
       }
       await exec(tx, 'UPDATE two_factor_recoveries SET done_at=$2 WHERE id=$1', [r.id, now]);
       await disableTwoFactorIn(ctx, tx, r.user_id, r.user_id, 'reset', SYSTEM_ACTOR);
+      await revokeUserPasskeys(tx, r.user_id);
       await exec(tx, 'DELETE FROM auth_sessions WHERE user_id=$1', [r.user_id]);
       return { kind: 'done', userId: r.user_id as string };
     });

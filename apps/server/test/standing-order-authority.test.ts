@@ -169,6 +169,25 @@ describe('who may carry full power (docs section 14.4 and 0.2)', () => {
     expect((await entry(o.id)).fullPower.state).toBe('authorized');
   });
 
+  it('the escalation notice names the CEO by the configured name', async () => {
+    const ceo = (await q(`SELECT agent_id FROM ceo_settings WHERE org_id=$1`, [orgId]))[0]!.agent_id;
+    const before = (await q(`SELECT name FROM agents WHERE id=$1`, [ceo]))[0]!.name;
+    await q(`UPDATE agents SET name='Max' WHERE id=$1`, [ceo]);
+    try {
+      const o = await newOrder(admin);
+      await ok(as(admin.cookie, 'POST', `/api/ledger/${o.id}/escalate`, { note: '' }));
+      const notice = (
+        await q(`SELECT body FROM desk_items WHERE subkind='order_escalation' AND data->>'entryId'=$1`, [
+          o.id,
+        ])
+      )[0]!;
+      expect(notice.body).toContain('Only you can let Max enforce an order with full power.');
+      expect(notice.body).not.toMatch(/\bthe CEO\b|\bAda\b/);
+    } finally {
+      await q(`UPDATE agents SET name=$2 WHERE id=$1`, [ceo, before]);
+    }
+  });
+
   it('an order the CEO created is not eligible (authorship is the actor, never the Owner by proxy)', async () => {
     const ceoId = (await q(`SELECT id FROM agents WHERE role_key='ceo' AND status <> 'retired'`))[0]!.id;
     const entryId = randomUUID();

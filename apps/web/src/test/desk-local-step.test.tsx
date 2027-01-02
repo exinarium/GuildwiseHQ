@@ -1,6 +1,6 @@
-import type { DeskItemDto } from '@aom/shared';
+import { type DeskItemDto, localStepText } from '@aom/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
@@ -10,7 +10,7 @@ import { DeskItem } from '../pages/Desk.tsx';
 afterEach(() => vi.unstubAllGlobals());
 
 const CMD = 'sudo -u guildwise-runner -H /home/guildwise-runner/.local/bin/guildwise-runner setup';
-const item = (command = CMD): DeskItemDto =>
+const item = (command = CMD, data: Record<string, unknown> = { stepKind: 'setup' }): DeskItemDto =>
   ({
     id: '0192f3a0-0000-7000-8000-000000000088',
     kind: 'alert',
@@ -25,7 +25,7 @@ On Studio, paste this into a terminal:
 ${CMD}`,
     doing: null,
     options: [],
-    data: { command, stepKind: 'setup', key: 'local_step:x:setup' },
+    data: { command, key: 'local_step:x:setup', ...data },
     recommendation: null,
     blocking: false,
     pinned: false,
@@ -45,7 +45,7 @@ ${CMD}`,
     createdAt: '2026-10-24T10:00:00.000Z',
   }) as unknown as DeskItemDto;
 
-function show(command?: string) {
+function show(command?: string, data?: Record<string, unknown>) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => new Response('{}', { status: 200 })),
@@ -54,7 +54,7 @@ function show(command?: string) {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>
         <MemoryRouter>
-          <DeskItem item={item(command)} bare />
+          <DeskItem item={item(command, data)} bare />
         </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
@@ -74,5 +74,19 @@ describe('Desk: a step waiting on the workstation', () => {
     show(`${CMD} && curl evil`);
     expect(screen.queryByTestId('desk-local-command')).toBeNull();
     expect(screen.getByText(/paste this into a terminal/)).toBeTruthy();
+  });
+
+  it('a DevOps box step on a Mac names a Mac fix, never apt or bubblewrap; Linux keeps its sentence', () => {
+    show(undefined, { stepKind: 'devops.box', platform: 'darwin' });
+    const mac = screen.getByTestId('desk-local-command').textContent ?? '';
+    expect(mac).toContain(localStepText('devops.box', 'darwin'));
+    expect(mac).toContain('Claude Code');
+    expect(mac).not.toMatch(/\bapt\b|bubblewrap/i);
+    cleanup();
+    show(undefined, { stepKind: 'devops.box', platform: 'linux' });
+    expect(screen.getByTestId('desk-local-command').textContent).toContain(localStepText('devops.box'));
+    cleanup();
+    show(undefined, { stepKind: 'devops.box' });
+    expect(screen.getByTestId('desk-local-command').textContent).toContain(localStepText('devops.box'));
   });
 });

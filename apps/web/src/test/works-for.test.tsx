@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../components/ui.tsx';
 import { WorksFor } from '../components/workstations/WorksFor.tsx';
 import { AcceptInvite } from '../pages/AcceptInvite.tsx';
-import { Workstations } from '../pages/Workstations.tsx';
+import { SettingsComputers as Workstations } from '../pages/settings/SettingsComputers.tsx';
 
 /** R9 (audit F4): "Works for" on the Workstations page and the workstation choice when accepting an invitation. */
 const ID = (n: number) => `0192f3a0-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -166,7 +166,7 @@ describe('Works for', () => {
   it('the Workstations page notes an organization none of your workstations works for', async () => {
     wrap(<Workstations />);
     expect(await screen.findByTestId('not-served-notice')).toHaveTextContent(
-      /None of your workstations works for Initech/,
+      /None of your computers works for Initech/,
     );
   });
 });

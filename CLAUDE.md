@@ -10,9 +10,11 @@ pnpm monorepo: `apps/server` (Fastify, Postgres, event-sourced), `apps/web` (Rea
   Use a database of your own so parallel cards do not collide:
   ```
   docker exec aom-postgres createdb -U aom aom_test_<card>
-  cd apps/server && AOM_TEST_DB_URL=postgres://aom:aom@127.0.0.1:5433/aom_test_<card> npx vitest run --maxWorkers=3
+  cd apps/server && AOM_TEST_DB_URL=postgres://aom:aom@127.0.0.1:5433/aom_test_<card> npx vitest run
   ```
-  The full server run takes about 20 minutes; run the test files you touched first (`npx vitest run test/<file>.test.ts`).
+  Files run in parallel, each worker on its own clone of the test database (`<database>_w<N>p<pid>`, one per worker process, dropped when the process ends or at the end of the run).
+  `AOM_TEST_WORKERS` sets the worker count (default: half of the CPUs, 1 to 8); `AOM_TEST_ISOLATE=1` gives every file
+  a fresh worker. Details: CONTRIBUTING.md, "Tests". Run the test files you touched first (`npx vitest run test/<file>.test.ts`).
 - **Web**: `cd apps/web && npx vitest run`
 - **Shared**: `cd packages/shared && npx vitest run`
 - **Runner**: `cd apps/runner && npx vitest run` (a few tests are timing-sensitive under load: rerun a failure on its own)

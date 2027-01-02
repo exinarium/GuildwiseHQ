@@ -60,6 +60,7 @@ const moveWorkstation: ActionDef<MoveWorkstationParams> = {
       subjectId: a.id as string,
       subjectLabel: `${a.name} (${a.role_key})`,
       targetAgentId: a.id as string,
+      targetsSelf: a.role_key === 'ceo',
     };
     const t = await ownerTarget(env, p.targetWorkstationId);
     if ('refuse' in t) return { ...base, refuse: t.refuse };

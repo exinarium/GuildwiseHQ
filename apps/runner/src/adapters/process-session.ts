@@ -4,9 +4,12 @@ import { createInterface } from 'node:readline';
 import type { Usage } from '@aom/shared';
 import { execa } from 'execa';
 import { killToolProcesses } from './proc-tree.ts';
+import { sessionPriority, startPriorityKeeper, wrapArgv } from './session-priority.ts';
 import type { NativeSubagentUsage, RuntimeEvent, RuntimeSession } from './types.ts';
 
 export interface ProcessSpec {
+  /** GWP-538: the process runs in a box that binds the other branches' refs read-only (the harness box). */
+  otherBranchesFenced?: boolean;
   bin: string;
   args: string[];
   /** quiet-approvals R5-B1: open fds handed to the child at 3, 4, ... (bubblewrap's `--bind-fd`); closed after spawn. */
@@ -28,8 +31,13 @@ export interface ProcessSpec {
   logFile?: string;
   /** Appended to the exit event's error when the process fails (e.g. a parsed API error). */
   exitError?: () => string | undefined;
-  /** Did the process fail because the runtime's login does not work? (Given the stderr tail; asked only on a failure.) */
-  authFailure?: (stderrTail: string) => boolean;
+  /**
+   * GWP-698: a runtime's own reading of a failed exit (its exit code and the stderr tail). When it gives a text, the exit
+   * event's error is that text (and the stderr part it keeps) instead of the raw stderr tail. Asked only on a failure.
+   */
+  failureText?: (code: number | null, stderrTail: string) => { text: string; stderr?: string } | undefined;
+  /** Did the process fail because the runtime's login does not work? (Given the stderr tail and exit code; asked only on a failure.) */
+  authFailure?: (stderrTail: string, code: number | null) => boolean;
   /** Did the process fail because the subscription's usage limit was hit? The reset time when so. (Asked only on a failure.) */
   usageLimit?: (stderrTail: string) => { until: Date; parsed: boolean } | undefined;
   /** Runs once the process is gone, before the exit event is announced (collecting what the session left behind). */
@@ -40,6 +48,8 @@ export interface ProcessSpec {
   }) => void | Promise<void>;
   /** How long SIGTERM gets before the whole process group is killed (default 10 s). */
   killAfterMs?: number;
+  /** How long what the agent left running in its group gets after the agent exited, before it is killed (default 3 s). */
+  leftoverGraceMs?: number;
   /**
    * `bin` is a wrapper that runs the agent as its only child (the main-clone shield's bwrap): the agent's tool commands
    * (`killTools`) are found under that child, not under the spawned process.
@@ -48,6 +58,8 @@ export interface ProcessSpec {
 }
 
 const POSIX = process.platform !== 'win32';
+/** What the agent left in its process group gets this long after the agent exited by itself (SIGTERM, then SIGKILL). */
+export const LEFTOVER_GRACE_MS = 3000;
 /** Process groups of the live children, killed when the runner exits (a detached child no longer follows the runner). */
 const liveGroups = new Set<number>();
 let exitHookInstalled = false;
@@ -104,7 +116,17 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
   const queue = new EventQueue();
   if (spec.logFile) mkdirSync(dirname(spec.logFile), { recursive: true });
 
-  const sub = execa(spec.bin, spec.args, {
+  // A lower CPU priority for the session and everything it starts (`nice` execs the agent: the pid stays the same)
+  const priority = sessionPriority();
+  const argv = POSIX
+    ? wrapArgv(spec.bin, spec.args, {
+        env: spec.env,
+        inheritEnv: spec.inheritEnv ?? true,
+        cwd: spec.cwd,
+        priority,
+      })
+    : { bin: spec.bin, args: spec.args, wrapped: false };
+  const sub = execa(argv.bin, argv.args, {
     cwd: spec.cwd,
     env: spec.env,
     extendEnv: spec.inheritEnv ?? true,
@@ -128,6 +150,7 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
     liveGroups.add(pid);
     installExitHook();
   }
+  const stopKeeper = POSIX && argv.wrapped ? startPriorityKeeper(pid, priority) : () => {};
   let lastActivity = Date.now();
   sub.stdout?.on('data', () => {
     lastActivity = Date.now();
@@ -154,7 +177,18 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
   const finished = (async () => {
     const r = await sub;
     exited = true;
-    if (pid) liveGroups.delete(pid);
+    stopKeeper();
+    if (POSIX && pid) {
+      // What the agent left running in its group (servers, watchers, load generators) goes with it: SIGTERM now, SIGKILL
+      // after a short grace. The group stays in `liveGroups` until then, so a runner exit still kills it.
+      if (signalGroup(pid, 'SIGTERM')) {
+        const t = setTimeout(() => {
+          signalGroup(pid, 'SIGKILL');
+          liveGroups.delete(pid);
+        }, spec.leftoverGraceMs ?? LEFTOVER_GRACE_MS);
+        t.unref?.();
+      } else liveGroups.delete(pid);
+    } else if (pid) liveGroups.delete(pid);
     // Let readline drain remaining lines before announcing the exit.
     await new Promise<void>((resolve) => {
       if (!rl) return resolve();
@@ -165,18 +199,20 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
     const failed = code !== 0;
     // No exit code and no signal: the process never ran (execa reports the failed spawn here, it does not throw).
     const startFailed = r.failed && code === null && !r.signal;
+    const known = failed && !startFailed ? spec.failureText?.(code, stderrTail) : undefined;
     const error = failed
       ? [
+          known?.text,
           spec.exitError?.(),
           // not shortMessage: it repeats the whole command line, prompt included
           startFailed ? (r.originalMessage ?? r.message?.split('\n')[0] ?? 'spawn failed') : undefined,
-          stderrTail.trim(),
+          known ? known.stderr?.trim() : stderrTail.trim(),
         ]
           .filter(Boolean)
           .join(' | ')
           .slice(0, 1000) || undefined
       : undefined;
-    const authFailed = failed && !startFailed && spec.authFailure?.(stderrTail) === true;
+    const authFailed = failed && !startFailed && spec.authFailure?.(stderrTail, code) === true;
     const limit = failed && !startFailed && !authFailed ? spec.usageLimit?.(stderrTail) : undefined;
     try {
       await spec.onExit?.({ code, authFailed, ...(limit ? { usageLimit: limit } : {}) });
@@ -196,6 +232,7 @@ export function spawnSession(spec: ProcessSpec): RuntimeSession {
   })();
 
   return {
+    ...(spec.otherBranchesFenced ? { otherBranchesFenced: true } : {}),
     events: () => queue.iterable(),
     async stop() {
       if (!exited) {

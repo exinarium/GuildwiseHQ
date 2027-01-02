@@ -153,7 +153,7 @@ describe('desk kind labels', () => {
     ['approval', 'outbound', 'Outbound update'],
     ['approval', 'large_merge', 'Merge approval'],
     ['approval', 'repo_create', 'Create repository'],
-    ['alert', 'repo_create_failed', 'Repository not created'],
+    ['alert', 'repo_create_failed', 'Repository setup failed'],
     ['alert', 'release_failed', 'Release stopped'],
     ['rating', 'digest', 'Digest to rate'],
     ['escalation', null, 'Escalation'],
@@ -339,15 +339,15 @@ describe('answers by agents', () => {
   const answered = (role: string | null) =>
     item({ status: 'answered', answeredByAgentName: 'Johnny', answeredByAgentRole: role });
 
-  it('labels a CEO answer as a CEO decision and other agents by name and role', () => {
-    expect(agentAnswerLabel(answered('ceo'))).toBe('CEO decision · Johnny');
+  it('labels a CEO answer as decided by the CEO and other agents by name and role', () => {
+    expect(agentAnswerLabel(answered('ceo'))).toBe('Decided by Johnny');
     expect(agentAnswerLabel(answered('ba'))).toBe('Answered by Johnny (ba)');
     expect(agentAnswerLabel(item({}))).toBeNull();
   });
 
   it('shows the CEO badge on an answered item', () => {
     render(<AgentAnsweredBy item={answered('ceo')} />);
-    expect(screen.getByTestId('answered-by').textContent).toContain('CEO decision · Johnny');
+    expect(screen.getByTestId('answered-by').textContent).toContain('Decided by Johnny');
   });
 });
 
@@ -399,14 +399,14 @@ describe('the Intake button on the desk', () => {
 
   it('hides it from a Member', async () => {
     renderDesk('member');
-    await screen.findByTestId('desk-counts');
+    await screen.findByTestId('desk-empty');
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId('intake-button')).toBeNull();
   });
 
   it('hides it from everyone when integrations are off', async () => {
     renderDesk('owner', { integrations: false });
-    await screen.findByTestId('desk-counts');
+    await screen.findByTestId('desk-empty');
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.queryByTestId('intake-button')).toBeNull();
   });

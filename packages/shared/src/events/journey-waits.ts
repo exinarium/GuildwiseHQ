@@ -26,6 +26,8 @@ export const journeyWaitEvents = [
       linkId: z.string().optional(),
       linkExpiresAt: z.string().optional(),
       triggerId: Id.optional(),
+      /** The public submission that started the run already fills this wait: no link, no Desk task. */
+      submissionId: Id.optional(),
     }),
   ),
   defineEvent(
@@ -177,5 +179,9 @@ export const journeyWaitEvents = [
   defineEvent(
     'JourneyStartedByHook',
     z.object({ triggerId: Id, instanceId: Id, recordId: Id, recordMatched: z.boolean() }),
+  ),
+  defineEvent(
+    'JourneyStartedByForm',
+    z.object({ formId: Id, submissionId: Id, instanceId: Id, recordId: Id }),
   ),
 ] as const;

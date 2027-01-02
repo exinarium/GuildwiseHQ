@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { PNPM_NO_SWITCH_ENV } from '../toolchain/pnpm.ts';
 
 /**
  * Keeps package managers off the network in the check sandbox (handoff checks and the worktree preparation). A check must
@@ -16,6 +17,8 @@ export const OFFLINE_ENV: Readonly<Record<string, string>> = Object.freeze({
   pnpm_config_verify_deps_before_run: 'false',
   pnpm_config_offline: 'true',
   pnpm_config_fetch_retries: '0',
+  // never the version a repository pins (the workstation pnpm is the checked one; switching needs the network)
+  ...PNPM_NO_SWITCH_ENV,
   // npm, npx, and pnpm up to 10
   npm_config_verify_deps_before_run: 'false',
   npm_config_offline: 'true',

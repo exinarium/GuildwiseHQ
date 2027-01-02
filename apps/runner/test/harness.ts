@@ -1,5 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import type { LoadSource } from '../src/checks/machine-load.ts';
+import type { RunnerConfig } from '../src/config.ts';
 import { Runner, type RunnerOptions } from '../src/runner.ts';
 import { FakeServer, type FakeServerOptions } from './fake-server.ts';
 import { makeShiftStart, type ShiftOptions } from './fixtures.ts';
@@ -18,14 +20,25 @@ export interface Harness {
   stop(): Promise<void>;
 }
 
+/** A fixed, not-overloaded machine load: tests never read the real load of the machine they run on. */
+export function idleLoadSource(): LoadSource {
+  return {
+    loadavg: () => [0.1, 0.1, 0.1],
+    cores: () => 4,
+    procs: async () => [],
+    runnerPid: process.pid,
+  };
+}
+
 export async function startHarness(
   serverOpts: FakeServerOptions = {},
   runnerOpts: Partial<RunnerOptions> = {},
   repo: TestRepo = makeRepo(),
+  configOver: Partial<RunnerConfig> = {},
 ): Promise<Harness> {
   const server = await FakeServer.start(serverOpts);
   const dataDir = tmp('aom-data-');
-  const config = makeConfig(server.url, { repoRoots: [repo.scanRoot] });
+  const config = makeConfig(server.url, { repoRoots: [repo.scanRoot], ...configOver });
   // a workstation set up and granted locally (R18-S); the local-authority tests pass their own `authority`
   const runner = new Runner({
     config,
@@ -36,6 +49,7 @@ export async function startHarness(
     // tool-pin-lib: never the account's real Guildwise tool folder (absent until a test makes it)
     toolchainsRoot: join(dataDir, 'test-toolchains'),
     ...runnerOpts,
+    supervisorOverrides: { loadSource: idleLoadSource(), ...runnerOpts.supervisorOverrides },
   });
   await runner.start();
   await waitUntil(() => server.helloCount > 0 && runner.client.isReady, 10_000, 'runner welcome');

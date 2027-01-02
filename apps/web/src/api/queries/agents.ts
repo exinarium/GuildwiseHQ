@@ -7,12 +7,31 @@ import {
 } from '@aom/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { get, post, put, qs } from '../client.ts';
+import { meKey } from './auth.ts';
 
 export function useAgents(projectId?: string, department?: string) {
   return useQuery({
     queryKey: ['agents', projectId ?? 'all', department ?? 'any'],
     queryFn: async () => (await get(`/agents${qs({ projectId, department })}`, AgentsResponseSchema)).agents,
   });
+}
+
+/**
+ * The active DevOps engineer's name on a computer, or undefined while loading or when the computer has none. Shares
+ * the agents query (and cache) of the hire dialog. Screens pass the result through `devopsNameOr`.
+ */
+export function useDevopsNames(): (workstationId?: string | null) => string | undefined {
+  const agents = useAgents();
+  return (workstationId) =>
+    workstationId
+      ? agents.data?.find((a) => a.isDevops && a.status === 'active' && a.workstationId === workstationId)
+          ?.name
+      : undefined;
+}
+
+/** The active DevOps engineer's name on this computer (see `useDevopsNames`). */
+export function useDevopsName(workstationId?: string | null): string | undefined {
+  return useDevopsNames()(workstationId);
 }
 
 export function useNameSuggestions(enabled: boolean, nonce: number, theme = 'default') {
@@ -50,6 +69,7 @@ export function useHire() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['agents'] });
       void qc.invalidateQueries({ queryKey: ['hr'] });
+      void qc.invalidateQueries({ queryKey: meKey });
     },
   });
 }

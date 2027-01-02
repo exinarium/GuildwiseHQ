@@ -51,6 +51,17 @@ const CACHE_VERSION = 1;
 const statKey = (s: BigIntStats): string => `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}:${s.mode}`;
 
 /**
+ * Seeds the cache with the digest of a file whose content was verified by the caller (stat `st` taken after the content
+ * was read): a later hash reads it again only when its stat key changed.
+ */
+export function seedDigest(cache: DigestCache, path: string, st: BigIntStats, digest: string): void {
+  cache.set(path, statKey(st), digest);
+}
+
+/** Do two stats of a file have the same key (same inode, size, times and mode)? */
+export const sameStatKey = (a: BigIntStats, b: BigIntStats): boolean => statKey(a) === statKey(b);
+
+/**
  * Content digests by path and stat key, kept in memory and (sealed with the policy key) in `<policyDir>/tree-pin-cache.json`.
  * A tampered or unsealed file is ignored: everything is read again.
  */
@@ -130,6 +141,8 @@ export interface TreeHashOptions {
    * of them present the hash is exactly as without the option.
    */
   exclude?: readonly string[];
+  /** Told once per entry the walk visits (a progress counter only: never changes the hash). */
+  onEntry?: () => void;
 }
 
 class Pending extends Error {}
@@ -279,6 +292,7 @@ export function rootTreeHash(root: string, o: TreeHashOptions): TreeResult {
       }
       if (st.isDirectory() && excluded.includes(p)) continue;
       entries++;
+      o.onEntry?.();
       if (st.dev !== rootSt.dev)
         throw new Refused(`${p} is on another filesystem (a mount inside the folder)`);
       const mode = (st.mode & 0o7777n).toString(8);
@@ -338,9 +352,46 @@ export function rootTreeHash(root: string, o: TreeHashOptions): TreeResult {
   }
 }
 
+/** File system calls `warmTree` runs at once (bounded, so a first check does not swamp a busy machine). */
+export const WARM_CONCURRENCY = 8;
+
+/** How far a read got: entries visited and bytes read (only ever grows). */
+export interface ReadProgress {
+  entries: number;
+  bytes: number;
+}
+
+/** Runs at most `n` (at least 1) of the functions given to it at once; the others wait in order. */
+export function limiter(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
+  const max = Math.max(1, Math.floor(n) || 1);
+  let active = 0;
+  const queue: Array<() => void> = [];
+  const next = (): void => {
+    while (active < max && queue.length) {
+      active++;
+      (queue.shift() as () => void)();
+    }
+  };
+  return <T>(fn: () => Promise<T>): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      queue.push(() => {
+        Promise.resolve()
+          .then(fn)
+          .then(resolve, reject)
+          .finally(() => {
+            active--;
+            next();
+          });
+      });
+      next();
+    });
+}
+
 /**
  * Reads every file of `root` whose digest is not cached yet, asynchronously (no budget), so the next synchronous check
- * fits its budget. Waits until fresh files are `racyMs` old before caching them.
+ * fits its budget. Waits until fresh files are `racyMs` old before caching them. At most `concurrency` file system calls
+ * run at once; the order of the reads never matters (the synchronous check computes the verdict). `progress` counts the
+ * entries visited and the bytes read.
  */
 export async function warmTree(
   root: string,
@@ -350,6 +401,8 @@ export async function warmTree(
     racyMs?: number;
     sleep?: (ms: number) => Promise<void>;
     exclude?: readonly string[];
+    concurrency?: number;
+    progress?: ReadProgress;
   } = {},
 ): Promise<void> {
   let realRoot: string;
@@ -361,53 +414,69 @@ export async function warmTree(
   const now = o.now ?? Date.now;
   const racyMs = o.racyMs ?? DEFAULT_RACY_MS;
   const sleep = o.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms).unref?.()));
+  const limit = limiter(o.concurrency ?? WARM_CONCURRENCY);
+  const progress = o.progress;
   let youngest = 0;
   const excluded = excludedIn(realRoot, o.exclude);
-  const walk = async (dir: string): Promise<void> => {
-    let names: string[];
+  const hashInto = async (p: string, st: BigIntStats): Promise<void> => {
     try {
-      names = (await readdir(dir)).sort();
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const p = join(dir, name);
-      let st: BigIntStats;
+      const fh = await open(p, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
-        st = await lstat(p, { bigint: true });
-      } catch {
-        continue;
-      }
-      if (st.isDirectory()) {
-        if (!excluded.includes(p)) await walk(p);
-      } else if (st.isFile() && !cache.get(p, statKey(st))) {
-        const ageMs = now() - Number(st.ctimeNs / 1_000_000n);
-        if (ageMs < racyMs) {
-          youngest = Math.max(youngest, racyMs - ageMs);
-          continue;
+        const a = await fh.stat({ bigint: true });
+        if (statKey(a) !== statKey(st)) return;
+        const h = createHash('sha256');
+        for await (const chunk of fh.createReadStream({ autoClose: false })) {
+          h.update(chunk as Buffer);
+          if (progress) progress.bytes += (chunk as Buffer).length;
         }
-        try {
-          const fh = await open(p, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-          try {
-            const a = await fh.stat({ bigint: true });
-            if (statKey(a) !== statKey(st)) continue;
-            const h = createHash('sha256');
-            for await (const chunk of fh.createReadStream({ autoClose: false })) h.update(chunk as Buffer);
-            const b = await fh.stat({ bigint: true });
-            if (statKey(b) === statKey(st)) cache.set(p, statKey(st), h.digest('hex'));
-          } finally {
-            await fh.close();
-          }
-        } catch {
-          /* gone or unreadable: the synchronous check decides */
-        }
+        const b = await fh.stat({ bigint: true });
+        if (statKey(b) === statKey(st)) cache.set(p, statKey(st), h.digest('hex'));
+      } finally {
+        await fh.close();
       }
+    } catch {
+      /* gone or unreadable: the synchronous check decides */
     }
   };
-  await walk(realRoot);
+  const pass = async (): Promise<void> => {
+    const reads: Promise<void>[] = [];
+    // only the file system calls hold a slot of the limiter, never the recursion (no deadlock)
+    const walk = async (dir: string): Promise<void> => {
+      let names: string[];
+      try {
+        names = (await limit(() => readdir(dir))).sort();
+      } catch {
+        return;
+      }
+      const stats = await Promise.all(
+        names.map((name) => limit(() => lstat(join(dir, name), { bigint: true })).catch(() => null)),
+      );
+      const dirs: string[] = [];
+      names.forEach((name, i) => {
+        const st = stats[i];
+        if (!st) return;
+        if (progress) progress.entries++;
+        const p = join(dir, name);
+        if (st.isDirectory()) {
+          if (!excluded.includes(p)) dirs.push(p);
+        } else if (st.isFile() && !cache.get(p, statKey(st))) {
+          const ageMs = now() - Number(st.ctimeNs / 1_000_000n);
+          if (ageMs < racyMs) {
+            youngest = Math.max(youngest, racyMs - ageMs);
+            return;
+          }
+          reads.push(limit(() => hashInto(p, st)));
+        }
+      });
+      for (const d of dirs) await walk(d);
+    };
+    await walk(realRoot);
+    await Promise.all(reads);
+  };
+  await pass();
   if (youngest > 0) {
     await sleep(youngest + 50);
-    await walk(realRoot);
+    await pass();
   }
   cache.save();
 }

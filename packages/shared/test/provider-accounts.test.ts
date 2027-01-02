@@ -266,7 +266,7 @@ describe('the tiles of Integrations > AI runtime', () => {
     expect(tiles.find((t) => t.id === 'codex')).toMatchObject({
       installed: false,
       installHint: 'npm install -g @openai/codex',
-      note: expect.stringContaining('restart the runner'),
+      note: expect.stringContaining('restart the Guildwise app'),
     });
     expect(tiles.find((t) => t.id === 'gemini')).toMatchObject({
       installed: false,

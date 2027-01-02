@@ -1,4 +1,4 @@
-import { ceoLimitText } from '@aom/shared';
+import { ceoLimitText, crewMinimum, getBuiltinWorkflow } from '@aom/shared';
 import { one, rows } from '../db/sql.ts';
 import type { ActionEnv } from './types.ts';
 
@@ -62,8 +62,109 @@ export async function budgetBlock(
   return undefined;
 }
 
-/** A hire must cite a current HR recommendation or an open signal: the server refuses evidence-free hires. */
-export async function hireEvidenceMissing(env: ActionEnv): Promise<boolean> {
+/**
+ * The staffing gap of role `roleKey` on project `projectId`: a step of the project's workflow needs the role (its crew
+ * minimum) and no active agent of the role may work the project. Built-in workflows only (a custom workflow names its
+ * own roles).
+ */
+export async function staffingGap(env: ActionEnv, roleKey: string, projectId: string): Promise<boolean> {
+  const p = await one<{ workflow_key: string | null; approved_crew: ApprovedCrew | null }>(
+    env.ctx.pool,
+    `SELECT workflow_key, approved_crew FROM projects WHERE id=$1 AND org_id=$2 AND status='active'`,
+    [projectId, env.orgId],
+  );
+  if (!p) return false;
+  // The owner's count wins: a role the owner set to 0 on the plan (missing from the approved crew) is not a gap.
+  if (approvedCount(p.approved_crew, roleKey) === 0) return false;
+  const wf = getBuiltinWorkflow(p.workflow_key ?? 'code');
+  if (!wf) return false;
+  // With an approved crew, docs are on only when it has a writer; without one the writer counts as needed.
+  const docs = (approvedCount(p.approved_crew, 'writer') ?? 1) > 0;
+  if (!crewMinimum({ workflow: wf, docs }).some((r) => r.roleKey === roleKey)) return false;
+  const have = await one<{ n: string }>(
+    env.ctx.pool,
+    `SELECT count(*)::text AS n FROM agents WHERE org_id=$1 AND role_key=$2 AND status='active'
+        AND (allowed_project_ids IS NULL OR $3::uuid = ANY(allowed_project_ids))`,
+    [env.orgId, roleKey, projectId],
+  );
+  return Number(have?.n ?? 0) === 0;
+}
+
+/** `projects.approved_crew`, projected from `ProjectCrewApproved`. */
+export interface ApprovedCrew {
+  roles: Array<{ roleKey: string; count: number }>;
+  reusedAgentIds?: string[];
+  hiredAgentIds?: string[];
+}
+
+/**
+ * The owner's approved count of a role; null when the project has no recorded crew. The setup records only the roles
+ * it staffs (count 1 or more), so a role missing from a recorded crew is one the owner set to 0 on the plan.
+ */
+export function approvedCount(crew: ApprovedCrew | null | undefined, roleKey: string): number | null {
+  if (!crew?.roles) return null;
+  return crew.roles.find((x) => x.roleKey === roleKey)?.count ?? 0;
+}
+
+/**
+ * How many people of `roleKey` the project still misses from the crew the owner approved: the approved count minus the
+ * active agents of the role who may work it (0 when no crew is recorded or it is complete).
+ */
+export async function planCrewShortfall(env: ActionEnv, roleKey: string, projectId: string): Promise<number> {
+  const p = await one<{ approved_crew: ApprovedCrew | null }>(
+    env.ctx.pool,
+    `SELECT approved_crew FROM projects WHERE id=$1 AND org_id=$2 AND status='active'`,
+    [projectId, env.orgId],
+  );
+  const want = approvedCount(p?.approved_crew, roleKey);
+  if (!want) return 0;
+  const have = await one<{ n: string }>(
+    env.ctx.pool,
+    `SELECT count(*)::text AS n FROM agents WHERE org_id=$1 AND role_key=$2 AND status='active'
+        AND (allowed_project_ids IS NULL OR $3::uuid = ANY(allowed_project_ids))`,
+    [env.orgId, roleKey, projectId],
+  );
+  return Math.max(0, want - Number(have?.n ?? 0));
+}
+
+/**
+ * The hire cites `gap:<role>` and on every project of the hire the role is a staffing gap, or the project still misses a
+ * person of the role from the crew the owner approved (a member retired, a setup hire failed).
+ */
+export async function hireFillsGap(
+  env: ActionEnv,
+  hire: { roleKey: string; projectIds: readonly string[] },
+): Promise<boolean> {
+  if (!env.evidence.includes(`gap:${hire.roleKey}`) || hire.projectIds.length === 0) return false;
+  for (const pid of hire.projectIds)
+    if (!(await staffingGap(env, hire.roleKey, pid)) && (await planCrewShortfall(env, hire.roleKey, pid)) < 1)
+      return false;
+  return true;
+}
+
+/**
+ * The hire cites `gap:<role>` and every project of the hire still misses a person of the role from the crew the owner
+ * approved on the plan. Only such a hire completes the approved crew, so only it is left out of Ada's daily and total
+ * limits; a plain staffing gap (no approved crew recorded, or the crew is complete) is evidence but counts as her hire.
+ */
+export async function hireCompletesApprovedCrew(
+  env: ActionEnv,
+  hire: { roleKey: string; projectIds: readonly string[] },
+): Promise<boolean> {
+  if (!env.evidence.includes(`gap:${hire.roleKey}`) || hire.projectIds.length === 0) return false;
+  for (const pid of hire.projectIds) if ((await planCrewShortfall(env, hire.roleKey, pid)) < 1) return false;
+  return true;
+}
+
+/**
+ * A hire must cite a current HR recommendation, an open signal, a tester bottleneck, or a staffing gap (`gap:<role>`:
+ * a workflow step needs the role and nobody on the project has it): the server refuses evidence-free hires.
+ */
+export async function hireEvidenceMissing(
+  env: ActionEnv,
+  hire?: { roleKey: string; projectIds: readonly string[] },
+): Promise<boolean> {
+  if (hire && (await hireFillsGap(env, hire))) return false;
   for (const raw of env.evidence) {
     const [kind, id] = raw.split(':');
     if (!id) continue;
@@ -74,7 +175,9 @@ export async function hireEvidenceMissing(env: ActionEnv): Promise<boolean> {
     if (kind === 'hr') {
       const { computeRecommendations } = await import('../hr/recommendations.ts');
       const recs = await computeRecommendations(env.ctx, env.orgId);
-      if (recs.some((r) => r.id === id)) return false;
+      // A recommendation id has colons itself (`add_to_role:<project>:<role>`): everything after `hr:`.
+      const recId = raw.slice('hr:'.length);
+      if (recs.some((r) => r.id === recId || r.id === id)) return false;
     }
     if (kind === 'desk' && /^[0-9a-f-]{36}$/i.test(id)) {
       if (

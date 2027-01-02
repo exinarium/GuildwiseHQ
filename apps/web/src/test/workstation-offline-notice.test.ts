@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { OFFLINE_NOTICE_MS, offlineNotice } from '../pages/Workstations.tsx';
+import { OFFLINE_NOTICE_MS, offlineNotice } from '../lib/workstations.ts';
 
 /** UAT 1.10.0 finding 4: a runner that stayed offline all day showed only a grey dot. */
 describe('offlineNotice', () => {
@@ -13,9 +13,27 @@ describe('offlineNotice', () => {
   });
 
   it('names how long and what to do, in plain words', () => {
-    expect(offlineNotice({ connected: false, lastSeenAt: ago(12 * 60_000) }, now)).toMatch(
-      /^Not connected for 12 minutes\..*guildwise-runner doctor/,
+    // the computer's own command (here: the short command of a named runner)
+    expect(
+      offlineNotice(
+        {
+          connected: false,
+          lastSeenAt: ago(12 * 60_000),
+          localAuthority: { shortCli: 'guildwise-runner-uat' },
+        },
+        now,
+      ),
+    ).toMatch(
+      /^Not connected for 12 minutes\. The Guildwise app on this computer is not reaching the server, so nothing runs here\. On the computer, run guildwise-runner-uat doctor to see why; restarting the computer also restarts the app\.$/,
     );
+    // not known (an older runner): both forms of the command in one plain sentence, no placeholder, no page pointer
+    const unknown = offlineNotice({ connected: false, lastSeenAt: ago(12 * 60_000) }, now) ?? '';
+    expect(unknown).toContain(
+      'On the computer, run guildwise-runner doctor, or guildwise-runner-work doctor on an install named work, to see why; restarting the computer also restarts the app.',
+    );
+    expect(unknown).not.toMatch(/[`<>]/);
+    expect(unknown).not.toContain('Settings');
+    expect(unknown).not.toContain('exact command');
     expect(offlineNotice({ connected: false, lastSeenAt: ago(18 * 3_600_000) }, now)).toMatch(
       /^Not connected for 18 hours\./,
     );
