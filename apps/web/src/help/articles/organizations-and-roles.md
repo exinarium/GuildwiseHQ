@@ -26,6 +26,17 @@ architect there is no design step. When you hire the missing role later, the nex
 it, with no setting to change. The builder of a card never reviews or tests that same card. If a card still waits for a
 role nobody on the team has, the board says so with a Hire button, and Ada raises it once on the Desk.
 
+### How many people per role {#crew-size}
+
+The plan for a new project lists every role with a count and a one-line reason. Guildwise works out the least the
+workflow needs (for code: a BA, a planner, an architect, a builder, a pre-reviewer, a separate reviewer and a tester;
+a writer when Docs is on) and Ada may only propose more, such as a second builder when two first cards can be built
+side by side. You can change any count with the buttons; setup hires exactly that, and people already in your
+organization with time to spare join first. The plan says how many people can work at the same time on your computer
+and AI plan, and that a bigger team takes turns. With two reviewers the pre-reviewer never does the final review of the
+same card; with one, the card says the same person did both. A role a workflow step needs and nobody has is enough
+reason for Ada to hire one, and that hire, like the team you approved, does not count against her daily or total limits.
+
 ## Switching organizations {#switching-organizations}
 
 You can belong to several organizations. Each browser tab can work in a different organization.

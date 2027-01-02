@@ -617,7 +617,7 @@ Each workstation also gets a free **DevOps engineer** automatically. You never h
      want** lists every option. Changing it changes the tools, and a no-code choice needs no repository.
    - **Code lives in**: the **Project name** and **Key**, then a new private repository, a repository you already have,
      or keeping the code on your computer for now.
-   - **Team**: the crew (Solo, Product or Full) and who is in it.
+   - **Team**: how many people each role gets, with one line saying why. Guildwise works out the least each step of the project's workflow needs (for the usual code project: a BA, a planner, an architect, a builder, a pre-reviewer, a separate reviewer and a tester) and Ada may propose more, never less: a second builder when two or more first cards can be built side by side, a second reviewer for a busy project. Turn on **Docs** to add a writer. Use the **-** and **+** buttons to change any count; setup then hires exactly that number. When you go below what the workflow needs, the plan says **Fewer than this workflow needs** and what the team leaves out or covers with a stand-in; you can still start. Each row shows who it will be: people already in your organization with time to spare come first (**Edsger (already on your team)**, or **works on every project**), and only the rest are new. A person busy half of the time or more, or one a manager benched (allowed on no project), is never taken. **Your AI plan** says how many people can work at the same time on your computer and your AI plan, for example "3 people can work at the same time on Sam's PC and your AI plan." When the team is bigger: "Your team has 8 people, so they take turns. It is slower, not more expensive." 
    - **Tools to install on {computer}**: what will be installed in the agents' private space; switch off any you do not
      want now.
    - **Where it runs**: a test copy on your computer now; with more than one computer you can choose which.
@@ -647,7 +647,7 @@ it is finished.
 | 4 | Create the starter app | The starter's create command runs in the tool box. | Your computer |
 | 5 | Save the first version | One first commit ("Initial commit"), made as your Commit as name, pushed to the repository. | Your computer |
 | 6 | Start a test copy | The starter app runs on your computer; only you can open it. | Your computer |
-| 7 | Hire the team | The crew of the plan is hired. | Guildwise |
+| 7 | Hire the team | Exactly the counts per role of the plan: people already in your organization join the project first, the rest are hired. | Guildwise |
 | 8 | Hand over to the analyst | The analyst writes the first cards of the plan. | Guildwise |
 
 The test copy of the starter gets a web address that only you, the owner, can open, also from your phone. It shows as a
@@ -1073,6 +1073,10 @@ Agents belong to the organization, not to a single project. For each agent you d
 ![The Agents page](guide/assets/hr.jpg)
 
 **Crews.** **Hire a crew** hires a whole preset team in one call: **Solo builder** (3 agents, runs 1 at once), **Product crew** (5 agents, runs 3 at once) or **Full crew** (7 agents, runs 5 at once). Each agent gets its role's own default model, the crew's computer is yours (connected first), and the agents may work on the project you picked only (Owners and Admins can pick **Any project**). A Member can hire a crew for a project they are on, with the same rights as hiring one agent; every agent goes through the same checks as a single hire, including the sandbox check (an unsandboxed computer asks for your confirmation once for the whole crew). If one agent cannot be hired, none is, and the message names the agent and the reason. **Your AI plan** counts the agents your AI sign-ins run at once (a Claude plan 3, an API key 4, ChatGPT and Gemini 2 each, added across accounts) from what your computers already report; the server never reads or stores the sign-in and never asks a model. When the crew wants more than that, you see **More than your plan runs at once**: the crew still works, its agents take turns. When a plan cannot be sized the card says **Not known yet** and no warning is shown. Your CEO hires a crew with `aom ceo act hire-crew --crew solo|product|full --projects KEY` (4.22), under the same hiring limits as `hire`, counting the whole crew.
+
+**Pre-review and review by different people.** On a project with two or more reviewers, the person who did a card's pre-review never does its final review: it waits for the other reviewer, so the final review is a real second pair of eyes. With one reviewer the same person does both and the card says "Pre-review and review done by the same person: only one reviewer on the team." Nobody ever reviews or tests a card they built.
+
+**Staffing gaps and Ada's limits.** When a step of a project's workflow needs a role and nobody on the project has it, that gap is evidence enough for Ada to hire one (`--evidence gap:<role>`): no HR recommendation or signal is needed, and the hire records the gap. Filling such a gap completes the team the plan asked for, so it does not count against Ada's hires per day or her total of active hires. The team the setup hires for your plan never counts either (you approved it). People Ada adds on top of that do count, and a hire past either limit is held back for you. **Agents per role per project** and the project budget hold every hire exactly as before. The default limits (2 hires a day, 6 active Ada hires) are unchanged.
 
 **Hiring** one agent works as described in 3.5. Hiring has a few more options:
 
