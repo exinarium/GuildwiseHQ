@@ -20,12 +20,19 @@ import { type CiJobServices, type CiServiceForward, runCiJobs } from './run-jobs
 /**
  * `ci.run`: one repository's approved CI checks on one exact commit. Re-reads the CI file from the vault and checks its
  * sha256 against the approved one, checks the commit out detached (submodules at their pins), and runs the jobs in the
- * sandbox only: without bubblewrap the run is an `error` and nothing runs on the host. A queue of its own
+ * sandbox only (bubblewrap on Linux, Seatbelt on macOS): without it the run is an `error` and nothing runs on the host. A queue of its own
  * (`maxConcurrentCiRuns`) keeps CI from taking shift slots. Whatever happens is an answer, never an exception.
  */
 
 export const CI_NO_SANDBOX =
   'CI checks run only in the sandbox, and the sandbox (bubblewrap) is not available on this workstation. Nothing ran on the host';
+
+/** The refusal when no run box can start: on Linux the text above, unchanged; elsewhere the launcher's reason (never bubblewrap). */
+export function ciNoSandboxText(platform: NodeJS.Platform, reason?: string): string {
+  if (platform === 'linux') return CI_NO_SANDBOX;
+  const why = reason ?? `the private space is not available on ${platform}`;
+  return `CI checks run only in the private space, and it cannot start on this workstation: ${why}. Nothing ran on the host`;
+}
 const KEEP_LOG_RUNS = 50;
 
 export interface CiExecutorDeps {
@@ -35,7 +42,9 @@ export interface CiExecutorDeps {
   logsDir: string;
   vaults: DeployVaults;
   findRepo(remoteUrlNormalized: string): Promise<{ localPath: string } | undefined>;
-  launcher: { sandboxAvailable(): Promise<boolean> };
+  launcher: { sandboxAvailable(): Promise<boolean>; unavailableReason?(): Promise<string> };
+  /** The platform the refusal text is for (test hook; default `process.platform`). */
+  platform?: NodeJS.Platform;
   /** RunsManager.checkLaunch: the executor adds requireSandbox and no network. */
   checkLaunch(o: {
     key: string;
@@ -231,7 +240,15 @@ export class CiExecutor {
     const t0 = now();
     const took = () => Math.max(0, Math.round(now() - t0));
     // 1. the sandbox, before anything is checked out: no host fallback
-    if (!(await this.deps.launcher.sandboxAvailable())) return this.runError(p, CI_NO_SANDBOX, took());
+    if (!(await this.deps.launcher.sandboxAvailable()))
+      return this.runError(
+        p,
+        ciNoSandboxText(
+          this.deps.platform ?? process.platform,
+          await this.deps.launcher.unavailableReason?.(),
+        ),
+        took(),
+      );
     // 2. exactly the approved definition
     const def = await this.definition(p);
     if (typeof def === 'string') return this.runError(p, def, took());
