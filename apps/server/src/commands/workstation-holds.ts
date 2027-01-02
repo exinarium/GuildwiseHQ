@@ -77,6 +77,12 @@ export function groupRequestIds(item: HeldItem): string[] {
   return [...new Set(ids)].slice(0, 50);
 }
 
+/** The server commands the members of a grouped hold hold (for example the setup's environment check). */
+export function groupCommandIds(item: HeldItem): string[] {
+  const ids = (item.group?.members ?? []).map((m) => m.commandId).filter((x): x is string => !!x);
+  return [...new Set(ids)].slice(0, 50);
+}
+
 interface Subject {
   cardId: string | null;
   devopsRequestId: string | null;
@@ -234,8 +240,8 @@ export async function syncWorkstationHolds(
         await exec(
           tx,
           `UPDATE workstation_holds SET kind=$2, summary=$3, command_hash=$4, command_id=$5, shift_id=$6,
-                  approve_command=$7, expires_at=$8, last_seen_at=$9
-                  ${subject ? ', card_id=$10, devops_request_id=$11, project_id=$12' : ''}
+                  approve_command=$7, expires_at=$8, last_seen_at=$9, member_command_ids=$10
+                  ${subject ? ', card_id=$11, devops_request_id=$12, project_id=$13' : ''}
             WHERE id=$1`,
           [
             row.id,
@@ -247,6 +253,7 @@ export async function syncWorkstationHolds(
             command,
             item.expiresAt,
             now,
+            groupCommandIds(item),
             ...(subject ? [subject.cardId, subject.devopsRequestId, subject.projectId] : []),
           ],
         );
@@ -270,8 +277,8 @@ export async function syncWorkstationHolds(
         tx,
         `INSERT INTO workstation_holds (id, workstation_id, user_id, org_id, hold_id, kind, summary, command_hash,
            command_id, shift_id, card_id, devops_request_id, project_id, approve_command, held_at, expires_at,
-           first_seen_at, last_seen_at, desk_item_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18)`,
+           first_seen_at, last_seen_at, desk_item_id, member_command_ids)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$17,$18,$19)`,
         [
           rowId,
           ws.id,
@@ -291,6 +298,7 @@ export async function syncWorkstationHolds(
           item.expiresAt,
           now,
           deskItemId,
+          groupCommandIds(item),
         ],
       );
       if (!deskItemId) continue;

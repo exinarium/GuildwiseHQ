@@ -84,6 +84,8 @@ export const HeldItemSchema = z.object({
             id: z.string().max(64),
             kind: z.string().max(60),
             summary: z.string().max(500),
+            /** The server command this member holds, when it came from one (for example the setup's env check). */
+            commandId: z.string().max(80).optional().catch(undefined),
             /** The DevOps request of a member that is a held DevOps shift start (so the web app can offer Cancel). */
             requestId: z.uuid().optional().catch(undefined),
           }),

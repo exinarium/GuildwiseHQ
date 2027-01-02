@@ -370,6 +370,64 @@ const closeHold = (check: { commandId: string }, reason: string | null = null) =
     reason,
   ]);
 
+/**
+ * The computer holds the check in a grouped hold (one yes for the check and the test services' internet), reported the
+ * way the runner sends it: one item of kind `group` with no command of its own, the check named among its members.
+ * Returns the hold's Desk item.
+ */
+async function holdCheckInGroup(check: { commandId: string }): Promise<string> {
+  const holdId = `g-${check.commandId.slice(0, 8)}`;
+  r.send('approvals.held', {
+    items: [
+      {
+        id: holdId,
+        kind: 'group',
+        summary: 'Set up the project: prepare the environment, internet for the test services',
+        commandHash: 'd'.repeat(64),
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+        group: {
+          members: [
+            {
+              id: 'm-env',
+              kind: 'env.ensure',
+              summary: 'prepare the environment',
+              commandId: check.commandId,
+            },
+            { id: 'm-recipe', kind: 'test.recipe_egress', summary: 'internet for the test services' },
+          ],
+          actions: ['install Node.js 22', 'internet for the test services'],
+          ranWithout: [],
+          shiftIds: [],
+        },
+      },
+    ],
+  });
+  await until(
+    async () => (await qa('SELECT 1 FROM workstation_holds WHERE hold_id=$1', [holdId])).length > 0,
+    3000,
+    'the grouped hold',
+  );
+  const [hold] = await qa('SELECT kind, command_id, desk_item_id FROM workstation_holds WHERE hold_id=$1', [
+    holdId,
+  ]);
+  expect(hold.kind).toBe('group');
+  expect(hold.command_id).toBeNull();
+  expect(hold.desk_item_id).toBeTruthy();
+  return hold.desk_item_id as string;
+}
+
+/** The grouped hold leaves the computer's list (the person answered there), closed at the server clock's time. */
+async function closeGroup() {
+  r.send('approvals.held', { items: [] });
+  await until(
+    async () =>
+      (await qa(`SELECT 1 FROM workstation_holds WHERE kind='group' AND closed_at IS NULL`)).length === 0,
+    3000,
+    'the grouped hold closed',
+  );
+}
+
 /** The computer answers the held check (a no or a hold that expired are answers with no report). */
 async function answerError(check: { commandId: string }, error: string) {
   r.send('command.result', { commandId: check.commandId, ok: false, error });
@@ -457,6 +515,80 @@ describe('a grouped hold of the environment check waits for a person, however lo
     expect(step.state).toBe('failed');
     expect(step.error?.code).toBe('env_not_ready');
     expect(commandsOf(from, 'run.start')).toHaveLength(0);
+  });
+
+  it('a check held in a group with other steps: after 10 hours still waiting on the group, a yes starts the copy', async () => {
+    const { jobId, from } = await upToCommit('WAITK');
+    const check = await envCheck(from);
+    const deskId = await holdCheckInGroup(check);
+    await withClock(async () => {
+      w.t.clock.advance(10 * 3_600_000);
+      await bootstrapPass(w.t.app.ctx);
+    });
+    const step = await testcopy(jobId);
+    const j = await job(jobId);
+    expect(step.state).toBe('running');
+    expect(step.error).toBeUndefined();
+    expect(step.needsYou).toEqual({
+      kind: 'desk',
+      count: 1,
+      deskItemId: deskId,
+      text: `Waiting for your yes on the Desk: prepare the test copy on ${j.computer}`,
+    });
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+
+    // the yes on the computer: the group leaves its list, the check runs and its ready answer starts the copy
+    await closeGroup();
+    await answer(check, true, ENV_REPORT('ready'));
+    await until(async () => commandsOf(from, 'run.start').length === 1, 5000, 'run.start');
+  });
+
+  it('a no on a grouped hold fails the copy as declined, and never starts it', async () => {
+    const { jobId, from } = await upToCommit('WAITL');
+    const check = await envCheck(from);
+    await holdCheckInGroup(check);
+    await closeGroup();
+    await answerError(check, HELD_DENIED_REASON);
+    const step = await testcopy(jobId);
+    expect(step.state).toBe('failed');
+    expect(step.error?.code).toBe('env_tool_declined');
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+  });
+
+  it('for a grouped hold the 45 minutes count from the moment the group closed', async () => {
+    const { jobId, from } = await upToCommit('WAITM');
+    const check = await envCheck(from);
+    await holdCheckInGroup(check);
+    await withClock(async () => {
+      w.t.clock.advance(10 * 3_600_000);
+      await bootstrapPass(w.t.app.ctx);
+      expect((await testcopy(jobId)).state).toBe('running');
+      await closeGroup();
+      w.t.clock.advance(5 * 60_000);
+      await bootstrapPass(w.t.app.ctx);
+      expect((await testcopy(jobId)).state).toBe('running');
+      w.t.clock.advance(41 * 60_000);
+      await bootstrapPass(w.t.app.ctx);
+    });
+    const step = await testcopy(jobId);
+    expect(step.state).toBe('failed');
+    expect(step.error?.code).toBe('env_not_ready');
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+  });
+
+  it('a grouped hold that names another command is not taken for the check', async () => {
+    const { jobId, from } = await upToCommit('WAITN');
+    const check = await envCheck(from);
+    await holdCheckInGroup({ commandId: crypto.randomUUID() });
+    await withClock(async () => {
+      w.t.clock.advance(46 * 60_000);
+      await bootstrapPass(w.t.app.ctx);
+    });
+    const step = await testcopy(jobId);
+    expect(step.state).toBe('failed');
+    expect(step.error?.code).toBe('env_not_ready');
+    await closeGroup();
+    expect(check.commandId).toBeTruthy();
   });
 });
 

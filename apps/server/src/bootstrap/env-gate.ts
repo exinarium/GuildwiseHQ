@@ -6,8 +6,9 @@ import type { AppendInput } from '../eventstore/types.ts';
 
 /**
  * The computer's hold on the environment check a setup test copy waits for (a check the computer holds until a person
- * says yes). Null when the check was never held. `open` while the person has not answered yet; `closedAt` when the hold
- * left the computer's list (approved, denied, expired or gone).
+ * says yes), on its own or in a grouped hold that names the check among its members. Null when the check was never
+ * held. `open` while the person has not answered yet; `closedAt` when the hold left the computer's list (approved,
+ * denied, expired or gone).
  */
 export async function envCheckHoldOf(
   db: Queryable,
@@ -17,7 +18,7 @@ export async function envCheckHoldOf(
   const r = await one(
     db,
     `SELECT h.closed_at, h.desk_item_id FROM workstation_holds h
-       JOIN runner_commands c ON c.id::text = h.command_id
+       JOIN runner_commands c ON c.id::text = h.command_id OR c.id::text = ANY(h.member_command_ids)
       WHERE h.workstation_id=$1 AND c.type='env.ensure' AND c.payload->>'requestId'=$2
       ORDER BY (h.closed_at IS NULL) DESC, h.held_at DESC
       LIMIT 1`,
