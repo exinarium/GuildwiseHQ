@@ -2,6 +2,8 @@ import {
   BOOTSTRAP_CAPABILITY,
   type BootstrapJobDto,
   completePlan,
+  HELD_DENIED_REASON,
+  HELD_EXPIRED_REASON,
   PROJECT_PLAN_CAPABILITY,
   type ProjectPlan,
   type ProjectPlanPayload,
@@ -10,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { splitOutput } from '../src/bootstrap/dto.ts';
 import { bootstrapPass } from '../src/bootstrap/pass.ts';
 import { hygieneReportEvents } from '../src/commands/hygiene.ts';
+import { bootstrapHoldsEnvironment } from '../src/commands/workstation-setup.ts';
 import { appoint } from './helpers/ceo.ts';
 import { closeAdminPool, q } from './helpers/db.ts';
 import type { FakeRunner } from './helpers/fake-runner.ts';
@@ -101,12 +104,38 @@ const job = async (id: string) => (await owner('GET', `/api/bootstrap-jobs/${id}
 const stateOf = (j: BootstrapJobDto, k: string) => j.steps.find((s) => s.key === k)?.state;
 
 const ENV_REPORT = (state: string) => ({ state, stacks: [], tools: [], summary: 'checked', logTail: [] });
+/** The check says a tool needs access, as the computer reports it (the tool and its fix). */
+const ACCESS_REPORT = {
+  state: 'needs_access',
+  stacks: [],
+  tools: [
+    {
+      stack: 'node',
+      tool: 'Chromium system libraries',
+      status: 'needs_access',
+      detail: 'the libraries are missing',
+      fix: 'Install them on the computer',
+    },
+  ],
+  summary: 'Chromium needs system libraries',
+  logTail: [],
+};
 const commandsOf = (from: number, name: string) =>
   r.received.slice(from).filter((c: any) => c.type === 'command' && c.command === name) as any[];
 const testcopy = async (id: string) => (await job(id)).steps.find((s) => s.key === 'testcopy')!;
 
-/** Runs a job up to its saved first version, with the clone reported and a runner that can do the environment check. */
-async function upToCommit(key: string) {
+/** Runs the test with the server clock free to move on, then puts it back (the waits are counted on that clock). */
+async function withClock<T>(fn: () => Promise<T>): Promise<T> {
+  const base = w.t.clock.offsetMs;
+  try {
+    return await fn();
+  } finally {
+    w.t.clock.setOffset(base);
+  }
+}
+
+/** Runs a job through its repository and tools steps, with the clone reported and a runner that can do the check. */
+async function throughTools(key: string) {
   const from = r.received.length;
   const started = await startJob(key);
   await answer(await stepCommand(from, 'repository'), true, {
@@ -130,10 +159,16 @@ async function upToCommit(key: string) {
     [wsId, repoId],
   );
   await answer(await stepCommand(from, 'tools'), true, { ok: true, facts: { toolsDone: 1, toolsTotal: 1 } });
-  await answer(await stepCommand(from, 'starter'), true, { ok: true, facts: {} });
+  return { ...started, wsId, orgId, from };
+}
+
+/** Runs a job up to its saved first version, with the clone reported and a runner that can do the environment check. */
+async function upToCommit(key: string) {
+  const t = await throughTools(key);
+  await answer(await stepCommand(t.from, 'starter'), true, { ok: true, facts: {} });
   const beforeCommit = r.received.length;
-  await answer(await stepCommand(from, 'commit'), true, { ok: true, facts: { sha: 'abcdef1234' } });
-  return { ...started, wsId, orgId, from: beforeCommit };
+  await answer(await stepCommand(t.from, 'commit'), true, { ok: true, facts: { sha: 'abcdef1234' } });
+  return { ...t, from: beforeCommit };
 }
 
 async function envCheck(from: number, n = 1) {
@@ -274,10 +309,154 @@ describe('the test copy waits for its environment', () => {
     expect(commandsOf(from, 'run.start')).toHaveLength(0);
   });
 
-  it('a needs_access answer with nothing on the Desk is not ready, never a silent wait', async () => {
+  it('a needs_access answer with nothing on the Desk waits a short grace, then says what is missing, never not ready', async () => {
     const { jobId, from } = await upToCommit('WAITD');
-    await answer(await envCheck(from), true, ENV_REPORT('needs_access'));
-    expect((await testcopy(jobId)).error?.code).toBe('env_not_ready');
+    await answer(await envCheck(from), true, ACCESS_REPORT);
+    // inside the grace a tool question may still arrive: the step keeps waiting, with no failure
+    expect((await testcopy(jobId)).state).toBe('running');
+    await withClock(async () => {
+      w.t.clock.advance(2 * 60_000);
+      await bootstrapPass(w.t.app.ctx);
+    });
+    const step = await testcopy(jobId);
+    const j = await job(jobId);
+    expect(step.state).toBe('failed');
+    expect(step.error?.code).toBe('env_needs_access');
+    expect(step.error?.title).toBe(
+      `The test copy cannot start: ${j.computer} needs access it cannot ask for on the Desk.`,
+    );
+    expect(step.error?.output).toEqual({
+      reason: 'What is missing:',
+      lines: ['Chromium system libraries: the libraries are missing', 'Install them on the computer'],
+    });
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+  });
+
+  it('a tool question that arrives within the grace is waited on, not failed', async () => {
+    const { jobId, projectId, wsId, orgId, from } = await upToCommit('WAITF');
+    await answer(await envCheck(from), true, ACCESS_REPORT);
+    const itemId = await toolItem(orgId, projectId, wsId);
+    await bootstrapPass(w.t.app.ctx);
+    const step = await testcopy(jobId);
+    expect(step.state).toBe('running');
+    expect(step.error).toBeUndefined();
+    expect(step.needsYou).toMatchObject({ kind: 'desk', deskItemId: itemId });
+  });
+});
+
+/** A grouped approval holds the check on the computer until a person says yes. The hold as the server mirrors it. */
+async function holdCheck(wsId: string, orgId: string, check: { commandId: string }): Promise<string> {
+  const [{ id: deskId }] = await qa(
+    `INSERT INTO desk_items (id, org_id, kind, subkind, title, data, created_at, updated_at)
+     VALUES (gen_random_uuid(), $1, 'alert', 'workstation_hold', 'Waiting for your approval', '{}', now(), now())
+     RETURNING id`,
+    [orgId],
+  );
+  await qa(
+    `INSERT INTO workstation_holds (workstation_id, user_id, org_id, hold_id, kind, summary, command_hash, command_id,
+       held_at, expires_at, first_seen_at, last_seen_at, desk_item_id)
+     VALUES ($1, $2, $3, $4, 'env.ensure', 'Preparing an environment', 'hash', $5,
+       now(), now() + interval '24 hours', now(), now(), $6)`,
+    [wsId, w.owner.id, orgId, crypto.randomUUID(), check.commandId, deskId],
+  );
+  return deskId as string;
+}
+
+/** Closes the hold as the computer reports it (approved, denied or gone) at the server clock's time. */
+const closeHold = (check: { commandId: string }, reason: string | null = null) =>
+  qa(`UPDATE workstation_holds SET closed_at=$2, close_reason=$3 WHERE command_id=$1`, [
+    check.commandId,
+    w.t.app.ctx.clock.now(),
+    reason,
+  ]);
+
+/** The computer answers the held check (a no or a hold that expired are answers with no report). */
+async function answerError(check: { commandId: string }, error: string) {
+  r.send('command.result', { commandId: check.commandId, ok: false, error });
+  await r.barrier();
+}
+
+describe('a grouped hold of the environment check waits for a person, however long it takes', () => {
+  it('after more than 45 minutes it is still waiting; a yes later starts the copy by itself', async () => {
+    const { jobId, wsId, orgId, from } = await upToCommit('WAITG');
+    const check = await envCheck(from);
+    const deskId = await holdCheck(wsId, orgId, check);
+    await withClock(async () => {
+      w.t.clock.advance(10 * 3_600_000);
+      await bootstrapPass(w.t.app.ctx);
+    });
+    const step = await testcopy(jobId);
+    const j = await job(jobId);
+    expect(step.state).toBe('running');
+    expect(step.error).toBeUndefined();
+    expect(step.needsYou).toEqual({
+      kind: 'desk',
+      count: 1,
+      deskItemId: deskId,
+      text: `Waiting for your yes on the Desk: prepare the test copy on ${j.computer}`,
+    });
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+
+    // the yes on the computer: the hold closes, the check runs and its ready answer starts the copy
+    await closeHold(check);
+    await answer(check, true, ENV_REPORT('ready'));
+    await until(async () => commandsOf(from, 'run.start').length === 1, 5000, 'run.start');
+  });
+
+  it('a no on the computer fails the copy as declined, and never starts it', async () => {
+    const { jobId, wsId, orgId, from } = await upToCommit('WAITH');
+    const check = await envCheck(from);
+    await holdCheck(wsId, orgId, check);
+    await closeHold(check, 'denied_from_desk');
+    await answerError(check, HELD_DENIED_REASON);
+    const step = await testcopy(jobId);
+    const j = await job(jobId);
+    expect(step.state).toBe('failed');
+    expect(step.error?.code).toBe('env_tool_declined');
+    expect(step.error?.title).toBe(`You said no to preparing the test copy on ${j.computer}.`);
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+  });
+
+  it('a hold that ran out of its 24 hours fails the copy with a true reason, and never starts it', async () => {
+    const { jobId, wsId, orgId, from } = await upToCommit('WAITI');
+    const check = await envCheck(from);
+    await holdCheck(wsId, orgId, check);
+    await closeHold(check, 'expired');
+    await answerError(check, HELD_EXPIRED_REASON);
+    const step = await testcopy(jobId);
+    const j = await job(jobId);
+    expect(step.state).toBe('failed');
+    expect(step.error?.code).toBe('env_approval_expired');
+    expect(step.error?.title).toBe(
+      `Nobody answered the approval for the test copy on ${j.computer} within 24 hours.`,
+    );
+    expect(step.error?.body).toBe(
+      'Press Try again to be asked again, or skip and start the test copy later.',
+    );
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
+  });
+
+  it('the 45 minutes count from the moment the hold closed, and fail the copy only after them', async () => {
+    const { jobId, wsId, orgId, from } = await upToCommit('WAITJ');
+    const check = await envCheck(from);
+    await holdCheck(wsId, orgId, check);
+    await withClock(async () => {
+      w.t.clock.advance(10 * 3_600_000);
+      await bootstrapPass(w.t.app.ctx);
+      expect((await testcopy(jobId)).state).toBe('running');
+      // the hold closes now (approved on the computer, the answer not yet heard); 5 minutes later it is not stale
+      await closeHold(check);
+      w.t.clock.advance(5 * 60_000);
+      await bootstrapPass(w.t.app.ctx);
+      expect((await testcopy(jobId)).state).toBe('running');
+      // 46 minutes after the close, with no answer heard: not ready
+      w.t.clock.advance(41 * 60_000);
+      await bootstrapPass(w.t.app.ctx);
+    });
+    const step = await testcopy(jobId);
+    expect(step.state).toBe('failed');
+    expect(step.error?.code).toBe('env_not_ready');
+    expect(commandsOf(from, 'run.start')).toHaveLength(0);
   });
 });
 
@@ -357,6 +536,118 @@ describe('a missing working branch while the setup saves its first version', () 
     const after = await reportOnce();
     expect((after[0]!.event as any).payload.repos[0].problem).toMatchObject({ kind: 'branch_missing' });
     expect(await findings()).toEqual([{ kind: 'branch_missing' }]);
+  });
+});
+
+/** The hygiene report of the project's repository, with its working branch reported as missing. */
+async function branchMissingReport(projectId: string) {
+  const ctx = w.t.app.ctx;
+  const [repo] = await qa('SELECT id, name FROM project_repos WHERE project_id=$1', [projectId]);
+  const [job] = await qa('SELECT workstation_id, org_id FROM bootstrap_jobs WHERE project_id=$1', [
+    projectId,
+  ]);
+  const spec = {
+    trigger: 'manual' as const,
+    repos: [
+      {
+        repoId: repo.id,
+        projectId,
+        projectKey: 'BR',
+        projectName: 'Salon bookings',
+        name: repo.name,
+        localPath: `/tmp/${repo.name}`,
+        remoteUrl: `https://github.com/acme/${repo.name}`,
+        workingBranch: 'main',
+        branchSource: 'repo' as const,
+        branchPrefix: 'aom/',
+        finishedBranches: [],
+        finishedCards: [],
+      },
+    ],
+  };
+  const report = {
+    repos: [
+      {
+        repoId: repo.id,
+        actions: [],
+        problem: { kind: 'branch_missing' as const, detail: 'main is not on origin' },
+        branches: [],
+        uncommitted: [],
+        pushed: false,
+        removedBranches: [],
+        cleaned: [],
+      },
+    ],
+  };
+  const events = await hygieneReportEvents(
+    ctx,
+    ctx.pool as never,
+    {
+      id: null,
+      org_id: job.org_id,
+      workstation_id: job.workstation_id,
+      origin: null,
+      hygiene: spec as never,
+    },
+    null,
+    report as never,
+  );
+  await ctx.store.append(events);
+  return { events, repoId: repo.id as string };
+}
+
+describe('a working branch the setup could not make', () => {
+  /** The hold is released and the missing branch is reported for the repository, in the job's state. */
+  async function expectReported(jobId: string, projectId: string, state: string) {
+    const [j] = await qa('SELECT state FROM bootstrap_jobs WHERE id=$1', [jobId]);
+    expect(j.state).toBe(state);
+    expect(await bootstrapHoldsEnvironment(w.t.app.ctx.pool as never, projectId)).toBe(false);
+    const { events, repoId } = await branchMissingReport(projectId);
+    expect((events[0]!.event as any).payload.repos[0].problem).toMatchObject({ kind: 'branch_missing' });
+    expect(
+      await qa(`SELECT kind FROM hygiene_findings WHERE subject=$1 AND status='open'`, [repoId]),
+    ).toEqual([{ kind: 'branch_missing' }]);
+  }
+
+  it('a step that fails before the commit step releases the hold and reports the branch', async () => {
+    const { jobId, projectId, from } = await throughTools('BRFAIL');
+    await answer(await stepCommand(from, 'starter'), true, { ok: false, code: 'starter_failed', facts: {} });
+    await expectReported(jobId, projectId, 'failed');
+  });
+
+  it('a step the computer cancels (it answers with an error) releases the hold and reports the branch', async () => {
+    const { jobId, projectId, from } = await throughTools('BRCANCEL');
+    const cmd = await stepCommand(from, 'starter');
+    r.send('command.result', { commandId: cmd.commandId, ok: false, error: 'cancelled on the computer' });
+    await r.barrier();
+    await expectReported(jobId, projectId, 'failed');
+  });
+
+  it('a step the server gives up on (its command is lost) releases the hold and reports the branch', async () => {
+    const { jobId, projectId, from } = await throughTools('BRLOST');
+    await stepCommand(from, 'starter');
+    await qa(
+      `UPDATE runner_commands SET status='failed'
+        WHERE id=(SELECT command_id FROM bootstrap_steps WHERE job_id=$1 AND step='starter')`,
+      [jobId],
+    );
+    await bootstrapPass(w.t.app.ctx);
+    await expectReported(jobId, projectId, 'failed');
+  });
+
+  it('Try again makes the job running again, and the hold comes back with it', async () => {
+    const { jobId, projectId, from } = await throughTools('BRRETRY');
+    await answer(await stepCommand(from, 'starter'), true, { ok: false, code: 'starter_failed', facts: {} });
+    await expectReported(jobId, projectId, 'failed');
+    expect((await owner('POST', `/api/bootstrap-jobs/${jobId}/steps/starter/retry`)).status).toBe(200);
+    expect(await bootstrapHoldsEnvironment(w.t.app.ctx.pool as never, projectId)).toBe(true);
+    const { events } = await branchMissingReport(projectId);
+    expect((events[0]!.event as any).payload.repos[0].problem).toBeNull();
+  });
+
+  it('a job that saves its first version is unchanged: the hold ends and the branch is reported', async () => {
+    const { jobId, projectId } = await upToCommit('BROK');
+    await expectReported(jobId, projectId, 'running');
   });
 });
 
