@@ -5,10 +5,11 @@ import {
   type BootstrapStepDto,
   type BootstrapStepKey,
   type BootstrapStepState,
+  devopsNameOr,
 } from '@aom/shared';
 import { Check, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useAskAtlas, useRetryStep, useSkipStep } from '../../api/queries/bootstrap.ts';
+import { useAskDevops, useRetryStep, useSkipStep } from '../../api/queries/bootstrap.ts';
 import { Button, ButtonLink, cx, ErrorBox } from '../ui.tsx';
 import { SetupQuestion, setupQuestionHeadingId, setupQuestionWords } from './SetupQuestion.tsx';
 
@@ -97,8 +98,8 @@ export function BootstrapStepList({
   const jobId = job?.id ?? '';
   const retry = useRetryStep(jobId);
   const skip = useSkipStep(jobId);
-  const atlas = useAskAtlas(jobId);
-  const [toast, setToast] = useState(false);
+  const askDevops = useAskDevops(jobId);
+  const devops = devopsNameOr(job?.devopsName);
   const [announcement, setAnnouncement] = useState('');
   const seen = useRef<Map<BootstrapStepKey, BootstrapStepState> | null>(null);
   const seenQuestions = useRef<Set<string>>(new Set());
@@ -275,16 +276,29 @@ export function BootstrapStepList({
                             {s.skipLabel}
                           </Button>
                         )}
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={busy}
-                          onClick={() => atlas.mutate(s.key, { onSuccess: () => setToast(true) })}
-                        >
-                          {BOOTSTRAP_WORDS.askAtlas}
-                        </Button>
+                        {s.canAskDevops && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={busy || askDevops.isPending}
+                            onClick={() => askDevops.mutate(s.key)}
+                            data-testid={`bootstrap-ask-devops-${s.key}`}
+                          >
+                            {BOOTSTRAP_WORDS.askDevops(devops)}
+                          </Button>
+                        )}
                       </div>
                     </>
+                  )}
+                  {s.devopsHelp && (
+                    <p
+                      role="status"
+                      className="mt-2 text-sm text-muted"
+                      data-testid={`bootstrap-devops-help-${s.key}`}
+                      data-state={s.devopsHelp.state}
+                    >
+                      {s.devopsHelp.text}
+                    </p>
                   )}
                 </div>
               )}
@@ -292,13 +306,8 @@ export function BootstrapStepList({
           );
         })}
       </ol>
-      {toast && (
-        <p role="status" className="text-sm text-muted" data-testid="bootstrap-atlas-toast">
-          {BOOTSTRAP_WORDS.askAtlasToast}
-        </p>
-      )}
-      {(retry.error || skip.error || atlas.error) && (
-        <ErrorBox error={retry.error ?? skip.error ?? atlas.error} />
+      {(retry.error || skip.error || askDevops.error) && (
+        <ErrorBox error={retry.error ?? skip.error ?? askDevops.error} />
       )}
     </>
   );

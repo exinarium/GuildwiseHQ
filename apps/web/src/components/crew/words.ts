@@ -15,7 +15,6 @@ export const CREW_WANTS = (need: number) =>
 export const DEVOPS_TITLE = (computer: string) => `DevOps, comes with ${computer}`;
 export const DEVOPS_DOES = 'Looks after this computer: tools, test copies and releases.';
 export const DEVOPS_NOTE = 'Hired automatically.';
-export const DEVOPS_NAME = 'Atlas';
 export const crewSummaryText = (crewName: string, agents: number, devops: string) =>
   `${crewName}: ${agents} agents and ${devops}`;
 export const EMPTY_TITLE = 'So far it is you and Ada';

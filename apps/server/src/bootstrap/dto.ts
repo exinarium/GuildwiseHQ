@@ -7,6 +7,8 @@ import {
   type BootstrapStepDto,
   canRetry,
   canSkip,
+  devopsNameOr,
+  EnvironmentReportSchema,
   failureText,
   jobStateOf,
   nextStepOf,
@@ -15,9 +17,12 @@ import {
   toolName,
   toolsNeededBy,
 } from '@aom/shared';
+import { devopsAgentOn } from '../commands/devops.ts';
 import type { Ctx } from '../context.ts';
 import { iso, one, type Queryable, type Row, rows } from '../db/sql.ts';
+import { devopsHelpOf, latestBootstrapRequests } from './devops-help.ts';
 import { loadSteps, repoNameOf, specOf } from './engine.ts';
+import { envCheckHoldOf } from './env-gate.ts';
 import { jobToolItems, setupQuestionsOf, upFrontLines } from './questions.ts';
 
 /**
@@ -50,6 +55,13 @@ export async function jobDto(
   const ba = ordered.find((c) => c.role_key === 'ba')?.name;
   const online = ctx.services.runners.isOnline(job.workstation_id as string);
   const slug = repoNameOf(spec);
+  // the organization's own engineer only, the same rule the ask route files the request under
+  const devopsAgent = await devopsAgentOn(db, job.workstation_id as string, job.org_id as string, {
+    strict: true,
+  });
+  const devopsName = devopsAgent?.name ?? null;
+  const devops = devopsNameOr(devopsName);
+  const asked = await latestBootstrapRequests(db, job.id as string);
   const copy = await testCopyDetails(db, job, parsed);
   const questions =
     opts.viewerId && job.state === 'running'
@@ -71,7 +83,7 @@ export async function jobDto(
     const notApplicable = facts.notApplicable === true && state === 'skipped';
     const errCode = r.error_code as BootstrapErrorCode | null;
     const errFacts = (r.error_facts ?? {}) as BootstrapFacts;
-    const text = errCode ? failureText(errCode, errFacts, spec, computer) : null;
+    const text = errCode ? failureText(errCode, errFacts, spec, computer, devops) : null;
     const dto: BootstrapStepDto = {
       key,
       position: i + 1,
@@ -113,6 +125,9 @@ export async function jobDto(
       if (yes && !toolItems.some((i) => i.status === 'open'))
         dto.progress = BOOTSTRAP_WORDS.progressInstalling(labelOf(yes.data), computer);
     }
+    const help = devopsHelpOf(asked.get(key), (r.error_at as Date | null) ?? null, devops);
+    if (help) dto.devopsHelp = help;
+    dto.canAskDevops = state === 'failed' && devopsName !== null && help?.state !== 'open';
     if (canSkip({ key, state }))
       dto.skipLabel = key === 'tools' ? BOOTSTRAP_WORDS.skipTools : BOOTSTRAP_WORDS.skipTestCopy;
     if (state === 'failed' && errCode && text) {
@@ -138,7 +153,15 @@ export async function jobDto(
       };
     } else if (state === 'running' && p.waitingOnDesk)
       dto.needsYou = { kind: 'desk', count: p.waitingOnDesk };
-    else if (state === 'running' && (STEP_RUNNER.has(key) || checking) && !online)
+    else if (key === 'testcopy' && state === 'running' && copy.held) {
+      // the computer holds the check until a person says yes on the Desk; the copy then starts by itself
+      dto.needsYou = {
+        kind: 'desk',
+        count: 1,
+        ...(copy.held.deskItemId ? { deskItemId: copy.held.deskItemId } : {}),
+        text: BOOTSTRAP_WORDS.waitingForCopyYes(computer),
+      };
+    } else if (state === 'running' && (STEP_RUNNER.has(key) || checking) && !online)
       dto.needsYou = { kind: 'computer_offline', computer };
     else if (checking) dto.note = BOOTSTRAP_WORDS.checkingTools(computer);
     if (r.started_at) dto.startedAt = iso(r.started_at as Date) ?? '';
@@ -158,6 +181,7 @@ export async function jobDto(
     startedAt: iso(job.created_at as Date) ?? '',
     doneCount,
     computer,
+    devopsName,
     steps,
   };
   const neededBy = toolsNeededBy(spec);
@@ -216,6 +240,7 @@ async function testCopyDetails(
   output?: { reason: string; lines: string[] };
   openDeskItemId?: string;
   waitingLabel?: string;
+  held?: { deskItemId: string | null };
 }> {
   const step = steps.find((s) => s.key === 'testcopy');
   if (!step) return {};
@@ -223,17 +248,32 @@ async function testCopyDetails(
     output?: { reason: string; lines: string[] };
     openDeskItemId?: string;
     waitingLabel?: string;
+    held?: { deskItemId: string | null };
   } = {};
   if (step.waitingFor) {
     const item = await one(db, 'SELECT data FROM desk_items WHERE id=$1', [step.waitingFor.deskItemId]);
     const label = (item?.data as { toolLabel?: unknown } | undefined)?.toolLabel;
     if (typeof label === 'string') out.waitingLabel = label;
   }
+  if (step.state === 'running' && !step.envId && step.envCheckId) {
+    const hold = await envCheckHoldOf(db, job.workstation_id as string, step.envCheckId);
+    if (hold?.open) out.held = { deskItemId: hold.deskItemId };
+  }
   if (step.state !== 'failed') return out;
   if (step.envId) {
     const env = await one(db, 'SELECT last_error FROM run_environments WHERE id=$1', [step.envId]);
     const text = (env?.last_error as string | null) ?? null;
     if (text) out.output = splitOutput(text);
+  } else {
+    const failed = await one(
+      db,
+      `SELECT pe.report FROM bootstrap_steps s
+         JOIN project_environments pe ON pe.project_id = $2 AND pe.workstation_id = $3
+        WHERE s.job_id=$1 AND s.step='testcopy' AND s.error_code='env_needs_access'`,
+      [job.id, job.project_id, job.workstation_id],
+    );
+    const needs = failed ? accessOutputOf(failed.report) : undefined;
+    if (needs) out.output = needs;
   }
   const open = await one(
     db,
@@ -251,6 +291,20 @@ function stepTurnBegan(before: readonly Row[], job: Row): number {
     .map((s) => (s.finished_at ? new Date(s.finished_at as Date).getTime() : 0))
     .filter((t) => t > 0);
   return Math.max(new Date(job.created_at as Date).getTime(), ...times);
+}
+
+/**
+ * What the computer reported as needing access (each tool with its detail and fix), for a test copy that failed
+ * `env_needs_access`: the person sees what is missing, not a bare failure.
+ */
+export function accessOutputOf(report: unknown): { reason: string; lines: string[] } | undefined {
+  const parsed = EnvironmentReportSchema.safeParse(report);
+  if (!parsed.success) return undefined;
+  const tools = parsed.data.tools.filter((t) => t.status === 'needs_access');
+  const lines = tools.length
+    ? tools.flatMap((t) => [`${t.tool}: ${t.detail ?? 'needs access'}`, ...(t.fix ? [t.fix] : [])])
+    : [parsed.data.summary];
+  return { reason: BOOTSTRAP_WORDS.whatIsMissing, lines: lines.map((l) => l.slice(0, 300)).slice(0, 15) };
 }
 
 /** The failing step and the last 15 lines of its output, each kept short. */

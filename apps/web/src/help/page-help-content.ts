@@ -642,8 +642,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
         text: 'Only the tools and the test copy can be skipped. Agents ask for a missing tool on your Desk when they need it.',
       },
       {
-        name: 'Ask Atlas to look',
-        text: 'Sends the failure to the DevOps engineer. You get a Desk note.',
+        name: 'Ask the DevOps engineer to look',
+        text: 'The button names your DevOps engineer. It sends the failure to them, and the step says when they are looking and when they are done; then press Try again. It is not shown when the computer has no DevOps engineer.',
       },
     ],
     article: 'projects',

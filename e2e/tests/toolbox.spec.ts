@@ -499,7 +499,19 @@ test('tools.report: Settings > Tools lists each tool with version and project, t
   const go = page.getByTestId('tool-go');
   await expect(go).toHaveAttribute('data-state', 'failed');
   await expect(go).toContainText('The Go download did not match its checksum.');
-  await expect(go).toContainText('Nothing was installed. Try again; if it happens again, ask Atlas to look.');
+  const agents = (await (await api.get('/api/agents')).json()).agents as {
+    isDevops?: boolean;
+    status?: string;
+    workstationId?: string;
+    name?: string;
+  }[];
+  const devops =
+    agents
+      .find((a) => a.isDevops && a.status === 'active' && a.workstationId === pc.workstationId)
+      ?.name?.trim() || 'the DevOps engineer';
+  await expect(go).toContainText(
+    `Nothing was installed. Try again; if it happens again, ask ${devops} to look.`,
+  );
   const browserRow = page.getByTestId('tool-playwright-chromium');
   await expect(browserRow).toContainText('The browser for tests did not download.');
   await expect(browserRow).toContainText(

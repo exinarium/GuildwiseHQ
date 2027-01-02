@@ -1,3 +1,4 @@
+import { DEVOPS_FALLBACK, sentenceStart } from '../crews/devops-name.ts';
 import { STARTERS } from '../stacks/catalogue.ts';
 import { commandText } from '../stacks/command.ts';
 import { stepsNotApplicable } from './derive.ts';
@@ -17,8 +18,14 @@ export const BOOTSTRAP_WORDS = {
   tryAgain: 'Try again',
   skipTools: 'Skip, install it later',
   skipTestCopy: 'Skip, start it later',
-  askAtlas: 'Ask Atlas to look',
-  askAtlasToast: 'Atlas is looking. You will get a Desk note.',
+  /** The button on a failed step; `name` is the DevOps engineer's own name or "the DevOps engineer". */
+  askDevops: (name: string) => `Ask ${name} to look`,
+  /** The step's DevOps request is open. */
+  devopsLooking: (name: string) => `${sentenceStart(name)} is looking. You will get a Desk note.`,
+  /** The step's DevOps request is done. */
+  devopsFinished: (name: string) => `${sentenceStart(name)} has finished looking. Try again.`,
+  /** The step's DevOps request failed or was cancelled. */
+  devopsStopped: (name: string) => `${sentenceStart(name)} could not finish. Try again, or ask again.`,
   saveAndClose: 'Save and close',
   /** The state of a line, read out to screen readers (B2r: "waiting, running, done or failed"). */
   stepState: {
@@ -40,9 +47,12 @@ export const BOOTSTRAP_WORDS = {
   waitingForYes: (tool: string, version: string, computer: string) =>
     `Waiting for your yes: install ${tool}${version ? ` ${version}` : ''} on ${computer}`,
   answerOnDesk: 'Answer on the Desk',
+  waitingForCopyYes: (computer: string) =>
+    `Waiting for your yes on the Desk: prepare the test copy on ${computer}`,
   checkingTools: (computer: string) =>
     `Checking the tools on ${computer} first. The test copy starts when they are ready.`,
   failedStepOutput: 'Last output',
+  whatIsMissing: 'What is missing:',
   homeTitle: (name: string) => `Setting up ${name}`,
   homeProgress: (done: number) => `${done} of 8 steps done`,
   homeNeedsYou: (title: string) => `${title} needs you`,
@@ -196,6 +206,7 @@ export function failureText(
   facts: BootstrapFacts,
   spec: BootstrapSpec,
   computer: string,
+  devops: string = DEVOPS_FALLBACK,
 ): { title: string; body: string } {
   const repo =
     facts.repoFullName ??
@@ -226,12 +237,12 @@ export function failureText(
     case 'checksum_failed':
       return {
         title: `The ${tool} download did not match its checksum.`,
-        body: 'Nothing was installed. Try again; if it happens again, ask Atlas to look.',
+        body: `Nothing was installed. Try again; if it happens again, ask ${devops} to look.`,
       };
     case 'tool_unsupported':
       return {
         title: `The ${tool} cannot be installed on ${computer}.`,
-        body: 'Skip it for now, or ask Atlas to look.',
+        body: `Skip it for now, or ask ${devops} to look.`,
       };
     case 'tool_not_allowed':
       return {
@@ -250,7 +261,7 @@ export function failureText(
     case 'tool_install_failed':
       return {
         title: `The ${tool} was not installed.`,
-        body: 'Nothing is broken. Try again, or ask Atlas to look.',
+        body: `Nothing is broken. Try again, or ask ${devops} to look.`,
       };
     case 'not_signed_in':
       return {
@@ -270,22 +281,22 @@ export function failureText(
     case 'repo_exists_other':
       return {
         title: `${repo} already exists and has code in it.`,
-        body: 'Nothing was changed. Pick another name on the plan, or ask Atlas to look.',
+        body: `Nothing was changed. Pick another name on the plan, or ask ${devops} to look.`,
       };
     case 'folder_exists':
       return {
         title: `The folder for ${repo || spec.projectName} already exists on ${computer}.`,
-        body: 'Nothing was changed. Pick another name on the plan, or ask Atlas to look.',
+        body: `Nothing was changed. Pick another name on the plan, or ask ${devops} to look.`,
       };
     case 'create_refused':
       return {
         title: `${repo || 'The repository'} was not created.`,
-        body: 'Nothing was changed. Try again, or ask Atlas to look.',
+        body: `Nothing was changed. Try again, or ask ${devops} to look.`,
       };
     case 'clone_failed':
       return {
         title: `${repo} could not be copied to ${computer}.`,
-        body: 'Nothing was changed. Try again, or ask Atlas to look.',
+        body: `Nothing was changed. Try again, or ask ${devops} to look.`,
       };
     case 'created_not_copied':
       return {
@@ -295,7 +306,7 @@ export function failureText(
     case 'created_not_added':
       return {
         title: `${repo || 'The repository'} exists, but Guildwise could not add it to the project.`,
-        body: 'Try again: it is safe and does not make a second repository. If it happens again, ask Atlas to look.',
+        body: `Try again: it is safe and does not make a second repository. If it happens again, ask ${devops} to look.`,
       };
     case 'starter_failed':
     case 'starter_timeout': {
@@ -303,7 +314,7 @@ export function failureText(
       const cmd = st ? commandText(st.create.steps, { name: 'app' }) : 'The command';
       return {
         title: 'The starter app was not created.',
-        body: `${cmd} stopped with an error${facts.exitCode !== undefined ? ` (code ${facts.exitCode})` : ''}. Nothing was saved. Ask Atlas to look, or try again.`,
+        body: `${cmd} stopped with an error${facts.exitCode !== undefined ? ` (code ${facts.exitCode})` : ''}. Nothing was saved. Ask ${devops} to look, or try again.`,
       };
     }
     case 'no_identity':
@@ -314,7 +325,7 @@ export function failureText(
     case 'push_refused':
       return {
         title: `The first version was not saved to ${repo}.`,
-        body: 'The host refused it. Nothing was changed. Ask Atlas to look.',
+        body: `The host refused it. Nothing was changed. Ask ${devops} to look.`,
       };
     case 'origin_unreachable':
       return {
@@ -329,12 +340,24 @@ export function failureText(
     case 'start_failed':
       return {
         title: 'The test copy did not start.',
-        body: 'Atlas can look at why; the team can work without it.',
+        body: `${sentenceStart(devops)} can look at why; the team can work without it.`,
       };
     case 'env_tool_declined':
       return {
-        title: `You said no to installing ${toolName(spec, facts.toolId)}${facts.toolVersion ? ` ${facts.toolVersion}` : ''} on ${computer}.`,
+        title: facts.toolId
+          ? `You said no to installing ${toolName(spec, facts.toolId)}${facts.toolVersion ? ` ${facts.toolVersion}` : ''} on ${computer}.`
+          : `You said no to preparing the test copy on ${computer}.`,
         body: 'The test copy needs it. Try again to be asked again, or skip and start the test copy later.',
+      };
+    case 'env_approval_expired':
+      return {
+        title: `Nobody answered the approval for the test copy on ${computer} within 24 hours.`,
+        body: 'Press Try again to be asked again, or skip and start the test copy later.',
+      };
+    case 'env_needs_access':
+      return {
+        title: `The test copy cannot start: ${computer} needs access it cannot ask for on the Desk.`,
+        body: 'The access is set up on the computer itself. What is missing is listed below. Fix it there, then try again, or skip and start the test copy later.',
       };
     case 'env_not_ready':
       return {
@@ -365,10 +388,13 @@ export function failureText(
     case 'no_workstation':
       return { title: 'There is no computer for the team.', body: 'Connect a computer, then try again.' };
     default:
-      return { title: 'Something went wrong.', body: 'Nothing was lost. Try again, or ask Atlas to look.' };
+      return {
+        title: 'Something went wrong.',
+        body: `Nothing was lost. Try again, or ask ${devops} to look.`,
+      };
   }
 }
 
-/** The failure words for Atlas's Desk note. */
-export const askAtlasSummary = (project: string, step: BootstrapStepKey, code: BootstrapErrorCode): string =>
-  `Setting up ${project}: the step "${step}" failed (${code}). Please look at why.`;
+/** The summary of the DevOps request for a failed step (the DevOps engineer's Desk note). */
+export const askDevopsSummary = (project: string, step: BootstrapStepKey, code: BootstrapErrorCode): string =>
+  `Setting up ${project}: the step "${step}" failed (${code}). Please look at why and repair this computer if you can; start nothing else.`;

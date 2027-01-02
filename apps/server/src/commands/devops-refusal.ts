@@ -1,4 +1,9 @@
-import type { DevOpsRuntimeRefusal, DevopsWork } from '@aom/shared';
+import {
+  asDevopsRequestKind,
+  type DevOpsRequestKind,
+  type DevOpsRuntimeRefusal,
+  type DevopsWork,
+} from '@aom/shared';
 import type { Row } from '../db/sql.ts';
 
 /**
@@ -22,13 +27,32 @@ export function runtimeRefusalOf(msg: {
   );
 }
 
+/** What each kind of request asks for, in plain words, for the refusal text. */
+const WORK_OF: Record<DevOpsRequestKind, string> = {
+  run: 'setting up a run',
+  recipe: 'a run recipe',
+  run_scan: 'a read-only scan',
+  deploy_scan: 'a read-only scan',
+  bootstrap: 'looking at a failed Start the project step',
+};
+
+/** The work each kind of request asks for, as the runtime rule names it (a bootstrap request may repair the computer). */
+const WORK_KIND: Record<DevOpsRequestKind, DevopsWork> = {
+  run: 'box',
+  recipe: 'box',
+  run_scan: 'scan',
+  deploy_scan: 'scan',
+  bootstrap: 'box',
+};
+
+const kindOf = (req: Row): DevOpsRequestKind | undefined =>
+  asDevopsRequestKind(((req.context ?? {}) as { requestKind?: unknown }).requestKind);
+
 /** What the request asks for, in plain words, for the refusal text. */
 export function refusedWorkOf(req: Row): string {
   if (req.hygiene) return 'a repository hygiene run';
-  const kind = ((req.context ?? {}) as { requestKind?: string }).requestKind;
-  if (kind === 'run_scan' || kind === 'deploy_scan') return 'a read-only scan';
-  if (kind === 'run') return 'setting up a run';
-  if (kind === 'recipe') return 'a run recipe';
+  const kind = kindOf(req);
+  if (kind) return WORK_OF[kind];
   if (req.origin === 'conflict') return 'a merge conflict resolution';
   return 'this DevOps request';
 }
@@ -44,8 +68,8 @@ export function runtimeRefusalText(r: DevOpsRuntimeRefusal): string {
 
 /** The work a refused request asks for, as the runtime rule names it: a read-only scan, else work in the safety box. */
 export function refusedWorkKind(req: Row): DevopsWork {
-  const kind = ((req.context ?? {}) as { requestKind?: string }).requestKind;
-  return kind === 'run_scan' || kind === 'deploy_scan' ? 'scan' : 'box';
+  const kind = kindOf(req);
+  return kind ? WORK_KIND[kind] : 'box';
 }
 
 /** The one line the request thread and the card thread get when a runtime change reopens a refused request. */

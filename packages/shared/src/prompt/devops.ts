@@ -287,6 +287,7 @@ export function renderDevopsInstructions(
   out.push(
     [
       '- You work on one request per shift.',
+      ...(devops.bootstrap ? DEVOPS_BOOTSTRAP_BOUNDARIES : []),
       `- ${DEVOPS_CARD_BOUNDARY}`,
       "- You run unsandboxed with the user's own credentials (their home, Docker, SSH keys). The granted access above is your limit, not a technical barrier: stay inside it, and ask with `aom devops-approval` for anything else.",
       '- Never read or print the runner data directory or credentials you do not need for this request.',
@@ -295,6 +296,25 @@ export function renderDevopsInstructions(
   );
   return `${out.join('\n\n')}\n`;
 }
+
+/** A `bootstrap` request: the failed Start-the-project step, as facts (the server sends codes, never free text). */
+export function renderBootstrapSection(b: NonNullable<DevopsShift['bootstrap']>): string {
+  return [
+    '## The failed step of Start the project',
+    `- Project: ${oneLineText(b.projectName, 200)} (${oneLineText(b.projectKey, 40)})`,
+    `- Job: ${b.jobId}`,
+    `- Step: ${oneLineText(b.stepTitle, 300)} (\`${oneLineText(b.step, 40)}\`)${b.attempt !== undefined ? `, attempt ${b.attempt}` : ''}`,
+    `- Error code: \`${oneLineText(b.errorCode, 80)}\`${b.exitCode !== undefined ? ` (exit code ${b.exitCode})` : ''}`,
+    ...(b.errorTitle ? [`- What the page says: ${oneLineText(b.errorTitle, 500)}`] : []),
+  ].join('\n');
+}
+
+/** What a `bootstrap` request may do: look at and repair this computer for that one step, and start nothing else. */
+export const DEVOPS_BOOTSTRAP_BOUNDARIES = [
+  '- This request is about one failed step of Start the project on this computer. Find out why it failed and repair what is broken on this computer, within your granted access.',
+  '- Start nothing else: no runs or test copies, no deploys, no scans or setup proposals, and no work on any card. Do not retry the step yourself: the person presses Try again on the page.',
+  '- If the step has passed or nothing needs fixing, close with `aom devops-not-needed`. Otherwise end with `aom devops-done`, saying what was wrong and what you changed, so the person knows whether Try again should work now.',
+] as const;
 
 const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n)}\n... (cut at ${n} characters)` : t);
 
@@ -586,6 +606,7 @@ export function renderDevopsPrompt(
   if (broker) out.push(broker);
   if (devops.run) out.push(renderRunSection(devops.run));
   if (devops.scan) out.push(renderScanSection(devops.scan));
+  if (devops.bootstrap) out.push(renderBootstrapSection(devops.bootstrap));
   if (devops.approval && isDevopsQuestion(devops.approval.action)) {
     out.push('## Answer to your question');
     out.push(

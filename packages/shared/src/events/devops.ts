@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BootstrapStepKeySchema } from '../bootstrap/steps.ts';
 import { DEVOPS_CLOSE_OUTCOMES, REPAIR_GROUNDS } from '../ceo/devops-follow.ts';
 import { ConflictMoveSchema } from '../devops/conflict-move.ts';
 import { REPAIR_DECISIONS, RepairRequestSchema } from '../devops/repair.ts';
@@ -45,36 +46,53 @@ export const DevOpsRequestOrigin = z.enum([
 ]);
 export type DevOpsRequestOrigin = z.infer<typeof DevOpsRequestOrigin>;
 
+/** The kinds of DevOps request the server files itself; each reader handles every one (Record<DevOpsRequestKind, ...>). */
+export const DEVOPS_REQUEST_KINDS = ['run', 'recipe', 'run_scan', 'deploy_scan', 'bootstrap'] as const;
+export type DevOpsRequestKind = (typeof DEVOPS_REQUEST_KINDS)[number];
+/** The kind of a stored request context, or undefined for none or a kind this version does not know. */
+export const asDevopsRequestKind = (x: unknown): DevOpsRequestKind | undefined =>
+  typeof x === 'string' && (DEVOPS_REQUEST_KINDS as readonly string[]).includes(x)
+    ? (x as DevOpsRequestKind)
+    : undefined;
+
 /** The page, project, card and so on the user was looking at when they asked; rendered into the DevOps brief. */
-export const DevOpsRequestContextSchema = z.object({
-  route: z.string().max(500).optional(),
-  projectId: z.uuid().optional(),
-  workstationId: z.uuid().optional(),
-  cardId: z.uuid().optional(),
-  deskItemId: z.uuid().optional(),
-  repoId: z.uuid().optional(),
-  errorText: z.string().max(4000).optional(),
-  /** A `run` request ("Run this branch"): the run environment the DevOps engineer sets up. */
-  requestKind: z.enum(['run', 'recipe', 'run_scan', 'deploy_scan']).optional(),
-  /** A `recipe` request the CEO filed from the Owner's own turn: a trial of the unapproved recipe is allowed (section 10). */
-  ownerTurn: z.boolean().optional(),
-  /** A `run_scan`/`deploy_scan` request ("Scan with DevOps"): read-only, ends with `aom setup propose`. */
-  scanArea: z.enum(['run', 'deploy']).optional(),
-  /** What the user typed in the scan dialog (for the DevOps brief). */
-  scanNote: z.string().max(2000).optional(),
-  /** A `recipe` request: the project key the recipe is for. */
-  projectKey: z.string().max(10).optional(),
-  envId: z.uuid().optional(),
-  /** The saved run plan was replayed first and failed: why, with the tail of the failing log (for the DevOps brief). */
-  replayFailure: z.string().max(12000).optional(),
-  /** runner-authority-fixes T7: a working-branch conflict request: the clone and branch the runner may move forward. */
-  localPath: z.string().max(4000).optional(),
-  workingBranch: z.string().max(300).optional(),
-  /** A `housekeeping` request: the branch and worktree routine housekeeping left alone, and the rule that refused it. */
-  branch: z.string().max(300).optional(),
-  path: z.string().max(4000).optional(),
-  rule: z.string().max(40).optional(),
-});
+export const DevOpsRequestContextSchema = z
+  .object({
+    route: z.string().max(500).optional(),
+    projectId: z.uuid().optional(),
+    workstationId: z.uuid().optional(),
+    cardId: z.uuid().optional(),
+    deskItemId: z.uuid().optional(),
+    repoId: z.uuid().optional(),
+    errorText: z.string().max(4000).optional(),
+    /** A `run` request ("Run this branch"): the run environment the DevOps engineer sets up. */
+    requestKind: z.enum(DEVOPS_REQUEST_KINDS).optional(),
+    /** A `bootstrap` request ("Ask ... to look" on a failed Start-the-project step): the job and its step. */
+    jobId: z.uuid().optional(),
+    step: BootstrapStepKeySchema.optional(),
+    /** A `recipe` request the CEO filed from the Owner's own turn: a trial of the unapproved recipe is allowed (section 10). */
+    ownerTurn: z.boolean().optional(),
+    /** A `run_scan`/`deploy_scan` request ("Scan with DevOps"): read-only, ends with `aom setup propose`. */
+    scanArea: z.enum(['run', 'deploy']).optional(),
+    /** What the user typed in the scan dialog (for the DevOps brief). */
+    scanNote: z.string().max(2000).optional(),
+    /** A `recipe` request: the project key the recipe is for. */
+    projectKey: z.string().max(10).optional(),
+    envId: z.uuid().optional(),
+    /** The saved run plan was replayed first and failed: why, with the tail of the failing log (for the DevOps brief). */
+    replayFailure: z.string().max(12000).optional(),
+    /** runner-authority-fixes T7: a working-branch conflict request: the clone and branch the runner may move forward. */
+    localPath: z.string().max(4000).optional(),
+    workingBranch: z.string().max(300).optional(),
+    /** A `housekeeping` request: the branch and worktree routine housekeeping left alone, and the rule that refused it. */
+    branch: z.string().max(300).optional(),
+    path: z.string().max(4000).optional(),
+    rule: z.string().max(40).optional(),
+  })
+  .superRefine((c, ctx) => {
+    if (c.requestKind === 'bootstrap' && (!c.jobId || !c.step))
+      ctx.addIssue({ code: 'custom', message: 'a bootstrap request names its jobId and step' });
+  });
 export type DevOpsRequestContext = z.infer<typeof DevOpsRequestContextSchema>;
 
 export const DevOpsRequestStatus = z.enum([

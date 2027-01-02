@@ -90,12 +90,13 @@ describe('Setting up', () => {
     mount(
       <SettingUpView
         job={job(
-          { state: 'failed' },
+          { state: 'failed', devopsName: 'Forge' },
           {
             tools: {
               state: 'failed',
               canRetry: true,
               canSkip: true,
+              canAskDevops: true,
               skipLabel: 'Skip, install it later',
               error: {
                 code: 'download_failed',
@@ -123,8 +124,13 @@ describe('Setting up', () => {
       ),
     );
     expect(screen.getByText('Skip, install it later')).toBeInTheDocument();
-    await userEvent.click(screen.getByText('Ask Atlas to look'));
-    expect(await screen.findByText('Atlas is looking. You will get a Desk note.')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Ask Forge to look'));
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        `/api/bootstrap-jobs/${ID}/steps/tools/ask-devops`,
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    );
   });
 
   it('a failed step that cannot be skipped has no Skip button', () => {
@@ -290,6 +296,7 @@ const toolsFailed = {
   state: 'failed',
   canRetry: true,
   canSkip: true,
+  canAskDevops: true,
   skipLabel: BOOTSTRAP_WORDS.skipTools,
   error: {
     code: 'download_failed',
@@ -399,7 +406,9 @@ describe('Setting up: the five drawn looks', () => {
     expect(err.contains(retry)).toBe(false);
     expect(screen.getByTestId('bootstrap-step-tools').contains(retry)).toBe(true);
     expect(screen.getByRole('button', { name: BOOTSTRAP_WORDS.skipTools })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: BOOTSTRAP_WORDS.askAtlas })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: BOOTSTRAP_WORDS.askDevops('the DevOps engineer') }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -549,5 +558,73 @@ describe('Home card and setup page agree', () => {
     expect(screen.getByTestId('bootstrap-progress-count')).toHaveTextContent(
       BOOTSTRAP_WORDS.homeNeedsYou(failedTitle ?? ''),
     );
+  });
+});
+
+describe('Setting up: asking the DevOps engineer to look', () => {
+  const failed = (over: Partial<BootstrapStepDto> = {}, devopsName: string | null = 'Forge') =>
+    job({ state: 'failed', devopsName }, { tools: { ...toolsFailed, ...over } });
+
+  it('names the DevOps engineer Forge and never Atlas', () => {
+    const { container } = mount(<SettingUpView job={failed()} />);
+    expect(screen.getByTestId('bootstrap-ask-devops-tools')).toHaveTextContent('Ask Forge to look');
+    expect(container.textContent).not.toMatch(/\bAtlas\b/);
+  });
+
+  it('shows no ask button when the computer has no DevOps engineer', () => {
+    mount(<SettingUpView job={failed({ canAskDevops: false }, null)} />);
+    expect(screen.queryByTestId('bootstrap-ask-devops-tools')).toBeNull();
+    expect(screen.getByTestId('bootstrap-retry-tools')).toBeInTheDocument();
+  });
+
+  it('shows the open request, then the finished one with Try again', () => {
+    const rid = '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d02';
+    const { rerender } = mount(
+      <SettingUpView
+        job={failed({
+          canAskDevops: false,
+          devopsHelp: { requestId: rid, state: 'open', text: BOOTSTRAP_WORDS.devopsLooking('Forge') },
+        })}
+      />,
+    );
+    const help = screen.getByTestId('bootstrap-devops-help-tools');
+    expect(help).toHaveAttribute('data-state', 'open');
+    expect(help).toHaveTextContent('Forge is looking. You will get a Desk note.');
+    expect(screen.queryByTestId('bootstrap-ask-devops-tools')).toBeNull();
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <SettingUpView
+            job={failed({
+              devopsHelp: {
+                requestId: rid,
+                state: 'finished',
+                text: BOOTSTRAP_WORDS.devopsFinished('Forge'),
+              },
+            })}
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(screen.getByTestId('bootstrap-devops-help-tools')).toHaveAttribute('data-state', 'finished');
+    expect(screen.getByText('Forge has finished looking. Try again.')).toBeInTheDocument();
+    expect(screen.getByTestId('bootstrap-retry-tools')).toBeEnabled();
+    expect(screen.getByTestId('bootstrap-ask-devops-tools')).toBeInTheDocument();
+  });
+
+  it('a stopped request says so and the step can be asked about again', () => {
+    mount(
+      <SettingUpView
+        job={failed({
+          devopsHelp: {
+            requestId: '7c4f3d3e-2f55-4d0b-9e7e-2f4a8c1b9d03',
+            state: 'stopped',
+            text: BOOTSTRAP_WORDS.devopsStopped('Forge'),
+          },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('bootstrap-devops-help-tools')).toHaveAttribute('data-state', 'stopped');
+    expect(screen.getByTestId('bootstrap-ask-devops-tools')).toBeInTheDocument();
   });
 });

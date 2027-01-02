@@ -14,6 +14,7 @@ import {
   toolDeskOf,
   toolRequiredByStarter,
 } from './engine.ts';
+import { envCheckHoldOf } from './env-gate.ts';
 
 /**
  * The backstop for what no answer arrives for: a command the queue gave up on, a test copy that came up or failed, and a
@@ -132,7 +133,12 @@ async function settle(ctx: Ctx, jobId: string): Promise<void> {
       }
       if (!current || !pe) return;
       if (pe.state === 'preparing') {
-        if (Date.now() - new Date(pe.updated_at as Date).getTime() >= PREPARE_STALE_MS)
+        // A person's yes is still awaited on the computer's hold: no time limit while it is open (the answer can come
+        // the next morning). Once it has closed, the limit counts from that moment.
+        const hold = await envCheckHoldOf(tx, wsId, step.envCheckId);
+        if (hold?.open) return;
+        const since = Math.max(new Date(pe.updated_at as Date).getTime(), hold?.closedAt?.getTime() ?? 0);
+        if (ctx.clock.now().getTime() - since >= PREPARE_STALE_MS)
           await ctx.store.append([ev('BootstrapStepFailed', { code: 'env_not_ready', facts: {} })], { tx });
         return;
       }

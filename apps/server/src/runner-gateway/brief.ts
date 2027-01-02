@@ -63,6 +63,7 @@ import {
   type WorktreeSpec,
   workReference,
 } from '@aom/shared';
+import { bootstrapBriefFor } from '../bootstrap/devops-help.ts';
 import { effectiveAgentSkills } from '../capabilities/agent-skills.ts';
 import { loadRole, loadWorkflowById } from '../catalogue/loader.ts';
 import { briefAttachments } from '../commands/card-attachments.ts';
@@ -1653,6 +1654,21 @@ export async function withRequestContext(ctx: Ctx, req: Record<string, any>): Pr
     ]);
     if (d) lines.push(`Desk item: ${d.title}`);
   }
+  // a bootstrap request: an older runner drops the typed `bootstrap` field, so the job and step travel here too
+  if (c.requestKind === 'bootstrap' && c.jobId && c.step) {
+    const s = await one(
+      ctx.pool,
+      `SELECT s.error_code FROM bootstrap_steps s JOIN bootstrap_jobs j ON j.id = s.job_id
+        WHERE s.job_id=$1 AND s.step=$2 AND j.org_id=$3`,
+      [c.jobId, c.step, orgId],
+    );
+    lines.push(
+      `Start the project: job ${c.jobId}, step ${c.step}${s?.error_code ? ` (error ${s.error_code})` : ''}`,
+    );
+    lines.push(
+      'Look at and repair this computer only; start nothing else (no runs, deploys, scans or cards).',
+    );
+  }
   if (c.errorText) lines.push(`Last error:\n${c.errorText}`);
   // 1.10.0 (R18-T): the names, titles and error text come from other people and agents, not from the person who asked.
   // They are fenced even in the workstation owner's own request, which the DevOps prompt shows as the instruction.
@@ -1891,6 +1907,8 @@ export async function buildDevopsShiftStart(
   const reqKind = ((req.context ?? {}) as { requestKind?: string }).requestKind;
   const scanKind = reqKind === 'run_scan' || reqKind === 'deploy_scan' ? reqKind : undefined;
   const scan = scanKind ? ((await scanBriefFor(ctx, req)) ?? undefined) : undefined;
+  // "Ask ... to look" on a failed Start-the-project step: look at and repair this computer only, start nothing else
+  const bootstrap = reqKind === 'bootstrap' ? await bootstrapBriefFor(ctx.pool, req) : undefined;
   // A request picked up again (re-queued, resumed, retried): facts only, the runner writes the re-check instructions.
   let recheck: { askedAt: string; earlierShifts: number } | undefined;
   if (!scanKind && !req.hygiene && req.origin !== 'conflict') {
@@ -2024,6 +2042,7 @@ export async function buildDevopsShiftStart(
       run: (await runBriefFor(ctx, req)) ?? undefined,
       ...(scan ? { scan } : {}),
       ...(scanKind ? { scanKind } : {}),
+      ...(bootstrap ? { bootstrap } : {}),
       approval:
         ap?.resolution === 'approved'
           ? { action: ap.action, reason: ap.reason, commands: ap.commands ?? [], note: ap.note ?? undefined }
