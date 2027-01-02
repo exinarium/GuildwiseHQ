@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept, storagePath } from '../support/api.ts';
-import { pool, q, transitionsFor, waitFor, TEST_OR_LATER, waitForCardsInStage } from '../support/db.ts';
+import { pool, q, transitionsFor, waitFor, waitForCardsInStage } from '../support/db.ts';
 import { ADMIN, BASE_URL, MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { killRunner, startRunner } from '../support/runner.ts';
 import { withWaitBudget } from '../support/wait-budget.ts';
@@ -338,8 +338,8 @@ test('AC6: two cards specified at once are claimed by two different builders con
   await page.screenshot({ path: shotPath('board-concurrent.png') });
 
   // Let both finish their pipeline so the next tests start from an idle fleet. Under load this takes longer, not
-  // differently (no tester is hired: the reviewer tests, so cards may move on past Test), so wait while the cards still move, under one limit.
-  await waitForCardsInStage('both cards reach Test or a later stage', [a, b], TEST_OR_LATER);
+  // differently ('test' is final here: no tester is hired), so wait while the cards still move, under one limit.
+  await waitForCardsInStage('both cards reach Test', [a, b], 'test');
   await assertExclusiveClaims(['TOY-1', a, b]);
   // And across everything so far: no card has two holders at any time.
   const dup = await q(

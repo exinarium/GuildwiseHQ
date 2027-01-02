@@ -147,11 +147,9 @@ SELECT (SELECT max(t.id) FROM card_transitions t JOIN cards c ON c.id = t.card_i
          WHERE c.project_id = p.id AND s.ended_at IS NOT NULL)::int AS ended
   FROM (SELECT DISTINCT project_id AS id FROM cards WHERE ref = ANY($1)) p`;
 
-function describeCards(refs: string[], stageOrStages: string | string[], rows: CardStageRow[] = []): string {
-  const stages = [stageOrStages].flat();
-  const stage = stages.join(' or ');
+function describeCards(refs: string[], stage: string, rows: CardStageRow[] = []): string {
   const byRef = new Map(rows.map((r) => [r.ref, r]));
-  const missing = refs.filter((ref) => !stages.includes(byRef.get(ref)?.stage ?? ''));
+  const missing = refs.filter((ref) => byRef.get(ref)?.stage !== stage);
   const text = (ref: string) => {
     const r = byRef.get(ref);
     if (!r) return `${ref} not found`;
@@ -161,24 +159,21 @@ function describeCards(refs: string[], stageOrStages: string | string[], rows: C
   };
   const parts: string[] = [];
   if (missing.length) parts.push(`Not in ${stage}: ${missing.map(text).join('; ')}.`);
-  const there = refs.filter((ref) => stages.includes(byRef.get(ref)?.stage ?? ''));
+  const there = refs.filter((ref) => byRef.get(ref)?.stage === stage);
   if (there.length)
     parts.push(`In ${stage}: ${there.map((ref) => `${ref} "${byRef.get(ref)?.title}"`).join(', ')}.`);
   return parts.join(' ');
 }
 
-/** Stages a card can be in once it has reached Test: the reviewer stands in for a missing tester, so it does not stop there. */
-export const TEST_OR_LATER = ['test', 'docs', 'finalize', 'done'];
-
 /**
- * Waits until every card in `refs` is in `stage` (or in any of the stages, when given a list), for as long as the cards of their project keep moving (a new
+ * Waits until every card in `refs` is in `stage`, for as long as the cards of their project keep moving (a new
  * transition, a new shift, an ended shift), under one overall limit. On giving up, names each card that is not there
  * with the stage it stopped in. Prints one summary line: how long it took and how the cards got there.
  */
 export async function waitForCardsInStage(
   what: string,
   refs: string[],
-  stage: string | string[],
+  stage: string,
   opts: { stallMs?: number; capMs?: number } = {},
 ): Promise<CardStageRow[]> {
   const stallMs = opts.stallMs ?? CARD_STALL_MS;
@@ -187,7 +182,7 @@ export async function waitForCardsInStage(
     pollWhileProgress(
       what,
       () => q<CardStageRow>(CARD_STAGES_SQL, [refs]),
-      (rows) => rows.length === refs.length && rows.every((x) => [stage].flat().includes(x.stage)),
+      (rows) => rows.length === refs.length && rows.every((x) => x.stage === stage),
       () => q(PROJECT_PROGRESS_SQL, [refs]),
       { stallMs, capMs, describe: (rows) => describeCards(refs, stage, rows) },
     ),
