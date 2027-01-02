@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
 import { apiAs, inviteAndAccept, storagePath } from '../support/api.ts';
-import { pool, q, TEST_OR_LATER, transitionsFor, waitFor, waitForCardsInStage } from '../support/db.ts';
+import { pool, q, transitionsFor, waitFor, TEST_OR_LATER, waitForCardsInStage } from '../support/db.ts';
 import { ADMIN, BASE_URL, MEMBER, OTHER, paths, shotPath } from '../support/env.ts';
 import { killRunner, startRunner } from '../support/runner.ts';
 import { withWaitBudget } from '../support/wait-budget.ts';
