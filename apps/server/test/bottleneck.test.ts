@@ -31,11 +31,12 @@ describe('tester bottleneck alert', () => {
     await freshState();
     await w.hire('Bea', 'builder', 'junior');
     await w.hire('Rex', 'reviewer', 'senior');
+    // The tester is hired before the cards reach Test: without one the reviewer would stand in for the Test step.
+    await w.hire('Tess', 'tester', 'junior');
     const a = await w.card({ title: 'First' });
     const b = await w.card({ title: 'Second' });
     await p.toTest('Bea', ['Rex']);
     await p.toTest('Bea', ['Rex']);
-    await w.hire('Tess', 'tester', 'junior');
     // Tess takes the first card and keeps it (capacity 1), the second waits
     const start = await p.next('Tess');
     await p.startShift(r, start);
@@ -89,6 +90,10 @@ describe('tester bottleneck alert', () => {
     await w.hire('Rex', 'reviewer', 'senior');
     const card = await w.card({ title: 'No tester yet' });
     await p.toTest('Bea', ['Rex']);
+    // With no tester hired the reviewer stands in for the Test step, as the tester: no tester pool to alert about.
+    const standIn = await p.next('Rex');
+    expect(standIn.brief.shift.stage).toBe('test');
+    expect(standIn.brief.role.key).toBe('tester');
     await age(card.id, 10);
     await w.t.app.ctx.services.dispatcher.runPass();
     expect(await desk()).toHaveLength(0);

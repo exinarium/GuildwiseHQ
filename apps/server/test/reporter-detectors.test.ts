@@ -218,7 +218,7 @@ describe('detectors: one fixture per threshold, plus a control', () => {
     await reporter().run();
     const [s] = await open('unclaimed');
     expect(s).toMatchObject({ urgency: 'normal', fingerprint: `unclaimed:card:${card.id}` });
-    expect(s!.subject.detail).toContain('Not workable');
+    expect(s!.subject.detail).toContain('Waits for a builder: nobody on this team does that');
   });
 
   it('repeated failures: rework round 3 and two failed finalizes', async () => {
