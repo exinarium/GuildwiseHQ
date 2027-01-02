@@ -251,7 +251,7 @@ test('Send: a new upload appears in the Game files part with a card, and Add fil
   await page.getByTestId('gf-send').click({ timeout: 30_000 });
   await expect(page.getByTestId('gf-sent')).toBeVisible({ timeout: 30_000 });
   await expectNoGitWords(page, 'S5 sent');
-  await page.getByTestId('gf-close').or(page.keyboard.press('Escape')).first().click().catch(() => {});
+  await page.getByTestId('gf-close').first().click().catch(() => {});
   const v = await versions();
   expect(v.map((x) => x.kind)).toEqual(['first', 'replace']);
   expect(await cardCount()).toBe(cards + 1);
